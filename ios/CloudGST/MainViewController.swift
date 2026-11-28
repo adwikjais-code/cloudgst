@@ -665,6 +665,35 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     @objc private func kbSearch() { sendShortcut("search") }
     @objc private func kbBack() { sendShortcut("back") }
 
+    // Catch hardware keyboard keys even when WKWebView dropped input focus (e.g. between Captcha #1 and Captcha #2)
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if pageFinished, lockView == nil {
+            for press in presses {
+                guard let key = press.key else { continue }
+                let blockedMods = key.modifierFlags.intersection([.control, .command, .alternate])
+                if !blockedMods.isEmpty { continue }
+                var mapped: String? = nil
+                switch key.keyCode {
+                case .keyboardDeleteOrBackspace:
+                    mapped = "Backspace"
+                case .keyboardReturn, .keyboardReturnOrEnter, .keyboardKeypadEnter:
+                    mapped = "Enter"
+                case .keyboardSpacebar:
+                    mapped = "Space"
+                default:
+                    let ch = key.characters
+                    if ch.count == 1, let scalar = ch.unicodeScalars.first, CharacterSet.alphanumerics.contains(scalar) {
+                        mapped = ch
+                    }
+                }
+                if let k = mapped {
+                    webView.evaluateJavaScript("(window.cloudGstHandleNativeKey&&window.cloudGstHandleNativeKey(\(jsQuote(k))))", completionHandler: nil)
+                }
+            }
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
     // MARK: - Toast & Utils
 
     private func showToast(_ message: String) {

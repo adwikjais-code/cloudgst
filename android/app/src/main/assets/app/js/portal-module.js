@@ -912,6 +912,7 @@
           gpNativeOpenPortal(b.getAttribute("data-k"));
         }));
         document.querySelectorAll("#pagePortalMain .gp-load-cap-btn").forEach(b => b.addEventListener("click", () => {
+          gpHoldKbFocus();
           gpLoadCaptchaForClient(b.getAttribute("data-k"), "FETCH");
         }));
         document.querySelectorAll("#pagePortalMain .gp-cancel-fetch-btn").forEach(b => b.addEventListener("click", () => {
@@ -920,13 +921,16 @@
           if (st.sessionId) gpCallBridge("/api/gst/logout", { sessionId: st.sessionId }).catch(() => {});
         }));
         document.querySelectorAll("#pagePortalMain .gp-load-upload-cap-btn").forEach(b => b.addEventListener("click", () => {
+          gpHoldKbFocus();
           gpLoadCaptchaForClient(b.getAttribute("data-k"), "UPLOAD");
         }));
         document.querySelectorAll("#pagePortalMain .gp-cap-reload-btn").forEach(b => b.addEventListener("click", () => {
+          gpHoldKbFocus();
           const k = b.getAttribute("data-k");
           gpLoadCaptchaForClient(k, gpGetState(k).pendingAction || "FETCH");
         }));
         document.querySelectorAll("#pagePortalMain .gp-cap-submit-btn").forEach(b => b.addEventListener("click", () => {
+          gpHoldKbFocus();
           gpSubmitCaptchaForClient(b.getAttribute("data-k"));
         }));
         document.querySelectorAll("#pagePortalMain .gp-cap-cancel-btn").forEach(b => b.addEventListener("click", () => {
@@ -938,12 +942,35 @@
           gpRenderSerialList();
         }));
         document.querySelectorAll("#pagePortalMain .gp-cap-inp").forEach(inp => {
-          inp.addEventListener("input", () => { gpGetState(inp.getAttribute("data-k"))._capDraft = inp.value; });
+          inp.addEventListener("input", () => {
+            gpGetState(inp.getAttribute("data-k"))._capDraft = inp.value;
+            gpMarkDirectCapKey(inp.value.slice(-1));
+          });
           inp.addEventListener("keydown", (ev) => {
-            if (ev.key === "Enter") { ev.preventDefault(); gpSubmitCaptchaForClient(inp.getAttribute("data-k")); }
+            gpMarkDirectCapKey(ev.key || "");
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              gpHoldKbFocus();
+              gpSubmitCaptchaForClient(inp.getAttribute("data-k"));
+            }
+          });
+        });
+        document.querySelectorAll("#pagePortalMain .gp-otp-inp").forEach(inp => {
+          inp.addEventListener("input", () => {
+            gpGetState(inp.getAttribute("data-k"))._otpDraft = inp.value;
+            gpMarkDirectCapKey(inp.value.slice(-1));
+          });
+          inp.addEventListener("keydown", (ev) => {
+            gpMarkDirectCapKey(ev.key || "");
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              gpHoldKbFocus();
+              gpSubmitOtpForClient(inp.getAttribute("data-k"));
+            }
           });
         });
         document.querySelectorAll("#pagePortalMain .gp-otp-submit-btn").forEach(b => b.addEventListener("click", () => {
+          gpHoldKbFocus();
           gpSubmitOtpForClient(b.getAttribute("data-k"));
         }));
         document.querySelectorAll("#pagePortalMain .gp-manual-drive-btn").forEach(b => b.addEventListener("click", () => {
@@ -960,6 +987,12 @@
 
         function gpFocusCaptchaEl(el) {
           if (!el || el.disabled) return false;
+          const k = el.getAttribute("data-k");
+          if (k) window.__gpLastCapFocusKey = k;
+          document.querySelectorAll("#pagePortalMain .gp-cap-inp, #pagePortalMain .gp-otp-inp").forEach(x => {
+            x.classList.remove("ring-2", "ring-indigo-500", "border-indigo-600");
+          });
+          el.classList.add("ring-2", "ring-indigo-500", "border-indigo-600");
           try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
           const doFocus = () => {
             try {
@@ -974,10 +1007,12 @@
           doFocus();
           if (typeof requestAnimationFrame === "function") requestAnimationFrame(doFocus);
           setTimeout(doFocus, 90);
+          setTimeout(doFocus, 240);
           return true;
         }
 
         if (focusKey) {
+          window.__gpLastCapFocusKey = focusKey;
           const inp = document.querySelector(`#pagePortalMain .gp-cap-inp[data-k="${CSS.escape(focusKey)}"]:not([disabled]), #pagePortalMain .gp-otp-inp[data-k="${CSS.escape(focusKey)}"]:not([disabled])`);
           if (inp) gpFocusCaptchaEl(inp);
         } else if (_activeInp) {
@@ -986,15 +1021,16 @@
             gpFocusCaptchaEl(inp);
             try { if (typeof _activeInp.pos === "number") inp.setSelectionRange(_activeInp.pos, _activeInp.pos); } catch (_) {}
           } else {
-            const nextInp = document.querySelector("#pagePortalMain .gp-cap-inp:not([disabled]), #pagePortalMain .gp-otp-inp:not([disabled])");
+            const nextInp = gpGetActiveCaptchaInput();
             if (nextInp) gpFocusCaptchaEl(nextInp);
           }
         } else {
-          // If no text input is currently focused and a captcha/OTP input is waiting, auto-focus it so user can type immediately
+          // If no other real text input is focused (including when gpKbFocusKeeper holds focus), auto-focus waiting captcha/OTP box!
           const ae = document.activeElement;
-          const isTypingElsewhere = ae && ae.nodeType === 1 && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable);
+          const isKeeper = ae && ae.id === "gpKbFocusKeeper";
+          const isTypingElsewhere = !isKeeper && ae && ae.nodeType === 1 && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable);
           if (!isTypingElsewhere && !document.querySelector(".fixed.inset-0:not(.hidden)")) {
-            const waitingInp = document.querySelector("#pagePortalMain .gp-cap-inp:not([disabled]), #pagePortalMain .gp-otp-inp:not([disabled])");
+            const waitingInp = gpGetActiveCaptchaInput();
             if (waitingInp) gpFocusCaptchaEl(waitingInp);
           }
         }
@@ -1869,6 +1905,8 @@
         st._submittingCap = true;
         st._capDraft = cap;
         const btn = document.querySelector(`#pagePortalMain .gp-cap-submit-btn[data-k="${CSS.escape(clientKey)}"]`);
+        // Hold iPadOS WKWebView input focus synchronously BEFORE disabling the old captcha input!
+        gpHoldKbFocus();
         if (btn) { btn.disabled = true; btn.textContent = "⏳"; }
         if (inp) inp.disabled = true;
 
@@ -2721,6 +2759,137 @@
         }
       };
 
+      // ===== Persistent Focus Keeper + Bulletproof Captcha Typing Capture (iPadOS WKWebView + Android + PC) =====
+      let gpLastCapFeed = { key: "", fromNative: false, ts: 0 };
+      function gpMarkDirectCapKey(k) {
+        if (!k) return;
+        gpLastCapFeed = { key: String(k), fromNative: false, ts: Date.now() };
+      }
+
+      function gpGetActiveCaptchaInput() {
+        if (window.__gpLastCapFocusKey) {
+          try {
+            const pref = document.querySelector(`#pagePortalMain .gp-cap-inp[data-k="${CSS.escape(window.__gpLastCapFocusKey)}"]:not([disabled]), #pagePortalMain .gp-otp-inp[data-k="${CSS.escape(window.__gpLastCapFocusKey)}"]:not([disabled])`);
+            if (pref) return pref;
+          } catch (_) {}
+        }
+        return document.querySelector("#pagePortalMain .gp-cap-inp:not([disabled]), #pagePortalMain .gp-otp-inp:not([disabled])");
+      }
+
+      function gpEnsureKbFocusKeeper() {
+        let el = document.getElementById("gpKbFocusKeeper");
+        if (el) return el;
+        el = document.createElement("input");
+        el.id = "gpKbFocusKeeper";
+        el.type = "text";
+        el.autocomplete = "off";
+        el.setAttribute("autocorrect", "off");
+        el.setAttribute("autocapitalize", "off");
+        el.setAttribute("spellcheck", "false");
+        el.setAttribute("aria-hidden", "true");
+        el.tabIndex = -1;
+        el.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
+        el.addEventListener("input", () => {
+          const val = String(el.value || "");
+          el.value = "";
+          if (!val) return;
+          for (const ch of val) gpFeedCaptchaKey(ch, false);
+        });
+        el.addEventListener("keydown", (ev) => {
+          const k = ev.key || "";
+          if (k === "Enter") { ev.preventDefault(); gpFeedCaptchaKey("Enter", false); }
+          else if (k === "Backspace") { ev.preventDefault(); gpFeedCaptchaKey("Backspace", false); }
+          else if (k === " " || ev.code === "Space") { ev.preventDefault(); gpTriggerNextFetchBySpace(); }
+        });
+        document.body.appendChild(el);
+        return el;
+      }
+
+      function gpHoldKbFocus() {
+        try {
+          const keeper = gpEnsureKbFocusKeeper();
+          keeper.inputMode = window.__cgExtKb ? "none" : "text";
+          keeper.value = "";
+          keeper.focus({ preventScroll: true });
+        } catch (_) {}
+      }
+
+      function gpFeedCaptchaKey(k, fromNative) {
+        if (!k) return false;
+        const portalPage = document.getElementById("pagePortalMain");
+        if (!portalPage || portalPage.classList.contains("hidden") || gpCredsMode) return false;
+        if (document.querySelector(".fixed.inset-0:not(.hidden)")) return false;
+
+        const now = Date.now();
+        if (gpLastCapFeed.key === k && gpLastCapFeed.fromNative !== !!fromNative && (now - gpLastCapFeed.ts) < 90) {
+          return true;
+        }
+
+        if (k === "Space" || k === " ") {
+          gpLastCapFeed = { key: "Space", fromNative: !!fromNative, ts: now };
+          gpHoldKbFocus();
+          return gpTriggerNextFetchBySpace();
+        }
+
+        const capInp = gpGetActiveCaptchaInput();
+        if (!capInp) return false;
+
+        if (/^[a-zA-Z0-9]$/.test(k)) {
+          gpLastCapFeed = { key: k, fromNative: !!fromNative, ts: now };
+          capInp.value = (capInp.value || "") + k;
+          const ck = capInp.getAttribute("data-k");
+          if (ck) {
+            if (capInp.classList.contains("gp-otp-inp")) gpGetState(ck)._otpDraft = capInp.value;
+            else gpGetState(ck)._capDraft = capInp.value;
+          }
+          try { capInp.focus({ preventScroll: true }); } catch (_) { try { capInp.focus(); } catch (_2) {} }
+          try { capInp.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+          return true;
+        }
+        if (k === "Backspace") {
+          gpLastCapFeed = { key: k, fromNative: !!fromNative, ts: now };
+          capInp.value = String(capInp.value || "").slice(0, -1);
+          const ck = capInp.getAttribute("data-k");
+          if (ck) {
+            if (capInp.classList.contains("gp-otp-inp")) gpGetState(ck)._otpDraft = capInp.value;
+            else gpGetState(ck)._capDraft = capInp.value;
+          }
+          try { capInp.focus({ preventScroll: true }); } catch (_) {}
+          return true;
+        }
+        if (k === "Enter") {
+          gpLastCapFeed = { key: k, fromNative: !!fromNative, ts: now };
+          const ck = capInp.getAttribute("data-k");
+          if (!ck) return false;
+          gpHoldKbFocus();
+          if (capInp.classList.contains("gp-otp-inp")) gpSubmitOtpForClient(ck);
+          else gpSubmitCaptchaForClient(ck);
+          return true;
+        }
+        return false;
+      }
+
+      window.cloudGstHandleNativeKey = function (k) {
+        try {
+          const ae = document.activeElement;
+          if (ae && ae.id !== "gpKbFocusKeeper") {
+            const tag = (ae.tagName || "").toUpperCase();
+            if (ae.isContentEditable || tag === "TEXTAREA" || tag === "SELECT") return false;
+            if (tag === "INPUT") {
+              const ty = (ae.type || "text").toLowerCase();
+              if (!["button", "submit", "checkbox", "radio"].includes(ty)) {
+                // Allow Space even from a captcha/OTP input (matches existing Spacebar behavior)
+                const isCap = ae.classList && (ae.classList.contains("gp-cap-inp") || ae.classList.contains("gp-otp-inp"));
+                if (!(isCap && (k === "Space" || k === " "))) return false;
+              }
+            }
+          }
+          return gpFeedCaptchaKey(k, true);
+        } catch (_) {
+          return false;
+        }
+      };
+
       document.addEventListener("keydown", (e) => {
         if (!e) return;
         // 1) Escape -> Back / close modal, drawer, or return to previous page
@@ -2754,28 +2923,18 @@
         if (!e.ctrlKey && !e.altKey && !e.metaKey && currentAppPage === "portal" && !gpCredsMode) {
           if (document.querySelector(".fixed.inset-0:not(.hidden)")) return;
           const t = e.target;
-          const inField = t && t.nodeType === 1 && (
+          const isKeeper = t && t.id === "gpKbFocusKeeper";
+          const inField = !isKeeper && t && t.nodeType === 1 && (
             t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT" ||
             (t.tagName === "INPUT" && !["button", "submit", "checkbox", "radio"].includes(String(t.type || "text").toLowerCase()))
           );
           if (inField) return;
-          const capInp = document.querySelector("#pagePortalMain .gp-cap-inp:not([disabled]), #pagePortalMain .gp-otp-inp:not([disabled])");
-          if (!capInp) return;
           const k = e.key || "";
-          if (/^[a-zA-Z0-9]$/.test(k)) {
-            e.preventDefault();
-            capInp.focus();
-            capInp.value = (capInp.value || "") + k;
-            capInp.dispatchEvent(new Event("input", { bubbles: true }));
-          } else if (k === "Backspace") {
-            e.preventDefault();
-            capInp.focus();
-            capInp.value = String(capInp.value || "").slice(0, -1);
-            capInp.dispatchEvent(new Event("input", { bubbles: true }));
-          } else if (k === "Enter") {
-            e.preventDefault();
-            const ck = capInp.getAttribute("data-k");
-            if (ck && capInp.classList.contains("gp-cap-inp")) gpSubmitCaptchaForClient(ck);
+          if (/^[a-zA-Z0-9]$/.test(k) || k === "Backspace" || k === "Enter") {
+            if (gpFeedCaptchaKey(k, false)) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
           }
         }
       }, true);
