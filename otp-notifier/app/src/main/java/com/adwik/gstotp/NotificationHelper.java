@@ -104,7 +104,7 @@ public final class NotificationHelper {
                 .setContentText(subtitle)
                 .setStyle(new NotificationCompat.BigTextStyle()
                         .setBigContentTitle(title)
-                        .bigText(subtitle + "\\nValid for 10 minutes"))
+                        .bigText(subtitle + "\nValid for 10 minutes"))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

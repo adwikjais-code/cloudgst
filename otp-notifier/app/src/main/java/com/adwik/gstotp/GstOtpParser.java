@@ -79,14 +79,14 @@ public final class GstOtpParser {
     public static String stripHtml(String raw) {
         if (raw == null) return "";
         String text = raw
-                .replaceAll("(?i)<br\\s*/?>", "\\n")
-                .replaceAll("(?i)</p>|</div>|</tr>|</li>", "\\n")
+                .replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)</p>|</div>|</tr>|</li>", "\n")
                 .replaceAll("<[^>]+>", " ")
                 .replace("&nbsp;", " ")
                 .replace("&amp;", "&")
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
-                .replace("&quot;", "\\"")
+                .replace("&quot;", "\"")
                 .replace("&#39;", "'");
         return text.replaceAll("[ \\t\\x0B\\f]+", " ").trim();
     }
