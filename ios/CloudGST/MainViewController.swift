@@ -670,21 +670,19 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         if pageFinished, lockView == nil {
             for press in presses {
                 guard let key = press.key else { continue }
-                let blockedMods = key.modifierFlags.intersection([.control, .command, .alternate])
-                if !blockedMods.isEmpty { continue }
+                let blockedMods: UIKeyModifierFlags = [.control, .command, .alternate]
+                if !key.modifierFlags.intersection(blockedMods).isEmpty { continue }
                 var mapped: String? = nil
-                switch key.keyCode {
-                case .keyboardDeleteOrBackspace:
+                let hid = key.keyCode.rawValue
+                let ch = key.characters
+                if hid == 0x2A || ch == "\u{8}" || ch == "\u{7f}" {
                     mapped = "Backspace"
-                case .keyboardReturn, .keyboardReturnOrEnter, .keyboardKeypadEnter:
+                } else if hid == 0x28 || hid == 0x58 || hid == 0x9E || ch == "\r" || ch == "\n" {
                     mapped = "Enter"
-                case .keyboardSpacebar:
+                } else if hid == 0x2C || ch == " " {
                     mapped = "Space"
-                default:
-                    let ch = key.characters
-                    if ch.count == 1, let scalar = ch.unicodeScalars.first, CharacterSet.alphanumerics.contains(scalar) {
-                        mapped = ch
-                    }
+                } else if ch.count == 1, let scalar = ch.unicodeScalars.first, CharacterSet.alphanumerics.contains(scalar) {
+                    mapped = ch
                 }
                 if let k = mapped {
                     webView.evaluateJavaScript("(window.cloudGstHandleNativeKey&&window.cloudGstHandleNativeKey(\(jsQuote(k))))", completionHandler: nil)
