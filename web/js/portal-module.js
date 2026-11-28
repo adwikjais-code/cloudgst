@@ -705,10 +705,10 @@
             const k = ae.getAttribute("data-k");
             if (k && ae.classList.contains("gp-cap-inp")) {
               gpGetState(k)._capDraft = ae.value;
-              _activeInp = { sel: `.gp-cap-inp[data-k="${CSS.escape(k)}"]`, pos: ae.selectionStart };
+              _activeInp = { key: k, sel: `.gp-cap-inp[data-k="${CSS.escape(k)}"]`, pos: ae.selectionStart, hasDraft: !!(ae.value && ae.value.trim()) };
             } else if (k && ae.classList.contains("gp-otp-inp")) {
               gpGetState(k)._otpDraft = ae.value;
-              _activeInp = { sel: `.gp-otp-inp[data-k="${CSS.escape(k)}"]`, pos: ae.selectionStart };
+              _activeInp = { key: k, sel: `.gp-otp-inp[data-k="${CSS.escape(k)}"]`, pos: ae.selectionStart, hasDraft: !!(ae.value && ae.value.trim()) };
             }
           }
         } catch (_) {}
@@ -1011,7 +1011,14 @@
           return true;
         }
 
-        if (focusKey) {
+        const keepMidTyping = _activeInp && _activeInp.hasDraft && _activeInp.key !== focusKey
+          ? document.querySelector(`#pagePortalMain ${_activeInp.sel}:not([disabled])`)
+          : null;
+
+        if (keepMidTyping) {
+          gpFocusCaptchaEl(keepMidTyping);
+          try { if (typeof _activeInp.pos === "number") keepMidTyping.setSelectionRange(_activeInp.pos, _activeInp.pos); } catch (_) {}
+        } else if (focusKey) {
           window.__gpLastCapFocusKey = focusKey;
           const inp = document.querySelector(`#pagePortalMain .gp-cap-inp[data-k="${CSS.escape(focusKey)}"]:not([disabled]), #pagePortalMain .gp-otp-inp[data-k="${CSS.escape(focusKey)}"]:not([disabled])`);
           if (inp) gpFocusCaptchaEl(inp);
@@ -1304,10 +1311,18 @@
           }
         }
         const st0 = gpGetState(clientKey);
+        if (st0._loadingCapStart) return;
         if (st0.cooldownUntil && st0.cooldownUntil > Date.now()) {
           return gpToast(`⏳ ${Math.ceil((st0.cooldownUntil - Date.now()) / 1000)}s rukein — bar-bar retry portal ko block karta hai.`);
         }
-        const pwCheck = await gpResolvePassword(c);
+        st0._loadingCapStart = true;
+        if (mode !== "UPLOAD") gpLastFetchKey = clientKey;
+        let pwCheck;
+        try {
+          pwCheck = await gpResolvePassword(c);
+        } finally {
+          st0._loadingCapStart = false;
+        }
         if (pwCheck.reason === "locked" || pwCheck.reason === "encrypted") {
           return gpToast("⚠️ Is client ka password encrypted (enc:...) hai — ✏️ daba kar plain password save karein.");
         }
@@ -2190,6 +2205,9 @@
       // ===== Android back / swipe gesture / Esc key: pehle dropdown/drawer/modal band, phir pichhla page, phir app =====
       window.cloudGstHandleBack = function () {
         try {
+          const now = Date.now();
+          if (window.__cgLastBackTs && (now - window.__cgLastBackTs) < 180) return true;
+          window.__cgLastBackTs = now;
           // 0) Close open inline popups / menus / drawers first
           const popupIds = ["gstLoginPanel", "addClientMenu", "jsonClientSearchDropdown", "masterClientSearchDropdown", "gpSettingsDrawer"];
           for (const pid of popupIds) {
@@ -2651,7 +2669,10 @@
         if (up.ok) { gpBridgeMark(true); gpToast("✅ Bridge wapas aa gaya (v" + ((up.data && up.data.version) || "?") + ") — ab Re-Fetch karein."); }
         else { gpBridgeMark(false); gpToast("❌ Bridge abhi bhi down: " + ((up.last && up.last.reason) || "no response")); }
       });
+      let gpLastSpaceTriggerTs = 0;
       function gpTriggerNextFetchBySpace() {
+        const now = Date.now();
+        if (now - gpLastSpaceTriggerTs < 350) return false;
         const portalPage = document.getElementById("pagePortalMain");
         if (!portalPage || portalPage.classList.contains("hidden")) return false;
         if (gpCredsMode) return false;
@@ -2665,6 +2686,7 @@
           if (k && !btnByKey.has(k)) btnByKey.set(k, btn);
         });
         if (!btnByKey.size) {
+          gpLastSpaceTriggerTs = now;
           gpToast("ℹ️ Abhi koi agla Fetch / Re-Fetch client ready nahi hai.");
           return true;
         }
@@ -2682,6 +2704,7 @@
         }
         if (!targetBtn) targetBtn = btnByKey.values().next().value;
         if (!targetBtn) return false;
+        gpLastSpaceTriggerTs = now;
         try {
           const row = targetBtn.closest("tr") || targetBtn;
           if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -2702,7 +2725,7 @@
           const tag = (t.tagName || "").toUpperCase();
           if (t.isContentEditable || tag === "TEXTAREA" || tag === "SELECT") return;
           if (tag === "INPUT") {
-            const isCapOrOtp = t.classList && (t.classList.contains("gp-cap-inp") || t.classList.contains("gp-otp-inp"));
+            const isCapOrOtp = t.id === "gpKbFocusKeeper" || (t.classList && (t.classList.contains("gp-cap-inp") || t.classList.contains("gp-otp-inp")));
             if (!isCapOrOtp) {
               const ty = (t.type || "text").toLowerCase();
               if (ty !== "button" && ty !== "submit") return;
@@ -2712,6 +2735,7 @@
         e.preventDefault();
         e.stopPropagation();
         if (e.repeat) return;
+        gpMarkDirectCapKey("Space");
         gpTriggerNextFetchBySpace();
       }, true);
 
@@ -2799,7 +2823,6 @@
           const k = ev.key || "";
           if (k === "Enter") { ev.preventDefault(); gpFeedCaptchaKey("Enter", false); }
           else if (k === "Backspace") { ev.preventDefault(); gpFeedCaptchaKey("Backspace", false); }
-          else if (k === " " || ev.code === "Space") { ev.preventDefault(); gpTriggerNextFetchBySpace(); }
         });
         document.body.appendChild(el);
         return el;
@@ -2820,23 +2843,24 @@
         if (!portalPage || portalPage.classList.contains("hidden") || gpCredsMode) return false;
         if (document.querySelector(".fixed.inset-0:not(.hidden)")) return false;
 
+        const normKey = (k === " ") ? "Space" : k;
         const now = Date.now();
-        if (gpLastCapFeed.key === k && gpLastCapFeed.fromNative !== !!fromNative && (now - gpLastCapFeed.ts) < 90) {
+        const dedupMs = (normKey === "Space" || normKey === "Enter") ? 260 : 120;
+        if (gpLastCapFeed.key === normKey && gpLastCapFeed.fromNative !== !!fromNative && (now - gpLastCapFeed.ts) < dedupMs) {
           return true;
         }
 
-        if (k === "Space" || k === " ") {
+        if (normKey === "Space") {
           gpLastCapFeed = { key: "Space", fromNative: !!fromNative, ts: now };
-          gpHoldKbFocus();
           return gpTriggerNextFetchBySpace();
         }
 
         const capInp = gpGetActiveCaptchaInput();
         if (!capInp) return false;
 
-        if (/^[a-zA-Z0-9]$/.test(k)) {
-          gpLastCapFeed = { key: k, fromNative: !!fromNative, ts: now };
-          capInp.value = (capInp.value || "") + k;
+        if (/^[a-zA-Z0-9]$/.test(normKey)) {
+          gpLastCapFeed = { key: normKey, fromNative: !!fromNative, ts: now };
+          capInp.value = (capInp.value || "") + normKey;
           const ck = capInp.getAttribute("data-k");
           if (ck) {
             if (capInp.classList.contains("gp-otp-inp")) gpGetState(ck)._otpDraft = capInp.value;
@@ -2846,8 +2870,8 @@
           try { capInp.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
           return true;
         }
-        if (k === "Backspace") {
-          gpLastCapFeed = { key: k, fromNative: !!fromNative, ts: now };
+        if (normKey === "Backspace") {
+          gpLastCapFeed = { key: "Backspace", fromNative: !!fromNative, ts: now };
           capInp.value = String(capInp.value || "").slice(0, -1);
           const ck = capInp.getAttribute("data-k");
           if (ck) {
@@ -2857,8 +2881,8 @@
           try { capInp.focus({ preventScroll: true }); } catch (_) {}
           return true;
         }
-        if (k === "Enter") {
-          gpLastCapFeed = { key: k, fromNative: !!fromNative, ts: now };
+        if (normKey === "Enter") {
+          gpLastCapFeed = { key: "Enter", fromNative: !!fromNative, ts: now };
           const ck = capInp.getAttribute("data-k");
           if (!ck) return false;
           gpHoldKbFocus();
@@ -2877,11 +2901,7 @@
             if (ae.isContentEditable || tag === "TEXTAREA" || tag === "SELECT") return false;
             if (tag === "INPUT") {
               const ty = (ae.type || "text").toLowerCase();
-              if (!["button", "submit", "checkbox", "radio"].includes(ty)) {
-                // Allow Space even from a captcha/OTP input (matches existing Spacebar behavior)
-                const isCap = ae.classList && (ae.classList.contains("gp-cap-inp") || ae.classList.contains("gp-otp-inp"));
-                if (!(isCap && (k === "Space" || k === " "))) return false;
-              }
+              if (!["button", "submit", "checkbox", "radio"].includes(ty)) return false;
             }
           }
           return gpFeedCaptchaKey(k, true);

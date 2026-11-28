@@ -47,8 +47,9 @@ function waitForHealth(base, child, getLog, tries = 100) {
   });
 }
 
+let nextTestPort = 18900 + Math.floor(Math.random() * 20000);
 async function withServer(env, fn) {
-  const port = 3900 + Math.floor(Math.random() * 500);
+  const port = nextTestPort++;
   const child = spawn(process.execPath, ["server.js"], {
     cwd: ROOT,
     env: { ...process.env, PORT: String(port), ...env },
