@@ -1,0 +1,68 @@
+{
+  "name": "cloudgst-desktop",
+  "productName": "CloudGST",
+  "version": "6.3.4",
+  "description": "CloudGST Windows Desktop App — 5-Tab Parallel GST Portal Fetch, GSTR-1 Upload, Fee Tracker & Etsy Parser",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "31.7.7",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.cloudgst.desktop",
+    "productName": "CloudGST",
+    "copyright": "CloudGST",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "phone-login.js",
+      "phone-fetch.js",
+      "portal-window.js",
+      "zip-extract.js",
+      "app/**/*",
+      "icon.ico",
+      "icon.png"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "app/**/*"
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CloudGST",
+      "artifactName": "CloudGST-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "CloudGST-Portable.exe"
+    }
+  }
+}

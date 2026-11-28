@@ -1,0 +1,78 @@
+"use strict";
+
+const { contextBridge, ipcRenderer } = require("electron");
+
+const MAX_SLOTS = 5;
+
+contextBridge.exposeInMainWorld("CloudGSTNative", {
+  appVersion: () => ipcRenderer.sendSync("cg:appVersion"),
+  hasBiometric: () => false,
+  bioStatus: () => "none",
+  isBioLockEnabled: () => false,
+  setBioLock: () => {},
+  saveBase64: (name, b64) => ipcRenderer.send("cg:saveBase64", { name: String(name || "file"), b64: String(b64 || "") }),
+  shareBase64: (name, b64, text) =>
+    ipcRenderer.send("cg:shareBase64", { name: String(name || "file"), b64: String(b64 || ""), text: String(text || "") }),
+  shareText: (text, title) => ipcRenderer.send("cg:shareText", { text: String(text || ""), title: String(title || "Share") }),
+  openPortal: (u, p, g, fp, per) =>
+    ipcRenderer.send("cg:openPortal", {
+      u: String(u || ""),
+      p: String(p || ""),
+      g: String(g || ""),
+      fp: String(fp || ""),
+      per: String(per || "")
+    }),
+  phoneMaxParallel: () => MAX_SLOTS,
+  phoneLoginAvailable: () => true,
+  phoneFetchAvailable: () => true,
+  phoneUploadAvailable: () => true,
+  phoneLoginVisible: () => {},
+  phoneLoginStartSlot: (slot, user, pass) =>
+    String(ipcRenderer.sendSync("cg:phoneLoginStartSlot", { slot: Number(slot) || 0, user: String(user || ""), pass: String(pass || "") }) || ""),
+  phoneLoginStart: (user, pass) =>
+    String(ipcRenderer.sendSync("cg:phoneLoginStartSlot", { slot: 0, user: String(user || ""), pass: String(pass || "") }) || ""),
+  phoneLoginCaptchaSlot: (slot, captcha) =>
+    ipcRenderer.send("cg:phoneLoginCaptchaSlot", { slot: Number(slot) || 0, captcha: String(captcha || "") }),
+  phoneLoginCaptcha: (captcha) => ipcRenderer.send("cg:phoneLoginCaptchaSlot", { slot: 0, captcha: String(captcha || "") }),
+  phoneLoginOtpSlot: (slot, otp) => ipcRenderer.send("cg:phoneLoginOtpSlot", { slot: Number(slot) || 0, otp: String(otp || "") }),
+  phoneLoginOtp: (otp) => ipcRenderer.send("cg:phoneLoginOtpSlot", { slot: 0, otp: String(otp || "") }),
+  phoneCancelSlot: (slot) => ipcRenderer.send("cg:phoneCancelSlot", { slot: Number(slot) || 0 }),
+  phoneFetch2bSlot: (slot, fyLabel, monLabel) =>
+    String(ipcRenderer.sendSync("cg:phoneFetch2bSlot", { slot: Number(slot) || 0, fy: String(fyLabel || ""), mon: String(monLabel || "") }) || ""),
+  phoneFetch2b: (fyLabel, monLabel) =>
+    String(ipcRenderer.sendSync("cg:phoneFetch2bSlot", { slot: 0, fy: String(fyLabel || ""), mon: String(monLabel || "") }) || ""),
+  phoneUploadInit: (slot) => !!ipcRenderer.sendSync("cg:phoneUploadInit", { slot: Number(slot) || 0 }),
+  phoneUploadAppend: (slot, chunk) => !!ipcRenderer.sendSync("cg:phoneUploadAppend", { slot: Number(slot) || 0, chunk: String(chunk || "") }),
+  phoneUploadGstr1Slot: (slot, fyLabel, monLabel, fileName) =>
+    String(
+      ipcRenderer.sendSync("cg:phoneUploadGstr1Slot", {
+        slot: Number(slot) || 0,
+        fy: String(fyLabel || ""),
+        mon: String(monLabel || ""),
+        fileName: String(fileName || "GSTR1.json")
+      }) || ""
+    ),
+  phonePayloadFor: (id) => String(ipcRenderer.sendSync("cg:phonePayloadFor", { id: String(id || "") }) || ""),
+  phoneFetchChunk: (id, offset, len) =>
+    String(
+      ipcRenderer.sendSync("cg:phoneFetchChunk", {
+        id: String(id || ""),
+        offset: Math.max(0, Number(offset) || 0),
+        len: Math.max(1, Math.min(Number(len) || 200000, 400000))
+      }) || ""
+    ),
+  clearPhonePayload: (id) => ipcRenderer.send("cg:clearPhonePayload", { id: String(id || "") }),
+  phoneStage: () => String(ipcRenderer.sendSync("cg:phoneStage") || "idle"),
+  hasExternalKeyboard: () => false,
+  hideSoftKeyboard: () => {},
+  getPendingShareMeta: () => "[]",
+  getPendingShareChunk: () => "",
+  clearPendingShare: () => {},
+  toast: (msg) => ipcRenderer.send("cg:toast", { msg: String(msg || "") })
+});
+
+ipcRenderer.on("cg:toast-ui", (_ev, msg) => {
+  try {
+    if (typeof window.showToast === "function") window.showToast(String(msg || ""));
+  } catch (_) {}
+});

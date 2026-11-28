@@ -1,0 +1,429 @@
+"use strict";
+
+const fs = require("fs");
+const http = require("http");
+const path = require("path");
+const { app, BrowserWindow, ipcMain, shell, clipboard } = require("electron");
+const { DesktopLogin } = require("./phone-login");
+const { DesktopFetch } = require("./phone-fetch");
+const { openPortalWindow } = require("./portal-window");
+
+const APP_VERSION = "win-" + (require("./package.json").version || "6.3.4");
+const MAX_SLOTS = 5;
+const PREFERRED_PORT = 18472;
+
+let mainWin = null;
+let assetServer = null;
+let serverPort = PREFERRED_PORT;
+
+const phoneLogins = new Array(MAX_SLOTS).fill(null);
+const phoneFetches = new Array(MAX_SLOTS).fill(null);
+const uploadBuffers = new Array(MAX_SLOTS).fill("");
+const payloads = new Map();
+
+function clampSlot(raw) {
+  const n = Number(raw) || 0;
+  return Math.max(0, Math.min(MAX_SLOTS - 1, n));
+}
+
+function makeId(prefix, slot) {
+  return `${prefix}_${slot}_${Date.now()}_${Math.floor(Math.random() * 9000 + 1000)}`;
+}
+
+function storePayload(id, payload) {
+  if (!id) return;
+  payloads.set(id, String(payload || ""));
+  if (payloads.size > 60) {
+    const oldest = payloads.keys().next().value;
+    if (oldest) payloads.delete(oldest);
+  }
+}
+
+function resolveAppDir() {
+  const unpacked = path.join(__dirname.replace("app.asar", "app.asar.unpacked"), "app");
+  if (fs.existsSync(path.join(unpacked, "index.html"))) return unpacked;
+  const local = path.join(__dirname, "app");
+  if (fs.existsSync(path.join(local, "index.html"))) return local;
+  const repoAssets = path.join(__dirname, "..", "android", "app", "src", "main", "assets", "app");
+  if (fs.existsSync(path.join(repoAssets, "index.html"))) return repoAssets;
+  return local;
+}
+
+function resolveIconPath() {
+  for (const cand of [path.join(__dirname, "icon.ico"), path.join(__dirname, "icon.png")]) {
+    if (fs.existsSync(cand)) return cand;
+  }
+  return undefined;
+}
+
+function mimeFor(ext) {
+  switch (ext.toLowerCase()) {
+    case ".html":
+    case ".htm":
+      return "text/html; charset=utf-8";
+    case ".js":
+    case ".mjs":
+      return "application/javascript; charset=utf-8";
+    case ".css":
+      return "text/css; charset=utf-8";
+    case ".json":
+      return "application/json; charset=utf-8";
+    case ".svg":
+      return "image/svg+xml";
+    case ".png":
+      return "image/png";
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".webp":
+      return "image/webp";
+    case ".ico":
+      return "image/x-icon";
+    case ".woff":
+      return "font/woff";
+    case ".woff2":
+      return "font/woff2";
+    case ".ttf":
+      return "font/ttf";
+    case ".wasm":
+      return "application/wasm";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+function startAssetServer(rootDir) {
+  const absRoot = path.resolve(rootDir);
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer((req, res) => {
+      try {
+        let reqPath = String((req.url || "/").split("?")[0]);
+        reqPath = decodeURIComponent(reqPath);
+        if (!reqPath || reqPath === "/") reqPath = "/index.html";
+        reqPath = reqPath.replace(/^\/+/, "");
+        const filePath = path.resolve(absRoot, reqPath);
+        if (!filePath.startsWith(absRoot) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+          res.writeHead(404, { "Content-Type": "text/plain" });
+          res.end("Not Found");
+          return;
+        }
+        const data = fs.readFileSync(filePath);
+        res.writeHead(200, {
+          "Content-Type": mimeFor(path.extname(filePath)),
+          "Content-Length": data.length,
+          "Cache-Control": "no-cache"
+        });
+        if (req.method === "HEAD") res.end();
+        else res.end(data);
+      } catch (e) {
+        res.writeHead(500, { "Content-Type": "text/plain" });
+        res.end("Server Error");
+      }
+    });
+
+    srv.once("error", () => {
+      srv.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        serverPort = (addr && addr.port) || PREFERRED_PORT;
+        assetServer = srv;
+        resolve(`http://127.0.0.1:${serverPort}/index.html`);
+      });
+    });
+
+    srv.listen(PREFERRED_PORT, "127.0.0.1", () => {
+      serverPort = PREFERRED_PORT;
+      assetServer = srv;
+      resolve(`http://127.0.0.1:${serverPort}/index.html`);
+    });
+  });
+}
+
+function safeFileName(raw) {
+  let n = String(raw || "").trim().replace(/[\\/:*?"<>|]/g, "_");
+  if (!n) n = `CloudGST_${Date.now()}`;
+  if (n.length > 100) n = n.slice(-100);
+  return n;
+}
+
+function saveToDownloads(name, b64) {
+  const dlDir = app.getPath("downloads");
+  const clean = safeFileName(name);
+  let target = path.join(dlDir, clean);
+  if (fs.existsSync(target)) {
+    const ext = path.extname(clean);
+    const base = path.basename(clean, ext);
+    target = path.join(dlDir, `${base}_${Date.now()}${ext}`);
+  }
+  const buf = Buffer.from(String(b64 || ""), "base64");
+  fs.writeFileSync(target, buf);
+  return target;
+}
+
+function notifyUiToast(msg) {
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send("cg:toast-ui", String(msg || ""));
+  }
+}
+
+function registerIpc() {
+  ipcMain.on("cg:appVersion", (ev) => {
+    ev.returnValue = APP_VERSION;
+  });
+
+  ipcMain.on("cg:phoneLoginStartSlot", (ev, arg) => {
+    const slot = clampSlot(arg && arg.slot);
+    const id = makeId("pl", slot);
+    payloads.delete(id);
+    if (!phoneLogins[slot]) {
+      phoneLogins[slot] = new DesktopLogin(slot, (rid, payload) => storePayload(rid, payload));
+    }
+    if (phoneLogins[slot].isBusy()) {
+      storePayload(id, JSON.stringify({ ok: false, source: "phone", code: "busy", error: `Tab ${slot + 1} par login pehle se chal raha hai.` }));
+      ev.returnValue = id;
+      return;
+    }
+    phoneLogins[slot].start(id, arg && arg.user, arg && arg.pass);
+    ev.returnValue = id;
+  });
+
+  ipcMain.on("cg:phoneLoginCaptchaSlot", (_ev, arg) => {
+    const slot = clampSlot(arg && arg.slot);
+    if (phoneLogins[slot]) phoneLogins[slot].submitCaptcha(arg && arg.captcha);
+  });
+
+  ipcMain.on("cg:phoneLoginOtpSlot", (_ev, arg) => {
+    const slot = clampSlot(arg && arg.slot);
+    if (phoneLogins[slot]) phoneLogins[slot].submitOtp(arg && arg.otp);
+  });
+
+  ipcMain.on("cg:phoneCancelSlot", (_ev, arg) => {
+    const slot = clampSlot(arg && arg.slot);
+    if (phoneLogins[slot]) phoneLogins[slot].cancel();
+    if (phoneFetches[slot]) phoneFetches[slot].cancel();
+    uploadBuffers[slot] = "";
+  });
+
+  ipcMain.on("cg:phoneFetch2bSlot", (ev, arg) => {
+    const slot = clampSlot(arg && arg.slot);
+    const id = makeId("pf", slot);
+    payloads.delete(id);
+    if (!phoneFetches[slot]) {
+      phoneFetches[slot] = new DesktopFetch(slot, (rid, payload) => storePayload(rid, payload));
+    }
+    phoneFetches[slot].start(id, arg && arg.fy, arg && arg.mon);
+    ev.returnValue = id;
+  });
+
+  ipcMain.on("cg:phoneUploadInit", (ev, arg) => {
+    const slot = clampSlot(arg && arg.slot);
+    uploadBuffers[slot] = "";
+    ev.returnValue = true;
+  });
+
+  ipcMain.on("cg:phoneUploadAppend", (ev, arg) => {
+    const slot = clampSlot(arg && arg.slot);
+    const ch = String((arg && arg.chunk) || "");
+    if (uploadBuffers[slot].length + ch.length <= 30 * 1024 * 1024) {
+      uploadBuffers[slot] += ch;
+    }
+    ev.returnValue = true;
+  });
+
+  ipcMain.on("cg:phoneUploadGstr1Slot", (ev, arg) => {
+    const slot = clampSlot(arg && arg.slot);
+    const id = makeId("pu", slot);
+    const b64 = uploadBuffers[slot] || "";
+    uploadBuffers[slot] = "";
+    payloads.delete(id);
+    if (!phoneFetches[slot]) {
+      phoneFetches[slot] = new DesktopFetch(slot, (rid, payload) => storePayload(rid, payload));
+    }
+    phoneFetches[slot].startUploadGstr1(id, arg && arg.fy, arg && arg.mon, arg && arg.fileName, b64);
+    ev.returnValue = id;
+  });
+
+  ipcMain.on("cg:phonePayloadFor", (ev, arg) => {
+    const id = String((arg && arg.id) || "");
+    ev.returnValue = payloads.get(id) || "";
+  });
+
+  ipcMain.on("cg:phoneFetchChunk", (ev, arg) => {
+    const id = String((arg && arg.id) || "");
+    const p = payloads.get(id) || "";
+    const off = Math.max(0, Number(arg && arg.offset) || 0);
+    const len = Math.max(1, Math.min(Number(arg && arg.len) || 200000, 400000));
+    ev.returnValue = p.slice(off, off + len);
+  });
+
+  ipcMain.on("cg:clearPhonePayload", (_ev, arg) => {
+    const id = String((arg && arg.id) || "");
+    if (id) payloads.delete(id);
+  });
+
+  ipcMain.on("cg:phoneStage", (ev) => {
+    const parts = [];
+    for (let i = 0; i < MAX_SLOTS; i++) {
+      if (phoneLogins[i] && phoneLogins[i].isBusy()) parts.push(`T${i + 1}:login:${phoneLogins[i].stage()}`);
+      else if (phoneFetches[i] && phoneFetches[i].isBusy()) parts.push(`T${i + 1}:fetch:${phoneFetches[i].stage()}`);
+    }
+    ev.returnValue = parts.length ? parts.join(" | ") : "idle";
+  });
+
+  ipcMain.on("cg:openPortal", (_ev, arg) => {
+    openPortalWindow({
+      username: (arg && arg.u) || "",
+      password: (arg && arg.p) || "",
+      gstin: (arg && arg.g) || "",
+      fp: (arg && arg.fp) || "",
+      periodLabel: (arg && arg.per) || "",
+      parent: mainWin,
+      iconPath: resolveIconPath()
+    });
+  });
+
+  ipcMain.on("cg:saveBase64", (_ev, arg) => {
+    try {
+      const saved = saveToDownloads(arg && arg.name, arg && arg.b64);
+      notifyUiToast(`✅ Downloads me save ho gaya: ${path.basename(saved)}`);
+    } catch (e) {
+      notifyUiToast(`❌ File save nahi hui: ${e && e.message ? e.message : e}`);
+    }
+  });
+
+  ipcMain.on("cg:shareBase64", (_ev, arg) => {
+    try {
+      const saved = saveToDownloads(arg && arg.name, arg && arg.b64);
+      if (arg && arg.text) {
+        try {
+          clipboard.writeText(String(arg.text));
+        } catch (_) {}
+      }
+      shell.showItemInFolder(saved);
+      notifyUiToast(`✅ Downloads me save hua aur folder khol diya: ${path.basename(saved)}`);
+    } catch (e) {
+      notifyUiToast(`❌ Share/Save fail: ${e && e.message ? e.message : e}`);
+    }
+  });
+
+  ipcMain.on("cg:shareText", (_ev, arg) => {
+    try {
+      clipboard.writeText(String((arg && arg.text) || ""));
+      notifyUiToast("📋 Clipboard par copy ho gaya!");
+    } catch (_) {}
+  });
+
+  ipcMain.on("cg:toast", (_ev, arg) => {
+    notifyUiToast(arg && arg.msg);
+  });
+}
+
+async function createMainWindow() {
+  const indexUrl = await startAssetServer(resolveAppDir());
+  const win = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 960,
+    minHeight: 640,
+    title: "CloudGST",
+    icon: resolveIconPath(),
+    autoHideMenuBar: true,
+    backgroundColor: "#12265C",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+
+  win.webContents.on("did-finish-load", () => {
+    win.webContents
+      .executeJavaScript(
+        `(function(){
+          document.documentElement.classList.add('native-app');
+          if(window.__cgWinDlShim)return;window.__cgWinDlShim=1;
+          function bridgeA(a){try{
+            var h=(a&&a.getAttribute&&a.getAttribute('href'))||(a&&a.href)||'';
+            if(h.indexOf('blob:')!==0&&h.indexOf('data:')!==0)return false;
+            var nm=(a.getAttribute&&a.getAttribute('download'))||('CloudGST_'+Date.now());
+            fetch(h).then(function(r){return r.blob();}).then(function(b){
+              var fr=new FileReader();fr.onload=function(){
+                var b64=String(fr.result||'').split(',')[1]||'';
+                if(b64&&window.CloudGSTNative&&CloudGSTNative.saveBase64)CloudGSTNative.saveBase64(nm,b64);
+              };fr.readAsDataURL(b);
+            }).catch(function(){});
+            return true;
+          }catch(e){return false;}}
+          var oc=HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click=function(){if(bridgeA(this))return;return oc.apply(this,arguments);};
+        })();`,
+        true
+      )
+      .catch(() => {});
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url && (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:") || url.startsWith("tel:"))) {
+      shell.openExternal(url).catch(() => {});
+    }
+    return { action: "deny" };
+  });
+
+  win.webContents.on("will-navigate", (ev, url) => {
+    if (!url.startsWith(`http://127.0.0.1:${serverPort}/`)) {
+      ev.preventDefault();
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        shell.openExternal(url).catch(() => {});
+      }
+    }
+  });
+
+  win.webContents.session.on("will-download", (_ev, item) => {
+    try {
+      const dlDir = app.getPath("downloads");
+      const clean = safeFileName(item.getFilename());
+      item.setSavePath(path.join(dlDir, clean));
+      item.once("done", (_e, state) => {
+        if (state === "completed") notifyUiToast(`✅ Downloads me save ho gaya: ${clean}`);
+      });
+    } catch (_) {}
+  });
+
+  win.loadURL(indexUrl).catch(() => {});
+  mainWin = win;
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWin) {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    registerIpc();
+    createMainWindow();
+  });
+
+  app.on("before-quit", () => {
+    for (let i = 0; i < MAX_SLOTS; i++) {
+      try {
+        if (phoneLogins[i]) phoneLogins[i].destroy();
+      } catch (_) {}
+      try {
+        if (phoneFetches[i]) phoneFetches[i].destroy();
+      } catch (_) {}
+    }
+    try {
+      if (assetServer) assetServer.close();
+    } catch (_) {}
+  });
+
+  app.on("window-all-closed", () => {
+    app.quit();
+  });
+}
