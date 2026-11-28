@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.2
+  RELEASE_TAG: android-v6.3.3
 
 jobs:
   build:
@@ -111,7 +111,7 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.2)
+          ## CloudGST Android APK (v6.3.3)
 
           Install kaise karein:
           1. Neeche **CloudGST.apk** download karein.
@@ -119,16 +119,15 @@ jobs:
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Bug Fixes (v6.3.2):
-          - 🛡️ **1 Spacebar = Strictly 1 Captcha**: Double-trigger bug fixed (350ms cooldown + unified Spacebar handler + synchronous in-flight guard) — ab 1 baar Space dabane par sirf 1 hi captcha khulega!
-          - 🛡️ **Mid-Typing Focus Protection & Double-Back Guard**: Typing ke beech focus nahi chheenega aur `Esc` ek baar dabane par sirf 1 step Back jayega.
+          Bug Fix (v6.3.3):
+          - 🛡️ **Bina Captcha ke Fetching Shuru Hone ka Bug Fixed**: Har naye Fetch par ab us slot ka purana DOM + stale session cookies saaf hokar fresh GST login page load hota hai, aur captcha submit kiye bina kabhi false `loggedIn` trigger nahi hoga (strict `/auth/` URL verify).
           EOF
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_2.zip" app)
-          ls -lh "CloudGST_web_v6_3_2.zip"
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_3.zip" app)
+          ls -lh "CloudGST_web_v6_3_3.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_2.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_3.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.2 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.3 (APK + Web Bundle)" \
             --notes-file notes.md

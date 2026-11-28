@@ -103,13 +103,9 @@ public class PhoneLogin {
     public void start(String id, String user, String pass, ViewGroup host) {
         stage = "start";
         this.reqId = id == null ? "" : id;
-        final String newUser = user == null ? "" : user.trim();
-        final boolean switchingClient = !lastLoggedInUser.isEmpty()
-                && !newUser.isEmpty()
-                && !lastLoggedInUser.equalsIgnoreCase(newUser);
-
-        this.username = newUser;
+        this.username = user == null ? "" : user.trim();
         this.password = pass == null ? "" : pass;
+        this.lastLoggedInUser = "";
         finished = false;
         awaitingUserInput = false;
         wrongCapPending = false;
@@ -138,19 +134,20 @@ public class PhoneLogin {
                     wv.loadUrl(LOGIN_URL);
                     h.postDelayed(tickRun, 1400);
                 };
-                if (switchingClient) {
-                    stage = "clear-session";
-                    lastLoggedInUser = "";
-                    try {
-                        CookieManager cm = cookieManagerForSlot(slot);
-                        cm.removeAllCookies(ignored -> {
-                            try { cm.flush(); } catch (Throwable ignored2) { }
-                            beginLoad.run();
-                        });
-                    } catch (Throwable t) {
+                // Hamesha purane client ka DOM + session cookies saaf karke fresh login page kholein,
+                // taaki bina captcha ke kabhi stale/wrong session se fetch shuru na ho!
+                stage = "clear-session";
+                if (wv != null) {
+                    wv.stopLoading();
+                    wv.loadUrl("about:blank");
+                }
+                try {
+                    CookieManager cm = cookieManagerForSlot(slot);
+                    cm.removeAllCookies(ignored -> {
+                        try { cm.flush(); } catch (Throwable ignored2) { }
                         beginLoad.run();
-                    }
-                } else {
+                    });
+                } catch (Throwable t) {
                     beginLoad.run();
                 }
             });
@@ -276,6 +273,26 @@ public class PhoneLogin {
                     return;
                 }
                 if ("IN".equals(t)) {
+                    // Phase 1 (captcha dhoondhte waqt) kabhi bina captcha ke loggedIn accept nahi karna!
+                    if (phase != PHASE_AFTER_SUBMIT) {
+                        stage = "reset-stale-in";
+                        try {
+                            CookieManager cm = cookieManagerForSlot(slot);
+                            cm.removeAllCookies(ignored -> {
+                                try { cm.flush(); } catch (Throwable ignored2) { }
+                                if (!finished && wv != null) {
+                                    wv.loadUrl(LOGIN_URL);
+                                    h.postDelayed(tickRun, 1600);
+                                }
+                            });
+                        } catch (Throwable ignored) {
+                            if (!finished && wv != null) {
+                                wv.loadUrl(LOGIN_URL);
+                                h.postDelayed(tickRun, 1600);
+                            }
+                        }
+                        return;
+                    }
                     lastLoggedInUser = username;
                     try { cookieManagerForSlot(slot).flush(); } catch (Throwable ignored) { }
                     deliver(ok("loggedIn"));
@@ -454,6 +471,8 @@ public class PhoneLogin {
                 + "if(d&&d.set)d.set.call(e,v);else e.value=v;"
                 + "['input','keyup','change','blur'].forEach(function(n){e.dispatchEvent(new Event(n,{bubbles:true}));});"
                 + "try{if(window.angular){var s=angular.element(e).scope();if(s&&s.$apply)s.$apply();}}catch(a){}}catch(x){}};"
+                + "var href=String(location.href||'').toLowerCase();"
+                + "if(href.indexOf('gst.gov.in')<0)return JSON.stringify({t:'WAIT',u:href.slice(0,90)});"
                 + "var B=T(D.body||D.documentElement),pw=null,u=null,cf=null;"
                 + "Q('input').forEach(function(e){var g=((e.type||'')+' '+(e.id||'')+' '+(e.name||'')+' '+(e.placeholder||'')).toLowerCase();"
                 + "if(!cf&&/captcha/.test(g))cf=e;else if(!pw&&(e.type==='password'||/pass|pwd/.test(g)))pw=e;"
@@ -465,26 +484,27 @@ public class PhoneLogin {
                 + "if(!cs&&cf){var bx=cf.closest&&cf.closest('div,td,li,section,form');if(bx)Q('img,canvas',bx).some(function(m){cs=imgToDataUrl(m);return !!cs;});}"
                 + "if(pw&&cs)return JSON.stringify({t:'CAPTCHA',src:cs});"
                 + "if(pw&&!cs){if(u&&!window.__cgCapTrig){window.__cgCapTrig=1;F(u,'gstuser');try{pw.focus();pw.click();}catch(e){}}return JSON.stringify({t:'CAPWAIT'});}"
-                + "if(!pw&&/dashboard|logout|sign out|return dashboard/i.test(B))return JSON.stringify({t:'IN'});"
                 + "var hit=Q('button,a,input[type=button],input[type=submit]').some(function(b){if(!vis(b))return false;"
                 + "if(/^(LOGIN|LOG IN|SIGN IN|PROCEED|CONTINUE|CLICK HERE)/.test(T(b).toUpperCase())){try{b.click();}catch(e){}return true;}return false;});"
                 + "if(hit)return JSON.stringify({t:'CLICKLOGIN'});"
-                + "return JSON.stringify({t:'WAIT',u:String(location.href||'').slice(0,90),pw:!!pw,user:!!u,cap:!!cs});"
+                + "return JSON.stringify({t:'WAIT',u:href.slice(0,90),pw:!!pw,user:!!u,cap:!!cs});"
                 + "}catch(e){return JSON.stringify({t:'ERR',m:String((e&&e.message)||e)});}})()";
     }
 
     private String buildAfterSubmitScript() {
         return "(function(){try{"
+                + "var href=String(location.href||'').toLowerCase();"
                 + "var body=String(((document.body&&(document.body.innerText||document.body.textContent))||'')).replace(/\\s+/g,' ');"
                 + "var otp=document.querySelector('input[name*=otp i],input[id*=otp i],input[placeholder*=OTP i]');"
                 + "if(otp) return JSON.stringify({t:'OTPREQ'});"
                 + "var hasPw=!!document.querySelector('input[type=password]');"
-                + "if(!hasPw&&/dashboard|logout|sign out|return dashboard/i.test(body)) return JSON.stringify({t:'IN'});"
+                + "var isAuthUrl=href.indexOf('gst.gov.in')>=0&&href.indexOf('/auth/')>=0&&href.indexOf('/login')<0;"
+                + "if(isAuthUrl&&!hasPw&&/logout|sign\\s*out|return\\s+dashboard|fowelcome/i.test(body)) return JSON.stringify({t:'IN'});"
                 + "if(/invalid\\s+captcha|wrong\\s+captcha|captcha.*(mismatch|incorrect|invalid)|enter\\s+valid\\s+characters/i.test(body))"
                 + "  return JSON.stringify({t:'WRONGCAP'});"
                 + "if(/invalid\\s+(user\\s*id|username|password)|user\\s*id.*not\\s*(valid|exist)|incorrect\\s+password|account\\s+locked/i.test(body))"
                 + "  return JSON.stringify({t:'ERRMSG',msg:body.slice(0,140)});"
-                + "return JSON.stringify({t:'WAIT',u:String(location.href||'')});"
+                + "return JSON.stringify({t:'WAIT',u:href});"
                 + "}catch(e){return JSON.stringify({t:'WAIT'});}})()";
     }
 

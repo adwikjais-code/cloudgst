@@ -299,8 +299,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 91, "versionCode must be >= 91 to upgrade cleanly over v6.3.1 (90)");
-  assert.match(gradle, /versionName\s+'6\.3\.2'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 92, "versionCode must be >= 92 to upgrade cleanly over v6.3.2 (91)");
+  assert.match(gradle, /versionName\s+'6\.3\.3'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -394,4 +394,12 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(iosPortal, /UIKeyCommand\.inputEscape/, "iOS PortalLoginViewController must close on Escape");
   assert.match(iosPortal, /angular\.element\(el\)\.scope/, "iOS PortalLoginViewController must trigger Angular scope apply on auto-fill");
   assert.match(androidPortal, /KEYCODE_ESCAPE/, "Android PortalLoginActivity must close on Escape");
+
+  // v6.3.3: PhoneLogin must never skip captcha via stale DOM or false 'dashboard' match on /services/login
+  const iosPhoneLogin = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PhoneLogin.swift"), "utf8");
+  const androidPhoneLogin = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PhoneLogin.java"), "utf8");
+  assert.match(iosPhoneLogin, /reset-stale-in/, "iOS PhoneLogin must reject IN during captcha discovery phase");
+  assert.match(iosPhoneLogin, /isAuthUrl/, "iOS PhoneLogin must require /auth/ URL before declaring loggedIn");
+  assert.match(androidPhoneLogin, /reset-stale-in/, "Android PhoneLogin must reject IN during captcha discovery phase");
+  assert.match(androidPhoneLogin, /isAuthUrl/, "Android PhoneLogin must require /auth/ URL before declaring loggedIn");
 });
