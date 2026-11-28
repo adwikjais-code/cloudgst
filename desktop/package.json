@@ -33,7 +33,9 @@
     ],
     "asar": true,
     "asarUnpack": [
-      "app/**/*"
+      "app/**/*",
+      "icon.ico",
+      "icon.png"
     ],
     "win": {
       "icon": "icon.ico",

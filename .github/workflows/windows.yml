@@ -37,7 +37,7 @@ jobs:
           npm test
 
       - name: Stage web bundle & generate Windows ICO from J&A logo
-        shell: pwsh
+        shell: powershell
         run: |
           if (Test-Path "desktop/app") { Remove-Item -Recurse -Force "desktop/app" }
           Copy-Item -Recurse "android/app/src/main/assets/app" "desktop/app"
