@@ -632,6 +632,39 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         }
     }
 
+    // MARK: - iPad Hardware Keyboard Shortcuts (Ctrl+1..5, Ctrl+S, Esc)
+
+    override var keyCommands: [UIKeyCommand]? {
+        func mk(_ input: String, _ mods: UIKeyModifierFlags, _ sel: Selector, _ title: String) -> UIKeyCommand {
+            let cmd = UIKeyCommand(input: input, modifierFlags: mods, action: sel)
+            cmd.discoverabilityTitle = title
+            if #available(iOS 15.0, *) { cmd.wantsPriorityOverSystemBehavior = true }
+            return cmd
+        }
+        return [
+            mk("1", .control, #selector(kbPage1), "Clients"),
+            mk("2", .control, #selector(kbPage2), "Fees"),
+            mk("3", .control, #selector(kbPage3), "Etsy Master"),
+            mk("4", .control, #selector(kbPage4), "GSTR-1 JSON"),
+            mk("5", .control, #selector(kbPage5), "GST Portal"),
+            mk("s", .control, #selector(kbSearch), "Search"),
+            mk(UIKeyCommand.inputEscape, [], #selector(kbBack), "Back")
+        ]
+    }
+
+    private func sendShortcut(_ cmd: String) {
+        guard pageFinished, lockView == nil else { return }
+        webView.evaluateJavaScript("(window.cloudGstHandleShortcut&&window.cloudGstHandleShortcut(\(jsQuote(cmd))))", completionHandler: nil)
+    }
+
+    @objc private func kbPage1() { sendShortcut("page:1") }
+    @objc private func kbPage2() { sendShortcut("page:2") }
+    @objc private func kbPage3() { sendShortcut("page:3") }
+    @objc private func kbPage4() { sendShortcut("page:4") }
+    @objc private func kbPage5() { sendShortcut("page:5") }
+    @objc private func kbSearch() { sendShortcut("search") }
+    @objc private func kbBack() { sendShortcut("back") }
+
     // MARK: - Toast & Utils
 
     private func showToast(_ message: String) {

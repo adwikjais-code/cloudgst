@@ -299,8 +299,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 88, "versionCode must be >= 88 to upgrade cleanly over v6.2.0 (87)");
-  assert.match(gradle, /versionName\s+'6\.2\.1'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 89, "versionCode must be >= 89 to upgrade cleanly over v6.2.1 (88)");
+  assert.match(gradle, /versionName\s+'6\.3\.0'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -372,4 +372,20 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(iosMain, /window\.CloudGSTNative\s*=/, "iOS MainViewController must inject synchronous window.CloudGSTNative bridge");
   assert.match(iosMain, /WKWebsiteDataStore\.nonPersistent\(\)/, "iOS MainViewController must isolate 5 parallel slots via nonPersistent WKWebsiteDataStore");
   assert.match(iosFetch, /startUploadGstr1/, "iOS PhoneFetch must support GSTR-1 JSON direct upload");
+
+  // v6.3.0 UX & keyboard shortcut regression checks
+  const portalJsV63 = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
+  const iosPortal = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PortalLoginViewController.swift"), "utf8");
+  const androidPortal = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PortalLoginActivity.java"), "utf8");
+  assert.match(portalJsV63, /function gpFocusCaptchaEl\(/, "Portal must reliably auto-focus active captcha input");
+  assert.match(portalJsV63, /window\.cloudGstHandleShortcut\s*=/, "Global keyboard shortcut handler must be registered");
+  assert.match(portalJsV63, /cgFocusActiveSearch/, "Ctrl+S must focus the active page search input");
+  assert.match(portalJsV63, /e\.key === "Escape"/, "Escape key must trigger back/close navigation");
+  assert.doesNotMatch(portalJsV63, /btn\.id\s*=\s*"gpNativeBioBtn"/, "Top header must not inject gpNativeBioBtn fingerprint toggle");
+  assert.match(trackerSyncJs, /window\.CloudGSTNative\.openPortal\(/, "Direct Portal Login must use CloudGSTNative.openPortal for auto-fill");
+  assert.match(trackerSyncJs, /Would you like to use Fingerprint/, "First password save must prompt user for Fingerprint / Touch ID");
+  assert.match(iosMain, /override var keyCommands/, "iOS MainViewController must expose hardware keyboard UIKeyCommands");
+  assert.match(iosPortal, /UIKeyCommand\.inputEscape/, "iOS PortalLoginViewController must close on Escape");
+  assert.match(iosPortal, /angular\.element\(el\)\.scope/, "iOS PortalLoginViewController must trigger Angular scope apply on auto-fill");
+  assert.match(androidPortal, /KEYCODE_ESCAPE/, "Android PortalLoginActivity must close on Escape");
 });

@@ -958,16 +958,44 @@
           gpCopyText(b.getAttribute("data-copy-gstin"), "ECO GSTIN");
         }));
 
+        function gpFocusCaptchaEl(el) {
+          if (!el || el.disabled) return false;
+          try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+          const doFocus = () => {
+            try {
+              if (!document.body.contains(el) || el.disabled) return;
+              el.focus({ preventScroll: true });
+              const len = (el.value || "").length;
+              if (el.setSelectionRange) el.setSelectionRange(len, len);
+            } catch (_) {
+              try { el.focus(); } catch (_2) {}
+            }
+          };
+          doFocus();
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(doFocus);
+          setTimeout(doFocus, 90);
+          return true;
+        }
+
         if (focusKey) {
-          const inp = document.querySelector(`#pagePortalMain .gp-cap-inp[data-k="${CSS.escape(focusKey)}"]`);
-          if (inp) { inp.focus(); inp.scrollIntoView({ behavior: "smooth", block: "center" }); }
+          const inp = document.querySelector(`#pagePortalMain .gp-cap-inp[data-k="${CSS.escape(focusKey)}"]:not([disabled]), #pagePortalMain .gp-otp-inp[data-k="${CSS.escape(focusKey)}"]:not([disabled])`);
+          if (inp) gpFocusCaptchaEl(inp);
         } else if (_activeInp) {
           const inp = document.querySelector(`#pagePortalMain ${_activeInp.sel}`);
           if (inp && !inp.disabled) {
-            try {
-              inp.focus({ preventScroll: true });
-              if (typeof _activeInp.pos === "number") inp.setSelectionRange(_activeInp.pos, _activeInp.pos);
-            } catch (_) {}
+            gpFocusCaptchaEl(inp);
+            try { if (typeof _activeInp.pos === "number") inp.setSelectionRange(_activeInp.pos, _activeInp.pos); } catch (_) {}
+          } else {
+            const nextInp = document.querySelector("#pagePortalMain .gp-cap-inp:not([disabled]), #pagePortalMain .gp-otp-inp:not([disabled])");
+            if (nextInp) gpFocusCaptchaEl(nextInp);
+          }
+        } else {
+          // If no text input is currently focused and a captcha/OTP input is waiting, auto-focus it so user can type immediately
+          const ae = document.activeElement;
+          const isTypingElsewhere = ae && ae.nodeType === 1 && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable);
+          if (!isTypingElsewhere && !document.querySelector(".fixed.inset-0:not(.hidden)")) {
+            const waitingInp = document.querySelector("#pagePortalMain .gp-cap-inp:not([disabled]), #pagePortalMain .gp-otp-inp:not([disabled])");
+            if (waitingInp) gpFocusCaptchaEl(waitingInp);
           }
         }
       }
@@ -2121,13 +2149,26 @@
         a.click();
       });
 
-      // ===== Android back / swipe gesture: pehle modal band, phir pichhla page, phir app =====
+      // ===== Android back / swipe gesture / Esc key: pehle dropdown/drawer/modal band, phir pichhla page, phir app =====
       window.cloudGstHandleBack = function () {
         try {
+          // 0) Close open inline popups / menus / drawers first
+          const popupIds = ["gstLoginPanel", "addClientMenu", "jsonClientSearchDropdown", "masterClientSearchDropdown", "gpSettingsDrawer"];
+          for (const pid of popupIds) {
+            const el = document.getElementById(pid);
+            if (!el) continue;
+            const hidden = el.classList.contains("hidden") || (el.style && el.style.display === "none");
+            if (!hidden) {
+              if (pid === "gstLoginPanel") { el.remove(); }
+              else { el.classList.add("hidden"); }
+              return true;
+            }
+          }
           // 1) sabse upar wala khula modal/popup band karo (jo bhi ho)
           const overlays = Array.prototype.slice.call(document.querySelectorAll('[id$="Overlay"]'));
           for (let i = overlays.length - 1; i >= 0; i--) {
             const el = overlays[i];
+            if (el.id === "pinLockOverlay" || el.id === "deviceOtpOverlay") continue;
             const hidden = el.classList.contains("hidden") || (el.style && el.style.display === "none");
             if (!hidden) {
               el.classList.add("hidden");
@@ -2497,51 +2538,23 @@
       })();
 
       // ===== APK: header me seedha 👆 Fingerprint button (option dhoondhna na pade) =====
-      (function gpInitNativeBioHeader() {
+      // Top header me Fingerprint ON/OFF button nahi dikhana (ab first password save par prompt puchhta hai, aur Settings drawer me toggle rahega)
+      (function gpInitNativeBioHelper() {
         const native = window.CloudGSTNative;
         if (!native) return;
-        const lockBtn = document.getElementById("lockAppBtn");
-        if (!lockBtn || document.getElementById("gpNativeBioBtn")) return;
-
-        const btn = document.createElement("button");
-        btn.id = "gpNativeBioBtn";
-        btn.type = "button";
-        btn.className = "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 transition";
-        btn.innerHTML = "<span>👆 Fingerprint: —</span>";
-        lockBtn.insertAdjacentElement("afterend", btn);
-
-        const status = () => {
-          try { if (native.bioStatus) return String(native.bioStatus()); } catch (_) {}
-          try { return native.hasBiometric() ? "ok" : "none"; } catch (_) { return "none"; }
-        };
-        const isOn = () => { try { return !!native.isBioLockEnabled(); } catch (_) { return false; } };
-
-        const paint = () => {
-          const st = status();
+        const oldBtn = document.getElementById("gpNativeBioBtn");
+        if (oldBtn) oldBtn.remove();
+        window.gpToggleNativeBio = () => {
+          const st = native.bioStatus ? String(native.bioStatus()) : (native.hasBiometric && native.hasBiometric() ? "fingerprint" : "none");
           if (st === "none") {
-            btn.innerHTML = "<span>👆 Fingerprint: set nahi</span>";
-            btn.className = "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-amber-500/40 bg-amber-500/15 text-amber-200 transition";
-          } else if (isOn()) {
-            btn.innerHTML = "<span>👆 Fingerprint: ON</span>";
-            btn.className = "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-400/50 bg-emerald-500 text-white transition";
-          } else {
-            btn.innerHTML = "<span>👆 Fingerprint: OFF</span>";
-            btn.className = "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 transition";
-          }
-        };
-
-        btn.addEventListener("click", () => {
-          if (status() === "none") {
-            if (window.showToast) showToast("⚠️ Phone Settings → Security → Fingerprint / Screen lock (PIN) set karein, phir yeh dabayein");
+            if (window.showToast) showToast("⚠️ Device Settings me pehle Fingerprint / Touch ID ya Passcode set karein");
             return;
           }
-          try { native.setBioLock(!isOn()); } catch (_) {}
-          setTimeout(() => { paint(); if (window.__gpPaintBioLock) window.__gpPaintBioLock(); }, 400);
-        });
-
-        window.gpToggleNativeBio = () => btn.click();
-        paint();
-        window.__gpPaintNativeBioHeader = paint;
+          let on = false;
+          try { on = !!native.isBioLockEnabled(); } catch (_) {}
+          try { native.setBioLock(!on); } catch (_) {}
+          setTimeout(() => { if (window.__gpPaintBioLock) window.__gpPaintBioLock(); }, 400);
+        };
       })();
 
       document.getElementById("gpSavedJsonSel")?.addEventListener("change", (e) => {
@@ -2662,6 +2675,109 @@
         e.stopPropagation();
         if (e.repeat) return;
         gpTriggerNextFetchBySpace();
+      }, true);
+
+      // ===== Global Keyboard Shortcuts (iPad / Android / PC Physical Keyboard) =====
+      // Ctrl+1 Clients | Ctrl+2 Fees | Ctrl+3 Etsy Master | Ctrl+4 GSTR-1 JSON | Ctrl+5 GST Portal
+      // Ctrl+S Focus active page Search | Esc Back / Close modal | Auto-capture typing into active Captcha box
+      function cgFocusActiveSearch() {
+        const pickVisible = (ids) => {
+          for (const id of ids) {
+            const el = document.getElementById(id);
+            if (!el) continue;
+            const ov = el.closest('[id$="Overlay"]');
+            if (ov && (ov.classList.contains("hidden") || ov.style.display === "none")) continue;
+            if (el.offsetParent !== null) return el;
+          }
+          return null;
+        };
+        const modalSearch = pickVisible(["shareInboxSearchInp", "gpB2bSearchInp"]);
+        const pageMap = {
+          tracker: "searchInput",
+          fees: "feeSearchInput",
+          master: "masterClientSearchInput",
+          json: "jsonClientSearchInput",
+          portal: "gpSearchInp"
+        };
+        const target = modalSearch || document.getElementById(pageMap[currentAppPage] || "searchInput");
+        if (!target) return false;
+        try { target.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+        try { target.focus(); target.select(); } catch (_) {}
+        return true;
+      }
+
+      window.cloudGstHandleShortcut = function (cmd) {
+        try {
+          if (cmd === "page:1") { switchAppPage("tracker"); return true; }
+          if (cmd === "page:2") { switchAppPage("fees"); return true; }
+          if (cmd === "page:3") { switchAppPage("master"); return true; }
+          if (cmd === "page:4") { switchAppPage("json"); return true; }
+          if (cmd === "page:5") { switchAppPage("portal"); return true; }
+          if (cmd === "search") { return cgFocusActiveSearch(); }
+          if (cmd === "back") { return !!(window.cloudGstHandleBack && window.cloudGstHandleBack()); }
+          return false;
+        } catch (_) {
+          return false;
+        }
+      };
+
+      document.addEventListener("keydown", (e) => {
+        if (!e) return;
+        // 1) Escape -> Back / close modal, drawer, or return to previous page
+        if (e.key === "Escape") {
+          const handled = window.cloudGstHandleBack && window.cloudGstHandleBack();
+          if (handled) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          return;
+        }
+
+        // 2) Ctrl+1..5 -> Switch pages | Ctrl+S -> Focus current page Search input
+        if (e.ctrlKey && !e.altKey) {
+          const k = String(e.key || "").toLowerCase();
+          if (k === "1" || k === "2" || k === "3" || k === "4" || k === "5") {
+            e.preventDefault();
+            e.stopPropagation();
+            window.cloudGstHandleShortcut("page:" + k);
+            return;
+          }
+          if (k === "s") {
+            e.preventDefault();
+            e.stopPropagation();
+            window.cloudGstHandleShortcut("search");
+            return;
+          }
+        }
+
+        // 3) Portal page auto-capture: if a Captcha/OTP box is waiting & user starts typing on keyboard without tapping it first
+        if (!e.ctrlKey && !e.altKey && !e.metaKey && currentAppPage === "portal" && !gpCredsMode) {
+          if (document.querySelector(".fixed.inset-0:not(.hidden)")) return;
+          const t = e.target;
+          const inField = t && t.nodeType === 1 && (
+            t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT" ||
+            (t.tagName === "INPUT" && !["button", "submit", "checkbox", "radio"].includes(String(t.type || "text").toLowerCase()))
+          );
+          if (inField) return;
+          const capInp = document.querySelector("#pagePortalMain .gp-cap-inp:not([disabled]), #pagePortalMain .gp-otp-inp:not([disabled])");
+          if (!capInp) return;
+          const k = e.key || "";
+          if (/^[a-zA-Z0-9]$/.test(k)) {
+            e.preventDefault();
+            capInp.focus();
+            capInp.value = (capInp.value || "") + k;
+            capInp.dispatchEvent(new Event("input", { bubbles: true }));
+          } else if (k === "Backspace") {
+            e.preventDefault();
+            capInp.focus();
+            capInp.value = String(capInp.value || "").slice(0, -1);
+            capInp.dispatchEvent(new Event("input", { bubbles: true }));
+          } else if (k === "Enter") {
+            e.preventDefault();
+            const ck = capInp.getAttribute("data-k");
+            if (ck && capInp.classList.contains("gp-cap-inp")) gpSubmitCaptchaForClient(ck);
+          }
+        }
       }, true);
 
       if (!gpPhoneAvailable()) gpBridgeHealth(6000);
