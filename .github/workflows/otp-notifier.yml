@@ -1,0 +1,76 @@
+name: GST OTP Notifier APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'otp-notifier/**'
+      - '.github/workflows/otp-notifier.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: otp-notifier-v1.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Debug APK (Installable & Signed)
+        working-directory: otp-notifier
+        run: gradle assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: |
+          mkdir -p release-apk
+          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.0.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GST-OTP-Notifier-v1.0-APK
+          path: release-apk/GST-OTP-Notifier-v1.0.apk
+          retention-days: 90
+
+      - name: Publish GitHub Release with GST-OTP-Notifier-v1.0.apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test -f release-apk/GST-OTP-Notifier-v1.0.apk
+          cat > notes_otp.md <<'EOF'
+          ## GST OTP Notifier Android App (v1.0)
+
+          - Direct installable APK: **`GST-OTP-Notifier-v1.0.apk`**
+          - Gmail IMAP se instant GST OTP detect karke notification + 1-tap Copy / Auto-Copy karta hai.
+          - Setup: App kholein → Gmail ID + Google 16-letter App Password daalein → Save & Start.
+          EOF
+          {
+            echo '```'
+            sha256sum release-apk/GST-OTP-Notifier-v1.0.apk
+            ls -lh release-apk/GST-OTP-Notifier-v1.0.apk
+            echo '```'
+          } >> notes_otp.md
+          gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
+          git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
+          gh release create "$RELEASE_TAG" \
+            "release-apk/GST-OTP-Notifier-v1.0.apk" \
+            --target "$GITHUB_SHA" \
+            --title "GST OTP Notifier Android v1.0" \
+            --notes-file notes_otp.md
