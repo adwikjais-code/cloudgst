@@ -129,19 +129,26 @@ enum ZipJsonExtractor {
 
     private static func inflateRawDeflate(_ src: [UInt8], expectedSize: Int) -> Data? {
         guard !src.isEmpty else { return nil }
-        var dstCap = max(expectedSize + 1024, src.count * 6)
+        var dstCap = max(expectedSize + 1024, src.count * 8)
         dstCap = min(max(dstCap, 65536), maxDecompressedBytes)
-        var dst = [UInt8](repeating: 0, count: dstCap)
-        let decodedCount = src.withUnsafeBufferPointer { sPtr -> Int in
-            guard let sBase = sPtr.baseAddress else { return 0 }
-            return compression_decode_buffer(
-                &dst, dstCap,
-                sBase, src.count,
-                nil,
-                COMPRESSION_ZLIB
-            )
+        while true {
+            var dst = [UInt8](repeating: 0, count: dstCap)
+            let decodedCount = src.withUnsafeBufferPointer { sPtr -> Int in
+                guard let sBase = sPtr.baseAddress else { return 0 }
+                return compression_decode_buffer(
+                    &dst, dstCap,
+                    sBase, src.count,
+                    nil,
+                    COMPRESSION_ZLIB
+                )
+            }
+            if decodedCount > 0 && decodedCount < dstCap {
+                return Data(dst.prefix(decodedCount))
+            }
+            if dstCap >= maxDecompressedBytes {
+                return decodedCount > 0 ? Data(dst.prefix(decodedCount)) : nil
+            }
+            dstCap = min(dstCap * 4, maxDecompressedBytes)
         }
-        guard decodedCount > 0 else { return nil }
-        return Data(dst.prefix(decodedCount))
     }
 }

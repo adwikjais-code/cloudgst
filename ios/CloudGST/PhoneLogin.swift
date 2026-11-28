@@ -26,6 +26,7 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
     private var finished: Bool = false
     private var awaitingUserInput: Bool = false
     private var wrongCapPending: Bool = false
+    private var runSeq: Int = 0
     private var tickWork: DispatchWorkItem?
     private var timeoutWork: DispatchWorkItem?
     private(set) var stage: String = "idle"
@@ -41,7 +42,20 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
         super.init()
     }
 
+    func cancel() {
+        runSeq += 1
+        finished = true
+        awaitingUserInput = false
+        wrongCapPending = false
+        phase = 0
+        stage = "idle"
+        cancelTimers()
+        webView?.stopLoading()
+    }
+
     func start(id: String, user: String, pass: String, host: UIView) {
+        runSeq += 1
+        let seq = runSeq
         stage = "start"
         reqId = id
         username = user.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,7 +72,7 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
         ensureWebView(host: host)
 
         let beginLoad = { [weak self] in
-            guard let self = self, !self.finished, let wv = self.webView else { return }
+            guard let self = self, !self.finished, self.runSeq == seq, let wv = self.webView else { return }
             self.stage = "load:login"
             wv.load(URLRequest(url: Self.loginURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
             self.scheduleTick(delay: 1.4)
@@ -104,8 +118,9 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
           return 'NOTFOUND';
         }catch(e){return 'ERR';}})()
         """
+        let seq = runSeq
         wv.evaluateJavaScript(js) { [weak self] _, _ in
-            guard let self = self, !self.finished, !self.awaitingUserInput else { return }
+            guard let self = self, !self.finished, self.runSeq == seq, !self.awaitingUserInput else { return }
             self.phase = 2
             self.tries = 0
             self.scheduleTick(delay: 2.2)
@@ -132,14 +147,16 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
           var f=el.form;if(f&&f.submit){f.submit();return 'SUBMITTED';}return 'NOTFOUND';
         }catch(e){return 'ERR';}})()
         """
+        let seq = runSeq
         wv.evaluateJavaScript(js) { [weak self] _, _ in
-            guard let self = self, !self.finished, !self.awaitingUserInput else { return }
+            guard let self = self, !self.finished, self.runSeq == seq, !self.awaitingUserInput else { return }
             self.tries = 0
             self.scheduleTick(delay: 2.4)
         }
     }
 
     func destroy() {
+        runSeq += 1
         finished = true
         cancelTimers()
         webView?.stopLoading()
@@ -169,13 +186,15 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard !finished, !awaitingUserInput else { return }
+        guard !finished, !awaitingUserInput, stage != "clear-session" else { return }
+        let urlStr = (webView.url?.absoluteString ?? "").lowercased()
+        if urlStr.isEmpty || urlStr == "about:blank" { return }
         scheduleTick(delay: 0.9)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let nsErr = error as NSError
-        if nsErr.code == NSURLErrorCancelled { return }
+        if nsErr.code == NSURLErrorCancelled || stage == "clear-session" { return }
         deliver(err(code: "network", message: "Portal page load nahi hua (\(nsErr.localizedDescription)). Internet/DNS check karein."))
     }
 
@@ -183,15 +202,20 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
 
     private func scheduleTick(delay: TimeInterval) {
         tickWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.runTick() }
+        let seq = runSeq
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.runSeq == seq else { return }
+            self.runTick()
+        }
         tickWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func scheduleTimeout(seconds: TimeInterval) {
         timeoutWork?.cancel()
+        let seq = runSeq
         let work = DispatchWorkItem { [weak self] in
-            guard let self = self, !self.finished else { return }
+            guard let self = self, !self.finished, self.runSeq == seq else { return }
             self.deliver(self.err(code: "timeout", message: "Phone login (Tab \(self.slot + 1)): portal ne \(Int(seconds))s me jawab nahi diya. Dobara try karein."))
         }
         timeoutWork = work
@@ -205,10 +229,11 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
 
     private func runTick() {
         guard !finished, let wv = webView else { return }
+        let seq = runSeq
         tries += 1
         let js = (phase == 1) ? buildFindCaptchaScript() : buildAfterSubmitScript()
         wv.evaluateJavaScript(js) { [weak self] value, _ in
-            guard let self = self, !self.finished else { return }
+            guard let self = self, !self.finished, self.runSeq == seq else { return }
             let raw = (value as? String) ?? ""
             let dict = Self.parseJsonObject(raw)
             let t = (dict?["t"] as? String) ?? ""
@@ -245,7 +270,7 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
                     self.stage = "reset-stale-in"
                     self.dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
                         DispatchQueue.main.async { [weak self] in
-                            guard let self = self, !self.finished, let wv = self.webView else { return }
+                            guard let self = self, !self.finished, self.runSeq == seq, let wv = self.webView else { return }
                             wv.load(URLRequest(url: Self.loginURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
                             self.scheduleTick(delay: 1.6)
                         }
@@ -304,8 +329,9 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
             deliver(err(code: "captcha_failed", message: "Captcha URL invalid."))
             return
         }
+        let seq = runSeq
         dataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-            guard let self = self, !self.finished else { return }
+            guard let self = self, !self.finished, self.runSeq == seq else { return }
             let cookieHeader = cookies
                 .filter { url.host?.hasSuffix($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) == true }
                 .map { "\($0.name)=\($0.value)" }
@@ -316,7 +342,7 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
             req.setValue(Self.loginURL.absoluteString, forHTTPHeaderField: "Referer")
             URLSession.shared.dataTask(with: req) { [weak self] data, resp, error in
                 DispatchQueue.main.async {
-                    guard let self = self, !self.finished else { return }
+                    guard let self = self, !self.finished, self.runSeq == seq else { return }
                     if let error = error {
                         self.deliver(self.err(code: "captcha_failed", message: "Captcha image nahi aa payi (\(error.localizedDescription))."))
                         return

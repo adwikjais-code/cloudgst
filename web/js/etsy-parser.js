@@ -713,7 +713,10 @@
           try { writeMasterTabPage(w, "✅ " + tab + " ka tab khul gaya hai. Agar aap wapas yahan aaye hain to neeche button se is tab ko band karke app par jayein.", res.url); } catch (x) {}
           w.location.replace(res.url);
         }
-        else if (!window.open(res.url, "_blank")) { window.location.href = res.url; }
+        else {
+          const opened = window.open(res.url, "_blank");
+          if (!opened && !window.CloudGSTNative) { window.location.href = res.url; }
+        }
         showStickyToast(res.tabFound
           ? "✅ " + c.client + " — " + tab + " ka tab khol diya gaya!"
           : "ℹ️ " + tab + " naam ka tab nahi mila — Master Etsy File khol di gayi.", 5000);

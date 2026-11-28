@@ -102,6 +102,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
           if (window.CloudGSTNative) return;
           var C = window.__iosBridgeCache = {
             payloads: Object.create(null),
+            staging: Object.create(null),
             stage: 'idle',
             bioStatus: \(jsQuote(bioStat)),
             bioEnabled: \(bioEnabled ? "true" : "false"),
@@ -113,8 +114,14 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
           function mkId(prefix, slot) {
             return prefix + '_' + slot + '_' + Date.now() + '_' + Math.floor(Math.random() * 9000 + 1000);
           }
-          window.__iosSetPayloadChunk = function(id, chunk, append) {
-            C.payloads[id] = append ? ((C.payloads[id] || '') + chunk) : chunk;
+          window.__iosSetPayloadChunk = function(id, chunk, append, done) {
+            var next = append ? ((C.staging[id] || '') + chunk) : chunk;
+            if (done === false) {
+              C.staging[id] = next;
+            } else {
+              delete C.staging[id];
+              C.payloads[id] = next;
+            }
           };
           window.__iosSetStage = function(st) { C.stage = String(st || 'idle'); };
           window.__iosSetBio = function(st, en) { C.bioStatus = String(st || 'none'); C.bioEnabled = !!en; };
@@ -147,6 +154,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
               var s = Math.max(0, Math.min(\(Self.maxSlots - 1), Number(slot) || 0));
               var id = mkId('pl', s);
               delete C.payloads[id];
+              delete C.staging[id];
               post({ cmd: 'phoneLoginStartSlot', slot: s, id: id, user: String(user || ''), pass: String(pass || '') });
               return id;
             },
@@ -159,10 +167,14 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
               post({ cmd: 'phoneLoginOtpSlot', slot: Number(slot) || 0, otp: String(otp || '') });
             },
             phoneLoginOtp: function(otp) { this.phoneLoginOtpSlot(0, otp); },
+            phoneCancelSlot: function(slot) {
+              post({ cmd: 'phoneCancelSlot', slot: Number(slot) || 0 });
+            },
             phoneFetch2bSlot: function(slot, fyLabel, monLabel) {
               var s = Math.max(0, Math.min(\(Self.maxSlots - 1), Number(slot) || 0));
               var id = mkId('pf', s);
               delete C.payloads[id];
+              delete C.staging[id];
               post({ cmd: 'phoneFetch2bSlot', slot: s, id: id, fy: String(fyLabel || ''), mon: String(monLabel || '') });
               return id;
             },
@@ -179,6 +191,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
               var s = Math.max(0, Math.min(\(Self.maxSlots - 1), Number(slot) || 0));
               var id = mkId('pu', s);
               delete C.payloads[id];
+              delete C.staging[id];
               post({ cmd: 'phoneUploadGstr1Slot', slot: s, id: id, fy: String(fyLabel || ''), mon: String(monLabel || ''), fileName: String(fileName || 'GSTR1.json') });
               return id;
             },
@@ -193,7 +206,11 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
               var L = Math.max(1, Math.min(Number(len) || 200000, 400000));
               return p.slice(off, off + L);
             },
-            clearPhonePayload: function(id) { delete C.payloads[String(id || '')]; },
+            clearPhonePayload: function(id) {
+              var k = String(id || '');
+              delete C.payloads[k];
+              delete C.staging[k];
+            },
             phoneStage: function() { return C.stage || 'idle'; },
             hasExternalKeyboard: function() { return false; },
             hideSoftKeyboard: function() {},
@@ -215,20 +232,34 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             toast: function(msg) { post({ cmd: 'toast', msg: String(msg || '') }); }
           };
 
-          // Bridge <a download> blob downloads to native iOS share/save sheet
+          // Bridge <a download> blob:/data: downloads (including detached a.click() elements!) to native iOS share/save sheet
+          function bridgeAnchorDownload(a) {
+            try {
+              var h = (a && a.getAttribute && a.getAttribute('href')) || (a && a.href) || '';
+              if (h.indexOf('blob:') !== 0 && h.indexOf('data:') !== 0) return false;
+              var fname = (a.getAttribute && a.getAttribute('download')) || ('CloudGST_' + Date.now());
+              fetch(h).then(function(r){ return r.blob(); }).then(function(b){
+                var fr = new FileReader();
+                fr.onload = function() {
+                  var b64 = String(fr.result || '').split(',')[1] || '';
+                  if (b64) window.CloudGSTNative.saveBase64(fname, b64);
+                };
+                fr.readAsDataURL(b);
+              }).catch(function(){});
+              return true;
+            } catch (e) { return false; }
+          }
+          try {
+            var origAnchorClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function() {
+              if (bridgeAnchorDownload(this)) return;
+              return origAnchorClick.apply(this, arguments);
+            };
+          } catch (e) {}
           document.addEventListener('click', function(ev) {
             var a = ev.target && ev.target.closest ? ev.target.closest('a[download]') : null;
-            if (!a || !a.href || a.href.indexOf('blob:') !== 0) return;
-            ev.preventDefault();
-            var fname = a.getAttribute('download') || 'CloudGST_file';
-            fetch(a.href).then(function(r){ return r.blob(); }).then(function(b){
-              var fr = new FileReader();
-              fr.onload = function() {
-                var b64 = String(fr.result || '').split(',')[1] || '';
-                if (b64) window.CloudGSTNative.saveBase64(fname, b64);
-              };
-              fr.readAsDataURL(b);
-            }).catch(function(){});
+            if (!a) return;
+            if (bridgeAnchorDownload(a)) ev.preventDefault();
           }, true);
         })();
         """
@@ -253,7 +284,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             decisionHandler(.allow)
             return
         }
-        if scheme == "tel" || scheme == "mailto" || scheme == "whatsapp" || host == "wa.me" || host == "api.whatsapp.com" || scheme == "https" {
+        if scheme == "tel" || scheme == "mailto" || scheme == "whatsapp" || host == "wa.me" || host == "api.whatsapp.com" || scheme == "https" || scheme == "http" {
             if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil {
                 UIApplication.shared.open(url)
                 decisionHandler(.cancel)
@@ -265,22 +296,33 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url {
-            UIApplication.shared.open(url)
+            let scheme = (url.scheme ?? "").lowercased()
+            if scheme == "http" || scheme == "https" || scheme == "tel" || scheme == "mailto" || scheme == "whatsapp" {
+                UIApplication.shared.open(url)
+            }
         }
         return nil
+    }
+
+    private func topMostPresenter() -> UIViewController {
+        var top: UIViewController = self
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        return top
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         let ac = UIAlertController(title: "CloudGST", message: message, preferredStyle: .alert)
         ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
-        present(ac, animated: true)
+        topMostPresenter().present(ac, animated: true)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         let ac = UIAlertController(title: "CloudGST", message: message, preferredStyle: .alert)
         ac.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
         ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
-        present(ac, animated: true)
+        topMostPresenter().present(ac, animated: true)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
@@ -288,7 +330,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         ac.addTextField { $0.text = defaultText }
         ac.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
         ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(ac.textFields?.first?.text) })
-        present(ac, animated: true)
+        topMostPresenter().present(ac, animated: true)
     }
 
     // MARK: - WKScriptMessageHandler (JS -> Native)
@@ -314,6 +356,13 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             let slot = clampSlot(body["slot"] as? Int ?? 0)
             let otp = body["otp"] as? String ?? ""
             phoneLogins[slot]?.submitOtp(otp)
+
+        case "phoneCancelSlot":
+            let slot = clampSlot(body["slot"] as? Int ?? 0)
+            phoneLogins[slot]?.cancel()
+            phoneFetches[slot]?.cancel()
+            uploadBuffers[slot] = ""
+            pushStageToWeb()
 
         case "phoneFetch2bSlot":
             let slot = clampSlot(body["slot"] as? Int ?? 0)
@@ -349,7 +398,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             )
             let nav = UINavigationController(rootViewController: vc)
             nav.modalPresentationStyle = .pageSheet
-            present(nav, animated: true)
+            topMostPresenter().present(nav, animated: true)
 
         case "saveBase64":
             presentShareFile(name: body["name"] as? String ?? "CloudGST_file", b64: body["b64"] as? String ?? "", text: nil)
@@ -361,7 +410,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             let txt = body["text"] as? String ?? ""
             let av = UIActivityViewController(activityItems: [txt], applicationActivities: nil)
             configurePopover(av)
-            present(av, animated: true)
+            topMostPresenter().present(av, animated: true)
 
         case "setBioLock":
             let en = body["enable"] as? Bool ?? false
@@ -391,6 +440,10 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             phoneLogins[slot] = PhoneLogin(slot: slot, dataStore: slotDataStores[slot]) { [weak self] reqId, payload in
                 self?.pushPayloadToWeb(id: reqId, payload: payload)
             }
+        }
+        if phoneLogins[slot]?.isBusy == true {
+            pushPayloadToWeb(id: id, payload: "{\"ok\":false,\"source\":\"phone\",\"code\":\"busy\",\"error\":\"Tab \(slot + 1) par login pehle se chal raha hai.\"}")
+            return
         }
         phoneLogins[slot]?.start(id: id, user: user, pass: pass, host: view)
     }
@@ -423,13 +476,14 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         while offset < payload.endIndex {
             let end = payload.index(offset, offsetBy: chunkSize, limitedBy: payload.endIndex) ?? payload.endIndex
             let chunk = String(payload[offset..<end])
-            let js = "window.__iosSetPayloadChunk&&window.__iosSetPayloadChunk(\(jsQuote(id)),\(jsQuote(chunk)),\(isFirst ? "false" : "true"));"
+            let isLast = (end == payload.endIndex)
+            let js = "window.__iosSetPayloadChunk&&window.__iosSetPayloadChunk(\(jsQuote(id)),\(jsQuote(chunk)),\(isFirst ? "false" : "true"),\(isLast ? "true" : "false"));"
             webView.evaluateJavaScript(js, completionHandler: nil)
             isFirst = false
             offset = end
         }
         if isFirst {
-            let js = "window.__iosSetPayloadChunk&&window.__iosSetPayloadChunk(\(jsQuote(id)),'',false);"
+            let js = "window.__iosSetPayloadChunk&&window.__iosSetPayloadChunk(\(jsQuote(id)),'',false,true);"
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
         pushStageToWeb()
@@ -520,7 +574,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             if let t = text, !t.isEmpty { items.append(t) }
             let av = UIActivityViewController(activityItems: items, applicationActivities: nil)
             configurePopover(av)
-            present(av, animated: true)
+            topMostPresenter().present(av, animated: true)
         } catch {
             showToast("❌ Save fail: \(error.localizedDescription)")
         }
@@ -552,18 +606,28 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         bioStatusText() != "none" && UserDefaults.standard.bool(forKey: Self.prefBioLock)
     }
 
+    private func syncBioStateToWeb() {
+        let st = bioStatusText()
+        let en = UserDefaults.standard.bool(forKey: Self.prefBioLock)
+        webView?.evaluateJavaScript("window.__iosSetBio&&window.__iosSetBio(\(jsQuote(st)),\(en ? "true" : "false"));", completionHandler: nil)
+    }
+
     private func setBioLock(_ enable: Bool) {
         if !enable {
             UserDefaults.standard.set(false, forKey: Self.prefBioLock)
             bioUnlocked = false
+            syncBioStateToWeb()
             showToast("Touch ID / Face ID lock OFF")
             return
         }
         if bioStatusText() == "none" {
+            UserDefaults.standard.set(false, forKey: Self.prefBioLock)
+            syncBioStateToWeb()
             showToast("iPad Settings me pehle Touch ID / Passcode set karein")
             return
         }
         UserDefaults.standard.set(true, forKey: Self.prefBioLock)
+        syncBioStateToWeb()
         showToast("Touch ID / Passcode lock ON")
     }
 

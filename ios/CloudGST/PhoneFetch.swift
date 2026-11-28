@@ -3,7 +3,7 @@ import WebKit
 
 /// 📱 Phone/iPad mode 100% hidden background fetch (GSTR-2B + E-Commerce/TCS) & GSTR-1 JSON Upload.
 /// Uses the exact same per-slot WKWebsiteDataStore as PhoneLogin(slot) for 5 parallel isolated tabs.
-final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
+final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     typealias Callback = (_ requestId: String, _ payloadJson: String) -> Void
 
     private static let authDashboard = URL(string: "https://services.gst.gov.in/services/auth/dashboard")!
@@ -33,6 +33,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
     private var uploadJsonB64: String = ""
     private var downloadDestURL: URL?
     private var readingBlob: Bool = false
+    private var runSeq: Int = 0
+    private var clearingDom: Bool = false
     private var tickWork: DispatchWorkItem?
     private var timeoutWork: DispatchWorkItem?
     private(set) var stage: String = "idle"
@@ -48,6 +50,17 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         super.init()
     }
 
+    func cancel() {
+        runSeq += 1
+        finished = true
+        clearingDom = false
+        readingBlob = false
+        uploadJsonB64 = ""
+        stage = "idle"
+        cancelTimers()
+        webView?.stopLoading()
+    }
+
     func start(id: String, fy: String, mon: String, host: UIView) {
         if isBusy {
             DispatchQueue.main.async { [weak self] in
@@ -59,7 +72,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         resetState(id: id, fy: fy, mon: mon, upload: false)
         stage = "load"
         ensureWebView(host: host)
-        webView?.load(URLRequest(url: Self.authDashboard))
+        loadFreshDashboard()
         scheduleTimeout()
     }
 
@@ -84,21 +97,36 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         uploadJsonB64 = trimmed
         stage = "upload_load"
         ensureWebView(host: host)
-        webView?.load(URLRequest(url: Self.authDashboard))
+        loadFreshDashboard()
         scheduleTimeout()
     }
 
+    private func loadFreshDashboard() {
+        let seq = runSeq
+        clearingDom = true
+        webView?.stopLoading()
+        webView?.loadHTMLString("<html></html>", baseURL: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self = self, !self.finished, self.runSeq == seq, let wv = self.webView else { return }
+            self.clearingDom = false
+            wv.load(URLRequest(url: Self.authDashboard, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
+        }
+    }
+
     func destroy() {
+        runSeq += 1
         finished = true
         uploadJsonB64 = ""
         cancelTimers()
         webView?.stopLoading()
         webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
         webView?.removeFromSuperview()
         webView = nil
     }
 
     private func resetState(id: String, fy: String, mon: String, upload: Bool) {
+        runSeq += 1
         reqId = id
         fyLabel = fy.trimmingCharacters(in: .whitespacesAndNewlines)
         var m = mon.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -110,6 +138,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         ticks = 0
         clicked = false
         finished = false
+        clearingDom = false
         retriedDirect = false
         netRetried = false
         uploadMode = upload
@@ -133,28 +162,45 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768), configuration: cfg)
         wv.customUserAgent = Self.desktopUA
         wv.navigationDelegate = self
+        wv.uiDelegate = self
         wv.alpha = 0.01
         wv.isUserInteractionEnabled = false
         host.insertSubview(wv, at: 0)
         webView = wv
     }
 
+    // MARK: - WKUIDelegate (keep target="_blank" / window.open inside this hidden slot)
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if !finished, navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            if url.scheme == "blob" {
+                startBlobCapture()
+            } else if url.scheme == "http" || url.scheme == "https" {
+                webView.load(navigationAction.request)
+            }
+        }
+        return nil
+    }
+
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard !finished else { return }
+        guard !finished, !clearingDom else { return }
+        let urlStr = (webView.url?.absoluteString ?? "").lowercased()
+        if urlStr.isEmpty || urlStr == "about:blank" { return }
         injectBlobShim(webView)
         scheduleTick(delay: 0.9)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let nsErr = error as NSError
-        if nsErr.code == NSURLErrorCancelled || nsErr.code == 102 { return }
+        if nsErr.code == NSURLErrorCancelled || nsErr.code == 102 || clearingDom { return }
         guard !finished else { return }
+        let seq = runSeq
         if !netRetried {
             netRetried = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                guard let self = self, !self.finished else { return }
+                guard let self = self, !self.finished, self.runSeq == seq else { return }
                 self.webView?.load(URLRequest(url: Self.authDashboard))
             }
             return
@@ -236,6 +282,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
     private func injectBlobShim(_ view: WKWebView) {
         let shim = #"""
         (function(){try{
+          window.__cgBlobB64='';
           if(window.__cgBlobShim)return;window.__cgBlobShim=1;
           var map={};var origCreate=URL.createObjectURL;
           URL.createObjectURL=function(b){var u=origCreate.call(URL,b);
@@ -258,22 +305,22 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         guard !finished, !readingBlob else { return }
         readingBlob = true
         stage = "download"
-        readBlobChunk(offset: 0, acc: "", retries: 0)
+        readBlobChunk(offset: 0, acc: "", retries: 0, seq: runSeq)
     }
 
-    private func readBlobChunk(offset: Int, acc: String, retries: Int) {
-        guard !finished, let wv = webView else { return }
+    private func readBlobChunk(offset: Int, acc: String, retries: Int, seq: Int) {
+        guard !finished, runSeq == seq, let wv = webView else { return }
         let ch = 200_000
         let js = "(function(){try{var s=window.__cgBlobB64||'';return s.slice(\(offset),\(offset + ch));}catch(e){return '';}})()"
         wv.evaluateJavaScript(js) { [weak self] value, _ in
-            guard let self = self, !self.finished else { return }
+            guard let self = self, !self.finished, self.runSeq == seq else { return }
             let chunk = (value as? String) ?? ""
             if chunk.isEmpty {
                 if acc.count > 100, let data = Data(base64Encoded: acc, options: .ignoreUnknownCharacters) {
                     self.handleBytes(data)
                 } else if offset == 0 && retries < 15 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                        self?.readBlobChunk(offset: 0, acc: acc, retries: retries + 1)
+                        self?.readBlobChunk(offset: 0, acc: acc, retries: retries + 1, seq: seq)
                     }
                 } else {
                     self.readingBlob = false
@@ -289,15 +336,16 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
                     self.deliver(self.reqId, self.err(code: "bad_file", message: "Phone mode: blob base64 invalid."))
                 }
             } else {
-                self.readBlobChunk(offset: offset + ch, acc: nextAcc, retries: retries)
+                self.readBlobChunk(offset: offset + ch, acc: nextAcc, retries: retries, seq: seq)
             }
         }
     }
 
     private func checkInlineBlobIfReady() {
         guard !finished, !uploadMode, !readingBlob, let wv = webView else { return }
+        let seq = runSeq
         wv.evaluateJavaScript("(window.__cgBlobB64 && window.__cgBlobB64.length) || 0") { [weak self] val, _ in
-            guard let self = self, !self.finished, !self.readingBlob else { return }
+            guard let self = self, !self.finished, self.runSeq == seq, !self.readingBlob else { return }
             if let len = val as? Int, len > 60 {
                 self.startBlobCapture()
             }
@@ -308,15 +356,20 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
 
     private func scheduleTick(delay: TimeInterval) {
         tickWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.runTick() }
+        let seq = runSeq
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.runSeq == seq else { return }
+            self.runTick()
+        }
         tickWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func scheduleTimeout() {
         timeoutWork?.cancel()
+        let seq = runSeq
         let work = DispatchWorkItem { [weak self] in
-            guard let self = self, !self.finished else { return }
+            guard let self = self, !self.finished, self.runSeq == seq else { return }
             if self.uploadMode {
                 if self.clicked {
                     self.deliver(self.reqId, self.err(code: "upload_timeout", message: "Phone mode: GSTR-1 JSON bhej di gayi par portal ka jawab nahi aaya. Portal par status check karein."))
@@ -340,10 +393,11 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
 
     private func runTick() {
         guard !finished, let wv = webView else { return }
+        let seq = runSeq
         ticks += 1
         let script = uploadMode ? buildUploadTickScript() : buildTickScript()
         wv.evaluateJavaScript(script) { [weak self] value, _ in
-            guard let self = self, !self.finished else { return }
+            guard let self = self, !self.finished, self.runSeq == seq else { return }
             let raw = (value as? String) ?? ""
             let parsed = Self.parseJsonObject(raw)
             let tok = (parsed?["t"] as? String) ?? raw.replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -450,6 +504,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         try{var FY=\(jsQuote(fyLabel)),MONF=\(jsQuote(monFull)),MONS=\(jsQuote(monShort)),FNAME=\(jsQuote(uploadFileName)),B64=\(jsQuote(uploadJsonB64));
         var href=String(location.href||'').toLowerCase(),W=window,D=document,Q=(s,r)=>[...(r||D).querySelectorAll(s)],
         F=flat,V=vis,O=out,cl=e=>(e.click(),O('OPENING')),fv=(a,r)=>a.find(e=>V(e)&&r.test(F(e))),sv;
+        if(href.indexOf('gst.gov.in')<0)return O('WAIT');
         if(href.includes('/login')||D.querySelector('[type=password]'))return O('LOGIN');
         var B=F(D.body);
         if(/access.?denied/i.test(href+B))return !W.__cA?(W.__cA=1,location='/services/auth/dashboard',O('OPENING')):O('LOGIN');
@@ -517,6 +572,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         try{var FY=\(jsQuote(fyLabel)),MONF=\(jsQuote(monFull)),MONS=\(jsQuote(monShort));
         var href=String(location.href||'').toLowerCase(),W=window,D=document,Q=(s,r)=>[...(r||D).querySelectorAll(s)],
         F=flat,V=vis,O=out,cl=e=>(e.click(),O('OPENING')),fv=(a,r)=>a.find(e=>V(e)&&r.test(F(e))),sv;
+        if(href.indexOf('gst.gov.in')<0)return O('WAIT');
         if(href.includes('/login')||D.querySelector('[type=password]'))return O('LOGIN');
         var B=F(D.body);
         if(/access.?denied/i.test(href+B))return !W.__cA?(W.__cA=1,location='/services/auth/dashboard',O('OPENING')):O('LOGIN');
