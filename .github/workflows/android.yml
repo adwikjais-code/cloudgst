@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.0
+  RELEASE_TAG: android-v6.3.1
 
 jobs:
   build:
@@ -111,7 +111,7 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.0)
+          ## CloudGST Android APK (v6.3.1)
 
           Install kaise karein:
           1. Neeche **CloudGST.apk** download karein.
@@ -119,18 +119,16 @@ jobs:
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya kya hai (v6.3.0):
-          - ⚡ **Next Captcha Auto-Focus**: Agla captcha aate hi bina tap kiye seedha keyboard se type kar sakte hain!
-          - 🚀 **Direct Portal Login Auto-Fill**: Client list se Portal Login par click karte hi in-app GST Portal khulta hai aur **ID + Password automatically fill** hote hain!
-          - ⌨️ **Keyboard Shortcuts**: `Ctrl+1` Clients, `Ctrl+2` Fees, `Ctrl+3` Etsy Master, `Ctrl+4` GSTR-1 JSON, `Ctrl+5` GST Portal, `Ctrl+S` Search focus, `Esc` Back!
-          - 👆 **Cleaner Top Header**: Header se Fingerprint ON/OFF button hata diya gaya hai — ab pehli baar Password save karte hi *"Would you like to use Fingerprint / Touch ID?"* prompt aata hai (Settings drawer me toggle hamesha rahega).
+          Naya kya hai (v6.3.1):
+          - ⚡ **Bulletproof Next Captcha Auto-Focus & Zero-Tap Typing**: Persistent focus-keeper + active glowing captcha ring — pichhla captcha submit karte hi agla captcha bina tap kiye seedha type + Enter karein!
+          - 🚀 Direct Portal Login Auto-Fill, ⌨️ `Ctrl+1..5` / `Ctrl+S` / `Esc`, aur 👆 First-Save Fingerprint Prompt sab intact.
           EOF
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_0.zip" app)
-          ls -lh "CloudGST_web_v6_3_0.zip"
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_1.zip" app)
+          ls -lh "CloudGST_web_v6_3_1.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_0.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_1.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.0 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.1 (APK + Web Bundle)" \
             --notes-file notes.md
