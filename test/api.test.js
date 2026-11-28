@@ -451,7 +451,7 @@ test("classifyStuckPage: access denied page par recovery hint milta hai", () => 
   assert.ok(cls.hint.length > 10);
 });
 
-test("SIGTERM: server exits cleanly with exit code 0 within 5s", async () => {
+test("SIGTERM: server exits cleanly with exit code 0 within 5s", { skip: process.platform === "win32" }, async () => {
   const port = 4500 + Math.floor(Math.random() * 500);
   const child = spawn(process.execPath, ["server.js"], {
     cwd: ROOT,

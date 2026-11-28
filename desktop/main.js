@@ -50,7 +50,13 @@ function resolveAppDir() {
 }
 
 function resolveIconPath() {
-  for (const cand of [path.join(__dirname, "icon.ico"), path.join(__dirname, "icon.png")]) {
+  const unpackedDir = __dirname.replace("app.asar", "app.asar.unpacked");
+  for (const cand of [
+    path.join(unpackedDir, "icon.ico"),
+    path.join(unpackedDir, "icon.png"),
+    path.join(__dirname, "icon.ico"),
+    path.join(__dirname, "icon.png")
+  ]) {
     if (fs.existsSync(cand)) return cand;
   }
   return undefined;
