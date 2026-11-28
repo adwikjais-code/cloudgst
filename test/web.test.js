@@ -417,6 +417,68 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(androidPhoneFetch, /loadFreshDashboard/, "Android PhoneFetch must wipe stale DOM before loading AUTH_DASHBOARD");
   assert.match(androidPhoneFetch, /runSeq/, "Android PhoneFetch must guard async callbacks with runSeq");
   assert.match(androidPortal, /u\.contains\("\/login"\)/, "Android PortalLoginActivity must only auto-fill on /login pages");
+
+  // Windows Desktop App (Electron) parity + zip-extract unit tests
+  const zlib = require("zlib");
+  const { extractJson } = require(path.join(ROOT, "desktop", "zip-extract.js"));
+  const rawSample = '{"data":{"b2b":[{"ctin":"27AAAAA0000A1Z5"}]}}';
+  assert.equal(extractJson(Buffer.from(rawSample, "utf8")), rawSample);
+  assert.equal(extractJson(Buffer.from("not-json-or-zip", "utf8")), null);
+
+  function buildTestZip(name, contentBuf, deflate) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const compBuf = deflate ? zlib.deflateRawSync(contentBuf) : contentBuf;
+    const method = deflate ? 8 : 0;
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(compBuf.length, 18);
+    lfh.writeUInt32LE(contentBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    const localPart = Buffer.concat([lfh, nameBuf, compBuf]);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(method, 10);
+    cdh.writeUInt32LE(compBuf.length, 20);
+    cdh.writeUInt32LE(contentBuf.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(0, 42);
+    const cdPart = Buffer.concat([cdh, nameBuf]);
+
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdPart.length, 12);
+    eocd.writeUInt32LE(localPart.length, 16);
+    return Buffer.concat([localPart, cdPart, eocd]);
+  }
+  assert.equal(extractJson(buildTestZip("returns_2b.json", Buffer.from(rawSample, "utf8"), false)), rawSample);
+  assert.equal(extractJson(buildTestZip("returns_2b.json", Buffer.from(rawSample, "utf8"), true)), rawSample);
+
+  const deskPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "desktop", "package.json"), "utf8"));
+  assert.equal(deskPkg.build.nsis.artifactName, "CloudGST-Setup.exe");
+  assert.equal(deskPkg.build.portable.artifactName, "CloudGST-Portable.exe");
+  const deskPreload = fs.readFileSync(path.join(ROOT, "desktop", "preload.js"), "utf8");
+  const deskLogin = fs.readFileSync(path.join(ROOT, "desktop", "phone-login.js"), "utf8");
+  const deskFetch = fs.readFileSync(path.join(ROOT, "desktop", "phone-fetch.js"), "utf8");
+  const deskMain = fs.readFileSync(path.join(ROOT, "desktop", "main.js"), "utf8");
+  const winYml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "windows.yml"), "utf8");
+  assert.match(deskPreload, /exposeInMainWorld\("CloudGSTNative"/, "desktop preload must expose CloudGSTNative");
+  assert.match(deskPreload, /phoneUploadGstr1Slot/, "desktop preload must expose phoneUploadGstr1Slot");
+  assert.match(deskPreload, /phoneCancelSlot/, "desktop preload must expose phoneCancelSlot");
+  assert.match(deskLogin, /gst_slot_/, "desktop login must isolate slots via gst_slot_ partitions");
+  assert.match(deskLogin, /reset-stale-in/, "desktop login must reject stale IN outside Phase 2");
+  assert.match(deskFetch, /loadFreshDashboard/, "desktop fetch must blank stale DOM before dashboard load");
+  assert.match(deskFetch, /startUploadGstr1/, "desktop fetch must support direct GSTR-1 JSON upload");
+  assert.match(deskMain, /HTMLAnchorElement\.prototype\.click/, "desktop main must bridge blob/data downloads");
+  assert.match(winYml, /runs-on:\s*windows-latest/, "windows workflow must build on windows-latest");
+  assert.match(winYml, /CloudGST-Setup\.exe/, "windows workflow must publish CloudGST-Setup.exe");
+  assert.match(portalJsV63, /PC Native/, "portal-module must show PC Native badge when running on Windows Desktop App");
   assert.match(portalJsV63, /CloudGSTNative\.phoneCancelSlot/, "Portal cancel buttons must cancel active native Phone slots");
   assert.match(portalJsV63, /CloudGSTNative\.clearPhonePayload\(String\(id\)\)/, "gpNativePoll must clear native payload after reading to avoid RAM leaks");
 });

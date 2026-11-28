@@ -2606,8 +2606,13 @@
         const wrap = document.createElement("div");
         wrap.id = "gpSrcSwitch";
         wrap.className = "inline-flex items-center rounded-xl overflow-hidden border border-emerald-600/60 bg-emerald-900/60 text-emerald-100 text-[11px] font-bold px-2.5 py-2";
-        wrap.textContent = gpPhoneMaxSlots() > 1 ? ("📱 Phone (" + gpPhoneMaxSlots() + " Tabs)") : "📱 Phone Mode";
-        wrap.title = "100% Phone Mode — Fetch aur GSTR-1 Upload seedha phone se";
+        const isWinApp = !!(window.CloudGSTNative && typeof CloudGSTNative.appVersion === "function" && String(CloudGSTNative.appVersion() || "").indexOf("win-") === 0);
+        wrap.textContent = isWinApp
+          ? (gpPhoneMaxSlots() > 1 ? ("💻 PC Native (" + gpPhoneMaxSlots() + " Tabs)") : "💻 PC Native")
+          : (gpPhoneMaxSlots() > 1 ? ("📱 Phone (" + gpPhoneMaxSlots() + " Tabs)") : "📱 Phone Mode");
+        wrap.title = isWinApp
+          ? "100% PC Native Mode — Fetch aur GSTR-1 Upload seedha PC app se (no server needed)"
+          : "100% Phone Mode — Fetch aur GSTR-1 Upload seedha phone se";
         lockBtn.parentNode.insertBefore(wrap, lockBtn);
         const applyApkOnlyUi = function () {
           const isApk = gpPhoneAvailable();

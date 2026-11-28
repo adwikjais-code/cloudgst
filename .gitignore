@@ -15,3 +15,10 @@ ios/CloudGST.xcodeproj/
 ios/CloudGST/app/
 ios/build/
 ios/CloudGST/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+desktop/node_modules/
+desktop/app/
+desktop/dist/
+desktop/icon.ico
+desktop/icon.png
+notes_win.md
+
