@@ -21,4 +21,10 @@ desktop/dist/
 desktop/icon.ico
 desktop/icon.png
 notes_win.md
+otp-notifier/.gradle/
+otp-notifier/build/
+otp-notifier/app/build/
+otp-notifier/local.properties
+notes_otp.md
+
 
