@@ -299,8 +299,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 90, "versionCode must be >= 90 to upgrade cleanly over v6.3.0 (89)");
-  assert.match(gradle, /versionName\s+'6\.3\.1'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 91, "versionCode must be >= 91 to upgrade cleanly over v6.3.1 (90)");
+  assert.match(gradle, /versionName\s+'6\.3\.2'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -379,6 +379,9 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const androidPortal = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PortalLoginActivity.java"), "utf8");
   assert.match(portalJsV63, /function gpFocusCaptchaEl\(/, "Portal must reliably auto-focus active captcha input");
   assert.match(portalJsV63, /gpKbFocusKeeper/, "Portal must keep a persistent focus keeper across captcha transitions");
+  assert.match(portalJsV63, /gpLastSpaceTriggerTs/, "Spacebar fetch must enforce cooldown so 1 tap never opens 2 captchas");
+  assert.match(portalJsV63, /_loadingCapStart/, "gpLoadCaptchaForClient must synchronously guard against double-trigger before await");
+  assert.match(portalJsV63, /__cgLastBackTs/, "Escape/Back must enforce cooldown so 1 Esc tap never skips 2 steps");
   assert.match(portalJsV63, /window\.cloudGstHandleNativeKey\s*=/, "Portal must expose native key capture hook for iPadOS pressesBegan");
   assert.match(portalJsV63, /window\.cloudGstHandleShortcut\s*=/, "Global keyboard shortcut handler must be registered");
   assert.match(portalJsV63, /cgFocusActiveSearch/, "Ctrl+S must focus the active page search input");
