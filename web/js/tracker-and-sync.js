@@ -1089,17 +1089,33 @@
         return;
       }
 
-      // 1) Click ke turant baad: ID copy + portal tab kholna (browser user-gesture ke andar hi allow karta hai)
-      legacyCopy(username);
-      window.open("https://services.gst.gov.in/services/login", "_blank", "noopener,noreferrer");
-
-      // 2) Password (encrypted ho to decrypt karke) — panel me alag button se copy hoga
+      // Password (encrypted ho to decrypt karke)
       let pwd = "";
       try {
         const p = await getClientPw(c);
         pwd = (p || "").trim();
       } catch (e) { pwd = ""; }
 
+      // Native iPad / Android app me seedha in-app GST Portal kholein jahan ID + Password auto-fill hote hain!
+      if (window.CloudGSTNative && typeof window.CloudGSTNative.openPortal === "function") {
+        if (!pwd || pwd.startsWith("enc:")) {
+          if (window.gpAskAppPassword) {
+            window.gpAskAppPassword("Client password auto-fill karne ke liye app ka password dalein.");
+          }
+          showToast("⚠️ Password decrypt nahi hua — ✏️ Edit me plain password save karein.");
+        }
+        try {
+          window.CloudGSTNative.openPortal(username, pwd.startsWith("enc:") ? "" : pwd, String(c.gstin || ""), "", "");
+          showToast(`🚀 GST Portal khul gaya — ${username} ka ID & Password auto-fill ho raha hai!`);
+          return;
+        } catch (err) {
+          console.warn("openPortal fallback:", err);
+        }
+      }
+
+      // Web browser fallback: ID copy + naya tab + copy panel
+      legacyCopy(username);
+      window.open("https://services.gst.gov.in/services/login", "_blank", "noopener,noreferrer");
       showGstLoginPanel((c.client || "").replace(/\*/g, "").trim(), username, pwd);
       showToast(`🚀 GST Portal khul gaya! ID (${username}) copy ho gayi.`);
     }
@@ -2607,7 +2623,37 @@
       document.getElementById("biometricBtnContainer").classList.toggle("hidden", !bioEnrolled());
       document.getElementById("deviceBiometricBtn").classList.add("hidden"); // naye device par biometric se bypass nahi
     }
-    async function maybeOfferBio() {
+    const NATIVE_BIO_ASKED_KEY = "cg_native_bio_asked_v1";
+    function maybeOfferNativeBio(forceAsk) {
+      const native = window.CloudGSTNative;
+      if (!native || !native.setBioLock) return false;
+      let st = "none";
+      try { st = native.bioStatus ? String(native.bioStatus()) : (native.hasBiometric && native.hasBiometric() ? "fingerprint" : "none"); } catch (_) {}
+      if (st === "none") return false;
+      let alreadyOn = false;
+      try { alreadyOn = !!(native.isBioLockEnabled && native.isBioLockEnabled()); } catch (_) {}
+      if (alreadyOn) return true;
+      let alreadyAsked = false;
+      try { alreadyAsked = localStorage.getItem(NATIVE_BIO_ASKED_KEY) === "1"; } catch (_) {}
+      if (alreadyAsked && !forceAsk) return true;
+      safeStorageSet(NATIVE_BIO_ASKED_KEY, "1");
+      setTimeout(() => {
+        try {
+          const ok = window.confirm("👆 Would you like to use Fingerprint / Touch ID to unlock CloudGST?");
+          if (ok) {
+            native.setBioLock(true);
+            if (window.__gpPaintBioLock) setTimeout(window.__gpPaintBioLock, 400);
+          }
+        } catch (_) {}
+      }, 350);
+      return true;
+    }
+
+    async function maybeOfferBio(fromPasswordSave) {
+      if (window.CloudGSTNative) {
+        maybeOfferNativeBio(Boolean(fromPasswordSave));
+        return;
+      }
       if (bioEnrolled() || !isDeviceTrusted() || !(await bioSupported())) return;
       document.getElementById("bioOfferBar").classList.remove("hidden");
     }
@@ -2751,12 +2797,12 @@
         if (lockTimer) { clearInterval(lockTimer); lockTimer = null; err.classList.add("hidden"); }
       }
     }
-    function unlockApp(msg, viaPw) {
+    function unlockApp(msg, viaPw, fromPasswordSave) {
       document.getElementById("pinLockOverlay").classList.add("hidden");
       document.getElementById("pinErrorMsg").classList.add("hidden");
       document.getElementById("pinInput").value = "";
       showToast(msg || "App Unlocked! 🔓");
-      if (viaPw) maybeOfferBio();
+      if (viaPw) maybeOfferBio(Boolean(fromPasswordSave));
     }
 
     // ---- password modal ----
@@ -2865,8 +2911,8 @@
       loadPin();
       document.getElementById("changePinModalOverlay").classList.add("hidden");
       document.getElementById("changePinModalOverlay").style.zIndex = "";
-      if (pwMode !== "change") unlockApp("🔐 Strong password set ho gaya! App unlock hai.", true);
-      else { showToast("🔐 Naya strong password save ho gaya!"); maybeOfferBio(); }
+      if (pwMode !== "change") unlockApp("🔐 Strong password set ho gaya! App unlock hai.", true, true);
+      else { showToast("🔐 Naya strong password save ho gaya!"); maybeOfferBio(true); }
     });
 
     document.getElementById("lockAppBtn").addEventListener("click", () => { vaultKey = null; refreshBioUI(); });

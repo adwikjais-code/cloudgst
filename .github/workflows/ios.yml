@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.2.1
+  RELEASE_TAG: ios-v6.3.0
 
 jobs:
   build:
@@ -122,25 +122,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.2.1)
+          ## CloudGST iPad / iPhone IPA (v6.3.0)
 
-          ### iPad par SideStore se install kaise karein:
+          ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
-          3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein!
-          4. Install hote hi Home Screen par **CloudGST** icon aa jayega (har 7 din me SideStore me **Refresh All** dabana hoga).
+          3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (existing CloudGST seedha update ho jayega, data safe rahega!).
 
-          ### Features (Android v6.2.1 ke barabar):
-          - 📱 **5-Tab Parallel Phone/iPad Mode**: Bina Cloud ya PC bridge ke seedha iPad se 5 clients parallel GST Portal Login + GSTR-2B + E-Commerce/TCS fetch!
-          - 📤 **GSTR-1 JSON Direct Upload**: Seedha iPad se GST Portal par `PREPARE OFFLINE` JSON upload.
-          - 📥 **Share / Open in CloudGST**: WhatsApp / Files / Safari se CSV, Excel, PDF ya Image share karke 3 options — (1) Client Document Save, (2) Etsy CSV Master + Doc Upload, (3) GST Paper se Naya Client Add + Doc Save.
-          - 🔐 **Touch ID / Face ID App Lock** + Native iPad Share/Save sheet for Branded PDFs & CSVs.
-          - ⌨️ Full iPad landscape/portrait & Split View + Physical Keyboard (Spacebar next Fetch) support.
+          ### Naya kya hai (v6.3.0):
+          - ⚡ **Next Captcha Auto-Focus**: Agla captcha aate hi bina tap kiye seedha keyboard se type kar sakte hain!
+          - 🚀 **Direct Portal Login Auto-Fill**: Client list se Portal Login par click karte hi in-app GST Portal khulta hai aur **ID + Password automatically fill** hokar cursor seedha Captcha box me aa jata hai!
+          - ⌨️ **Full Physical Keyboard Shortcuts**:
+            - `Ctrl+1` → Clients • `Ctrl+2` → Fees • `Ctrl+3` → Etsy Master • `Ctrl+4` → GSTR-1 JSON • `Ctrl+5` → GST Portal
+            - `Ctrl+S` → Kisi bhi page par Search box par seedha focus
+            - `Esc` → Back / open modal ya Portal sheet band karein
+            - `Spacebar` → GST Portal page par agla Fetch
+          - 👆 **Cleaner Top Header**: Header se Fingerprint ON/OFF button hata diya gaya hai — ab pehli baar Password save karte hi *"Would you like to use Fingerprint / Touch ID?"* prompt aata hai (Settings drawer me toggle hamesha rahega).
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.2.1 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.0 (IPA)" \
             --notes-file notes_ios.md

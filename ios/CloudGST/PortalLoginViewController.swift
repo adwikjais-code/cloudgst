@@ -10,7 +10,14 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private let periodLabel: String
     private var webView: WKWebView!
     private var didFill = false
+    private var fillTries = 0
     private var didJumpGstr1 = false
+
+    override var keyCommands: [UIKeyCommand]? {
+        let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(closeTapped))
+        if #available(iOS 15.0, *) { esc.wantsPriorityOverSystemBehavior = true }
+        return [esc]
+    }
 
     init(username: String, password: String, gstin: String, fp: String, periodLabel: String) {
         self.username = username
@@ -58,27 +65,51 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     }
 
     @objc private func closeTapped() { dismiss(animated: true) }
-    @objc private func reloadTapped() { webView.reload() }
+    @objc private func reloadTapped() {
+        didFill = false
+        fillTries = 0
+        webView.reload()
+    }
 
     @objc private func fillCredentials() {
         guard !username.isEmpty || !password.isEmpty else { return }
         let js = """
         (function(){try{
-          function set(el,v){if(!el||!v)return;try{var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);}catch(e){el.value=v;}
-          ['input','change','blur'].forEach(function(n){el.dispatchEvent(new Event(n,{bubbles:true}));});}
+          function set(el,v){
+            if(!el||!v)return false;
+            try{var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);}catch(e){el.value=v;}
+            ['input','keyup','change','blur'].forEach(function(n){try{el.dispatchEvent(new Event(n,{bubbles:true}));}catch(_){}});
+            try{if(window.angular&&angular.element(el).scope){var sc=angular.element(el).scope();if(sc&&sc.$apply)sc.$apply();}}catch(_){}
+            return true;
+          }
           var u=document.getElementById('username')||document.querySelector('input[name*=user i],input[id*=user i]');
           var p=document.getElementById('user_pass')||document.querySelector('input[type=password]');
-          set(u,\(jsQuote(username)));set(p,\(jsQuote(password)));
-        }catch(e){}})()
+          if(!u||!p)return 'WAIT';
+          set(u,\(jsQuote(username)));
+          set(p,\(jsQuote(password)));
+          var cap=document.getElementById('captcha')||document.querySelector('input[name*=captcha i],input[id*=captcha i]');
+          if(cap){try{cap.focus();}catch(_){}}
+          return 'OK';
+        }catch(e){return 'ERR';}})()
         """
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        webView.evaluateJavaScript(js) { [weak self] res, _ in
+            guard let self = self else { return }
+            if (res as? String) == "OK" {
+                self.didFill = true
+            } else if !self.didFill && self.fillTries < 20 {
+                self.fillTries += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    self?.fillCredentials()
+                }
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let urlStr = (webView.url?.absoluteString ?? "").lowercased()
         if urlStr.contains("/login") && !didFill {
-            didFill = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            fillTries = 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                 self?.fillCredentials()
             }
         } else if !fp.isEmpty && !didJumpGstr1 && urlStr.contains("/auth/dashboard") {
