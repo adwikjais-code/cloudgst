@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.2
+  RELEASE_TAG: ios-v6.3.3
 
 jobs:
   build:
@@ -122,22 +122,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.2)
+          ## CloudGST iPad / iPhone IPA (v6.3.3)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Bug Fixes (v6.3.2):
-          - 🛡️ **1 Spacebar = Strictly 1 Captcha**: Double-trigger bug fixed (350ms cooldown + unified Spacebar handler + synchronous in-flight guard) — ab 1 baar Space dabane par kabhi 2 captchas nahi khulenge!
-          - 🛡️ **Mid-Typing Focus Protection & Double-Back Guard**: Agar aap ek captcha type kar rahe hain to koi doosra captcha aapka cursor nahi chheenega, aur `Esc` ek baar dabane par sirf 1 step Back jayega.
-          - ⚡ **Zero-Tap Captcha Auto-Focus**, 🚀 **Direct Portal Auto-Fill**, ⌨️ **`Ctrl+1..5` / `Ctrl+S` / `Esc`**, aur 👆 **First-Save Fingerprint Prompt** sab intact.
+          ### Bug Fix (v6.3.3):
+          - 🛡️ **Bina Captcha ke Fetching Shuru Hone ka Bug Fixed**: Har naye Fetch par ab us slot ka purana DOM + stale session cookies saaf hokar fresh GST login page load hota hai, aur captcha submit kiye bina kabhi false `loggedIn` trigger nahi hoga (strict `/auth/` URL verify).
+          - 🛡️ 1 Spacebar = 1 Captcha, Zero-Tap Captcha Auto-Focus, Direct Portal Auto-Fill, `Ctrl+1..5` / `Ctrl+S` / `Esc`, aur First-Save Fingerprint Prompt sab intact.
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.2 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.3 (IPA)" \
             --notes-file notes_ios.md
