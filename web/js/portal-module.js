@@ -916,9 +916,14 @@
           gpLoadCaptchaForClient(b.getAttribute("data-k"), "FETCH");
         }));
         document.querySelectorAll("#pagePortalMain .gp-cancel-fetch-btn").forEach(b => b.addEventListener("click", () => {
-          const st = gpGetState(b.getAttribute("data-k"));
+          const k = b.getAttribute("data-k");
+          const st = gpGetState(k);
+          if (st.sessionId === "PHONE" || gpPhoneModeNow()) {
+            try { if (window.CloudGSTNative && CloudGSTNative.phoneCancelSlot) CloudGSTNative.phoneCancelSlot(st.phoneSlot || 0); } catch (_) {}
+          } else if (st.sessionId) {
+            gpCallBridge("/api/gst/logout", { sessionId: st.sessionId }).catch(() => {});
+          }
           if (st.abort) { try { st.abort.abort(); } catch (_) {} }
-          if (st.sessionId) gpCallBridge("/api/gst/logout", { sessionId: st.sessionId }).catch(() => {});
         }));
         document.querySelectorAll("#pagePortalMain .gp-load-upload-cap-btn").forEach(b => b.addEventListener("click", () => {
           gpHoldKbFocus();
@@ -936,7 +941,11 @@
         document.querySelectorAll("#pagePortalMain .gp-cap-cancel-btn").forEach(b => b.addEventListener("click", () => {
           const k = b.getAttribute("data-k");
           const st = gpGetState(k);
-          if (st.sessionId && st.sessionId !== "PHONE") gpCallBridge("/api/gst/logout", { sessionId: st.sessionId }).catch(() => {});
+          if (st.sessionId === "PHONE" || gpPhoneModeNow()) {
+            try { if (window.CloudGSTNative && CloudGSTNative.phoneCancelSlot) CloudGSTNative.phoneCancelSlot(st.phoneSlot || 0); } catch (_) {}
+          } else if (st.sessionId) {
+            gpCallBridge("/api/gst/logout", { sessionId: st.sessionId }).catch(() => {});
+          }
           gpFreePhoneSlot(k);
           st.phase = "idle"; st.sessionId = null; st.captchaBase64 = ""; st.note = ""; st._capDraft = ""; st._submittingCap = false;
           gpRenderSerialList();
@@ -1557,10 +1566,11 @@
             };
             let res2b = null;
             if (options.gstr2b) {
-              res2b = await gpPhoneFetch2b(fy, monDisp, st.phoneSlot || 0);
+              res2b = await gpPhoneFetch2b(fy, monDisp, st.phoneSlot || 0, ctrl.signal);
             } else {
               res2b = { ok: true, source: "phone", fy, month, gstr2b: { summary: null }, status: { gstr2b: { state: "skipped" } }, warnings: [] };
             }
+            if (ctrl.signal.aborted) { const ea = new Error("Aapne cancel kiya."); ea.aborted = true; throw ea; }
             res2b.fy = res2b.fy || fy;
             res2b.month = res2b.month || month;
             res2b.status = res2b.status || {};
@@ -1568,7 +1578,7 @@
               st.progressText = "🛍 Phone se E-Commerce / TCS la rahe hain…";
               gpRenderSerialList();
               try {
-                const tcsRaw = await gpPhoneFetch2b("TCS|" + fy, monDisp, st.phoneSlot || 0);
+                const tcsRaw = await gpPhoneFetch2b("TCS|" + fy, monDisp, st.phoneSlot || 0, ctrl.signal);
                 const parsedTcs = parseTcsFromPhone(tcsRaw);
                 res2b.ecommerceTcs = parsedTcs;
                 res2b.status.tcs = { state: parsedTcs.rows.length ? "ok" : "empty", message: parsedTcs.rows.length ? (parsedTcs.rows.length + " ECO row mili") : "Is month koi TCS record nahi hai." };
@@ -1576,6 +1586,7 @@
                   res2b.partial = { tcs: false, text: "TCS 0 rows (" + parsedTcs._dbg + ")" };
                 }
               } catch (te) {
+                if (te && te.aborted) throw te;
                 gpPhoneDbg("tcs fetch err: " + (te && te.message));
                 if (te && te.code === "login_required") throw te;
                 if (!options.gstr2b) throw te;
@@ -1690,6 +1701,8 @@
           return;
         }
         const _phoneMode = gpPhoneModeNow() || st.sessionId === "PHONE";
+        const ctrl = new AbortController();
+        st.abort = ctrl;
         st.phase = "fetching";
         st.note = "";
         st.progressText = _phoneMode
@@ -1704,14 +1717,15 @@
               (typeof gpGetSelectedMonthDisplay === "function" ? gpGetSelectedMonthDisplay() : ""),
               mj.fileName || "GSTR1.json",
               mj.jsonObj,
-              st.phoneSlot || 0
+              st.phoneSlot || 0,
+              ctrl.signal
             )
           : gpCallBridge("/api/gst/upload-gstr1", {
               sessionId: st.sessionId,
               fy, month,
               jsonContent: mj.jsonObj,
               fileName: mj.fileName
-            });
+            }, { signal: ctrl.signal });
 
         runUpload
           .then(res => {
@@ -1722,13 +1736,21 @@
             gpToast(`🎉 ${c.clientName}: ${(res && res.message) || "GSTR-1 JSON upload ho gaya!"}`);
           })
           .catch(err => {
-            st.phase = "error";
-            st.progressText = "";
-            st.note = "GSTR-1 Upload: " + err.message;
-            gpErrLogAdd(c.clientKey, st.note);
-            gpToast(`❌ ${c.clientName} GSTR-1 Upload: ${err.message}`);
+            if (err && err.aborted) {
+              st.phase = "idle";
+              st.progressText = "";
+              st.note = "";
+              gpToast(`⏹ ${c.clientName}: GSTR-1 upload cancel ho gaya.`);
+            } else {
+              st.phase = "error";
+              st.progressText = "";
+              st.note = "GSTR-1 Upload: " + err.message;
+              gpErrLogAdd(c.clientKey, st.note);
+              gpToast(`❌ ${c.clientName} GSTR-1 Upload: ${err.message}`);
+            }
           })
           .finally(() => {
+            st.abort = null;
             if (_phoneMode) {
               gpFreePhoneSlot(c.clientKey);
             } else if (st.sessionId) {
@@ -2422,36 +2444,56 @@
         }
       };
       // Native se jawab POLL karke lo (push miss ho jaye to bhi jawab milta hai) — stage bhi dikhta hai
-      function gpNativePoll(id, label, timeoutMs, onStage) {
+      function gpNativePoll(id, label, timeoutMs, onStage, signal) {
         return new Promise((resolve, reject) => {
           const started = Date.now();
           let lastStage = "";
+          let settled = false;
+          const finish = (fn, arg) => {
+            if (settled) return;
+            settled = true;
+            clearInterval(timer);
+            if (signal && onAbort) {
+              try { signal.removeEventListener("abort", onAbort); } catch (_) {}
+            }
+            try { if (window.CloudGSTNative && CloudGSTNative.clearPhonePayload) CloudGSTNative.clearPhonePayload(String(id)); } catch (_) {}
+            fn(arg);
+          };
+          const onAbort = () => {
+            const ea = new Error("Aapne cancel kiya.");
+            ea.aborted = true;
+            finish(reject, ea);
+          };
           const tick = () => {
+            if (settled) return;
+            if (signal && signal.aborted) { onAbort(); return; }
             let raw = "";
             try { raw = String(window.CloudGSTNative.phonePayloadFor(String(id)) || ""); } catch (_) { raw = ""; }
             try { lastStage = String(window.CloudGSTNative.phoneStage() || lastStage || ""); } catch (_) { }
             try { if (onStage) onStage(lastStage); } catch (_) { }
             if (raw) {
-              clearInterval(timer);
               try {
                 const data = JSON.parse(raw);
                 if (data && data.ok === false) {
                   const e = new Error(data.error || (label + " fail"));
                   e.code = data.code || "";
                   e.data = data;
-                  reject(e);
-                } else resolve(data);
+                  finish(reject, e);
+                } else finish(resolve, data);
               } catch (e) {
-                reject(new Error(label + ": jawab padh nahi paye"));
+                finish(reject, new Error(label + ": jawab padh nahi paye"));
               }
               return;
             }
             if (Date.now() - started > timeoutMs) {
-              clearInterval(timer);
-              reject(new Error(label + ": time par jawab nahi aaya" + (lastStage ? " (step: " + lastStage + ")" : "")));
+              finish(reject, new Error(label + ": time par jawab nahi aaya" + (lastStage ? " (step: " + lastStage + ")" : "")));
             }
           };
           const timer = setInterval(tick, 1200);
+          if (signal) {
+            if (signal.aborted) { onAbort(); return; }
+            signal.addEventListener("abort", onAbort, { once: true });
+          }
           tick();
         });
       }
@@ -2501,9 +2543,9 @@
           gpNativePoll(reqId, "Phone login OTP (Tab " + (s + 1) + ")", 320000).then(resolve, reject);
         });
       }
-      function gpPhoneFetch2b(fy, mon, slot) {
+      function gpPhoneFetch2b(fy, mon, slot, signal) {
         return new Promise((resolve, reject) => {
-          if (!gpPhoneAvailable()) return reject(new Error("Phone mode sirf Android app me chalta hai."));
+          if (!gpPhoneAvailable()) return reject(new Error("Phone mode sirf app me chalta hai."));
           const s = Number(slot) || 0;
           let id = "";
           try {
@@ -2513,7 +2555,7 @@
           } catch (e) { id = ""; }
           if (!id) return reject(new Error("Phone mode start nahi ho paya — app dobara khol kar try karein."));
           gpPhoneDbg("T" + (s + 1) + " fetch start (" + fy + ")");
-          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 200000).then((r) => { gpPhoneDbg("T" + (s + 1) + " ok"); resolve(r); },
+          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 200000, null, signal).then((r) => { gpPhoneDbg("T" + (s + 1) + " ok"); resolve(r); },
             (e) => { gpPhoneDbg("T" + (s + 1) + " fail: " + (e && e.message)); reject(e); });
         });
       }
@@ -2530,10 +2572,10 @@
         }
         return btoa(bin);
       }
-      function gpPhoneUploadGstr1(fy, mon, fileName, jsonObj, slot) {
+      function gpPhoneUploadGstr1(fy, mon, fileName, jsonObj, slot, signal) {
         return new Promise((resolve, reject) => {
           if (!gpPhoneUploadAvailable()) {
-            return reject(new Error("Phone mode GSTR-1 upload is app version me available nahi hai — naya APK install karein."));
+            return reject(new Error("Phone mode GSTR-1 upload is app version me available nahi hai — naya app install karein."));
           }
           const s = Number(slot) || 0;
           let id = "";
@@ -2550,7 +2592,7 @@
           }
           if (!id) return reject(new Error("Phone GSTR-1 upload start nahi ho paya — dobara try karein."));
           gpPhoneDbg("T" + (s + 1) + " gstr1 upload start (" + fy + ")");
-          gpNativePoll(id, "Phone GSTR-1 Upload (Tab " + (s + 1) + ")", 200000).then(
+          gpNativePoll(id, "Phone GSTR-1 Upload (Tab " + (s + 1) + ")", 200000, null, signal).then(
             (r) => { gpPhoneDbg("T" + (s + 1) + " gstr1 upload ok"); resolve(r); },
             (e) => { gpPhoneDbg("T" + (s + 1) + " gstr1 upload fail: " + (e && e.message)); reject(e); }
           );

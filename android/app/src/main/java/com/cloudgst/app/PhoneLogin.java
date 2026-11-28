@@ -58,6 +58,7 @@ public class PhoneLogin {
     private boolean awaitingUserInput = false;
     private boolean wrongCapPending = false;
     private boolean otpMode = false;
+    private volatile int runSeq = 0;
     private volatile String stage = "idle";
 
     private static final int PHASE_IDLE = 0;
@@ -68,6 +69,21 @@ public class PhoneLogin {
         this.act = act;
         this.slot = Math.max(0, slot);
         this.cb = cb;
+    }
+
+    public void cancel() {
+        runSeq++;
+        finished = true;
+        awaitingUserInput = false;
+        wrongCapPending = false;
+        otpMode = false;
+        phase = PHASE_IDLE;
+        stage = "idle";
+        h.removeCallbacks(tickRun);
+        h.removeCallbacks(timeoutRun);
+        if (wv != null) {
+            try { wv.stopLoading(); } catch (Throwable ignored) { }
+        }
     }
 
     public static String profileNameFor(int slot) {
@@ -101,6 +117,7 @@ public class PhoneLogin {
     }
 
     public void start(String id, String user, String pass, ViewGroup host) {
+        final int seq = ++runSeq;
         stage = "start";
         this.reqId = id == null ? "" : id;
         this.username = user == null ? "" : user.trim();
@@ -119,17 +136,18 @@ public class PhoneLogin {
         ensureWeb(host);
 
         new Thread(() -> {
+            if (runSeq != seq || finished) return;
             stage = "preflight";
             String netErr = preflight(LOGIN_URL);
             h.post(() -> {
-                if (finished) return;
+                if (finished || runSeq != seq) return;
                 if (netErr != null) {
                     deliver(err("network", "Internet/DNS problem: portal ka server hi nahi mila (" + netErr
                             + "). Wi-Fi/mobile data check karein, phir try karein."));
                     return;
                 }
                 Runnable beginLoad = () -> {
-                    if (finished || wv == null) return;
+                    if (finished || runSeq != seq || wv == null) return;
                     stage = "load:login";
                     wv.loadUrl(LOGIN_URL);
                     h.postDelayed(tickRun, 1400);
@@ -145,7 +163,7 @@ public class PhoneLogin {
                     CookieManager cm = cookieManagerForSlot(slot);
                     cm.removeAllCookies(ignored -> {
                         try { cm.flush(); } catch (Throwable ignored2) { }
-                        beginLoad.run();
+                        h.post(beginLoad);
                     });
                 } catch (Throwable t) {
                     beginLoad.run();
@@ -208,7 +226,8 @@ public class PhoneLogin {
         v.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (finished || awaitingUserInput) return;
+                if (finished || awaitingUserInput || "clear-session".equals(stage)) return;
+                if (url == null || url.isEmpty() || "about:blank".equalsIgnoreCase(url)) return;
                 h.removeCallbacks(tickRun);
                 h.postDelayed(tickRun, 900);
             }
@@ -217,9 +236,14 @@ public class PhoneLogin {
             public void onReceivedError(WebView view, android.webkit.WebResourceRequest req,
                                         android.webkit.WebResourceError errInfo) {
                 if (req != null && req.isForMainFrame()) {
+                    if ("clear-session".equals(stage) || finished) return;
+                    final int seq = runSeq;
                     String d = errInfo == null ? "" : (errInfo.getErrorCode() + " " + errInfo.getDescription());
-                    h.post(() -> deliver(err("network", "Portal page load nahi hua (" + d
-                            + "). Internet/DNS check karein, phir try karein.")));
+                    h.post(() -> {
+                        if (finished || runSeq != seq) return;
+                        deliver(err("network", "Portal page load nahi hua (" + d
+                                + "). Internet/DNS check karein, phir try karein."));
+                    });
                 }
             }
         });
@@ -237,11 +261,12 @@ public class PhoneLogin {
         @Override
         public void run() {
             if (finished || wv == null) return;
+            final int seq = runSeq;
             tries++;
             final String js = phase == PHASE_FIND_CAPTCHA ? buildFindCaptchaScript() : buildAfterSubmitScript();
             wv.evaluateJavascript(js, value -> {
                 String raw = decodeJsString(value);
-                if (finished) return;
+                if (finished || runSeq != seq) return;
                 JSONObject d = null;
                 try { d = new JSONObject(raw); } catch (Exception ignored) { }
                 String t = d == null ? "" : d.optString("t", "");
@@ -353,7 +378,9 @@ public class PhoneLogin {
         String cookie = "";
         try { cookie = cookieManagerForSlot(slot).getCookie(url); } catch (Throwable ignored) { }
         final String ck = cookie;
+        final int seq = runSeq;
         new Thread(() -> {
+            if (finished || runSeq != seq) return;
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(url).openConnection();
@@ -364,7 +391,10 @@ public class PhoneLogin {
                 c.setReadTimeout(15000);
                 int code = c.getResponseCode();
                 if (code != 200) {
-                    h.post(() -> deliver(err("captcha_failed", "Captcha image HTTP " + code + " — dobara try karein.")));
+                    h.post(() -> {
+                        if (finished || runSeq != seq) return;
+                        deliver(err("captcha_failed", "Captcha image HTTP " + code + " — dobara try karein."));
+                    });
                     return;
                 }
                 byte[] b;
@@ -373,6 +403,7 @@ public class PhoneLogin {
                 }
                 String b64 = "data:image/png;base64," + Base64.encodeToString(b, Base64.NO_WRAP);
                 h.post(() -> {
+                    if (finished || runSeq != seq) return;
                     if (wrongCapPending) {
                         wrongCapPending = false;
                         emitStep(errWithCaptcha("captcha_wrong", "Captcha galat tha — naya captcha daalein.", b64));
@@ -381,7 +412,10 @@ public class PhoneLogin {
                     }
                 });
             } catch (Exception e) {
-                h.post(() -> deliver(err("captcha_failed", "Captcha image nahi aa payi (" + e.getMessage() + ").")));
+                h.post(() -> {
+                    if (finished || runSeq != seq) return;
+                    deliver(err("captcha_failed", "Captcha image nahi aa payi (" + e.getMessage() + ")."));
+                });
             } finally {
                 if (c != null) try { c.disconnect(); } catch (Exception ignored) { }
             }
@@ -418,10 +452,11 @@ public class PhoneLogin {
                 + "for(var j=0;j<allBtns.length;j++){if(/LOGIN|SIGN IN/i.test(allBtns[j].innerText||allBtns[j].value||'')){allBtns[j].click();return 'CLICKED';}}"
                 + "var f=p&&p.form;if(f&&f.submit){f.submit();return 'SUBMITTED';}"
                 + "return 'NOTFOUND';}catch(e){return 'ERR';}})()";
+        final int seq = runSeq;
         wv.evaluateJavascript(js, value -> {
             Log.i(TAG, "slot=" + slot + " submitCaptcha -> " + value);
             h.postDelayed(() -> {
-                if (!finished && !awaitingUserInput) {
+                if (!finished && runSeq == seq && !awaitingUserInput) {
                     phase = PHASE_AFTER_SUBMIT;
                     tries = 0;
                     tickRun.run();
@@ -451,8 +486,9 @@ public class PhoneLogin {
                 + "for(var i=0;i<btns.length;i++){var t=((btns[i].innerText||btns[i].value||'')+'').toUpperCase();"
                 + "if(t.indexOf('VERIFY')>=0||t.indexOf('SUBMIT')>=0||t.indexOf('CONTINUE')>=0){btns[i].click();return 'CLICKED';}}"
                 + "var f=el.form;if(f&&f.submit){f.submit();return 'SUBMITTED';}return 'NOTFOUND';}catch(e){return 'ERR';}})()";
+        final int seq = runSeq;
         wv.evaluateJavascript(js, value -> h.postDelayed(() -> {
-            if (!finished && !awaitingUserInput) {
+            if (!finished && runSeq == seq && !awaitingUserInput) {
                 tries = 0;
                 tickRun.run();
             }
@@ -591,6 +627,7 @@ public class PhoneLogin {
     }
 
     public void destroy() {
+        runSeq++;
         finished = true;
         h.removeCallbacksAndMessages(null);
         if (wv != null) {

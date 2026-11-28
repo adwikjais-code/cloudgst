@@ -156,9 +156,12 @@ public class PortalLoginActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                tries = 0;
-                injected = false;
-                fillLoginFields();
+                String u = url == null ? "" : url.toLowerCase(Locale.US);
+                if (u.contains("/login")) {
+                    tries = 0;
+                    injected = false;
+                    fillLoginFields();
+                }
             }
 
             @Override
@@ -352,6 +355,7 @@ public class PortalLoginActivity extends Activity {
         js.append("for(var i=idx-1;i>=0;i--){var t=(all[i].type||'text');");
         js.append("if(t==='text'&&all[i].offsetParent!==null){user=all[i];break;}}}");
         js.append("var a=fill(user,U);var b=fill(pass,P);");
+        js.append("if(a&&b){var cap=document.getElementById('captcha')||document.querySelector('input[name*=captcha i],input[id*=captcha i]');if(cap){try{cap.focus();}catch(_){}}}");
         js.append("return (a&&b)?'true':'false';");
         js.append("}catch(e){return 'false';}})()");
         return js.toString();

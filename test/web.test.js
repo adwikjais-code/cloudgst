@@ -299,8 +299,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 92, "versionCode must be >= 92 to upgrade cleanly over v6.3.2 (91)");
-  assert.match(gradle, /versionName\s+'6\.3\.3'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 93, "versionCode must be >= 93 to upgrade cleanly over v6.3.3 (92)");
+  assert.match(gradle, /versionName\s+'6\.3\.4'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -398,8 +398,25 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   // v6.3.3: PhoneLogin must never skip captcha via stale DOM or false 'dashboard' match on /services/login
   const iosPhoneLogin = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PhoneLogin.swift"), "utf8");
   const androidPhoneLogin = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PhoneLogin.java"), "utf8");
+  const androidPhoneFetch = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PhoneFetch.java"), "utf8");
   assert.match(iosPhoneLogin, /reset-stale-in/, "iOS PhoneLogin must reject IN during captcha discovery phase");
   assert.match(iosPhoneLogin, /isAuthUrl/, "iOS PhoneLogin must require /auth/ URL before declaring loggedIn");
   assert.match(androidPhoneLogin, /reset-stale-in/, "Android PhoneLogin must reject IN during captcha discovery phase");
   assert.match(androidPhoneLogin, /isAuthUrl/, "Android PhoneLogin must require /auth/ URL before declaring loggedIn");
+
+  // v6.3.4: Full audit fixes across iOS + Android + Web
+  assert.match(iosMain, /C\.staging\[id\]/, "iOS MainViewController must stage multi-chunk payloads atomically before committing");
+  assert.match(iosMain, /HTMLAnchorElement\.prototype\.click/, "iOS MainViewController must bridge detached a.click() blob/data downloads");
+  assert.match(iosMain, /phoneCancelSlot/, "iOS MainViewController must expose phoneCancelSlot()");
+  assert.match(iosFetch, /WKUIDelegate/, "iOS PhoneFetch must implement WKUIDelegate for target=_blank / window.open");
+  assert.match(iosFetch, /loadFreshDashboard/, "iOS PhoneFetch must wipe stale DOM before loading authDashboard");
+  assert.match(iosFetch, /runSeq/, "iOS PhoneFetch must guard async callbacks with runSeq");
+  assert.match(iosPhoneLogin, /runSeq/, "iOS PhoneLogin must guard async callbacks with runSeq");
+  assert.match(mainAct, /public void phoneCancelSlot\(/, "Android MainActivity must expose phoneCancelSlot()");
+  assert.match(androidPhoneLogin, /runSeq/, "Android PhoneLogin must guard async callbacks with runSeq");
+  assert.match(androidPhoneFetch, /loadFreshDashboard/, "Android PhoneFetch must wipe stale DOM before loading AUTH_DASHBOARD");
+  assert.match(androidPhoneFetch, /runSeq/, "Android PhoneFetch must guard async callbacks with runSeq");
+  assert.match(androidPortal, /u\.contains\("\/login"\)/, "Android PortalLoginActivity must only auto-fill on /login pages");
+  assert.match(portalJsV63, /CloudGSTNative\.phoneCancelSlot/, "Portal cancel buttons must cancel active native Phone slots");
+  assert.match(portalJsV63, /CloudGSTNative\.clearPhonePayload\(String\(id\)\)/, "gpNativePoll must clear native payload after reading to avoid RAM leaks");
 });

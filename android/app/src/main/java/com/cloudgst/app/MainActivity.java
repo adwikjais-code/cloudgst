@@ -1170,6 +1170,23 @@ public class MainActivity extends FragmentActivity {
         }
     }
 
+    void cancelPhoneSlot(final int rawSlot) {
+        final int slot = clampSlot(rawSlot);
+        try {
+            if (phoneLogins[slot] != null) phoneLogins[slot].cancel();
+        } catch (Throwable t) {
+            Log.w(TAG, "cancelPhoneSlot login fail slot=" + slot, t);
+        }
+        try {
+            if (phoneFetches[slot] != null) phoneFetches[slot].cancel();
+        } catch (Throwable t) {
+            Log.w(TAG, "cancelPhoneSlot fetch fail slot=" + slot, t);
+        }
+        synchronized (uploadBuffers) {
+            uploadBuffers[slot] = null;
+        }
+    }
+
     void setLoginOverlayVisible(boolean show) {
         // 100% hidden phone mode: GST Portal screen/overlay kabhi screen par nahi khulega.
         try {
@@ -1378,6 +1395,11 @@ public class MainActivity extends FragmentActivity {
         @JavascriptInterface
         public void phoneLoginOtpSlot(final int slot, final String otp) {
             act.runOnUiThread(() -> act.phoneLoginSubmitOtpSlot(slot, otp));
+        }
+
+        @JavascriptInterface
+        public void phoneCancelSlot(final int slot) {
+            act.runOnUiThread(() -> act.cancelPhoneSlot(slot));
         }
 
         @JavascriptInterface

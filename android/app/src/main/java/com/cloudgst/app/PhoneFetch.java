@@ -72,11 +72,43 @@ public class PhoneFetch {
     private String uploadFileName = "GSTR1.json";
     private String uploadJsonB64 = "";
     private File uploadTempFile = null;
+    private volatile int runSeq = 0;
+    private boolean clearingDom = false;
 
     public PhoneFetch(Activity act, int slot, Callback cb) {
         this.act = act;
         this.slot = Math.max(0, slot);
         this.cb = cb;
+    }
+
+    public void cancel() {
+        runSeq++;
+        finished = true;
+        clearingDom = false;
+        uploadJsonB64 = "";
+        cleanupUploadTemp();
+        stage = "idle";
+        h.removeCallbacks(tickRun);
+        h.removeCallbacks(timeoutRun);
+        if (wv != null) {
+            try { wv.stopLoading(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void loadFreshDashboard() {
+        final int seq = runSeq;
+        clearingDom = true;
+        if (wv != null) {
+            try {
+                wv.stopLoading();
+                wv.loadUrl("about:blank");
+            } catch (Throwable ignored) { }
+        }
+        h.postDelayed(() -> {
+            if (finished || runSeq != seq || wv == null) return;
+            clearingDom = false;
+            wv.loadUrl(AUTH_DASHBOARD);
+        }, 80);
     }
 
     public String stage() {
@@ -97,6 +129,7 @@ public class PhoneFetch {
             });
             return;
         }
+        runSeq++;
         reqId = id;
         fyLabel = fy == null ? "" : fy.trim();
         String m = mon == null ? "" : mon.trim().toUpperCase(Locale.US);
@@ -107,17 +140,20 @@ public class PhoneFetch {
         ticks = 0;
         clicked = false;
         finished = false;
+        clearingDom = false;
         retriedDirect = false;
         netRetried = false;
         uploadMode = false;
         uploadFileName = "GSTR1.json";
         uploadJsonB64 = "";
         cleanupUploadTemp();
+        h.removeCallbacks(tickRun);
+        h.removeCallbacks(timeoutRun);
         stage = "load";
         lastToken = "";
         lastDiag = null;
         ensureWeb(host);
-        wv.loadUrl(AUTH_DASHBOARD);
+        loadFreshDashboard();
         h.postDelayed(timeoutRun, HARD_TIMEOUT_MS);
     }
 
@@ -140,6 +176,7 @@ public class PhoneFetch {
             });
             return;
         }
+        runSeq++;
         reqId = id;
         fyLabel = fy == null ? "" : fy.trim();
         String m = mon == null ? "" : mon.trim().toUpperCase(Locale.US);
@@ -150,12 +187,15 @@ public class PhoneFetch {
         ticks = 0;
         clicked = false;
         finished = false;
+        clearingDom = false;
         retriedDirect = false;
         netRetried = false;
         uploadMode = true;
         uploadFileName = sanitizeJsonName(fileName);
         uploadJsonB64 = jsonBase64.trim();
         cleanupUploadTemp();
+        h.removeCallbacks(tickRun);
+        h.removeCallbacks(timeoutRun);
         try {
             byte[] rawBytes = Base64.decode(uploadJsonB64, Base64.DEFAULT);
             File f = new File(act.getCacheDir(), "gstr1_s" + slot + "_" + System.currentTimeMillis() + "_" + uploadFileName);
@@ -171,7 +211,7 @@ public class PhoneFetch {
         lastToken = "";
         lastDiag = null;
         ensureWeb(host);
-        wv.loadUrl(AUTH_DASHBOARD);
+        loadFreshDashboard();
         h.postDelayed(timeoutRun, HARD_TIMEOUT_MS);
     }
 
@@ -247,7 +287,8 @@ public class PhoneFetch {
         v.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (finished) return;
+                if (finished || clearingDom) return;
+                if (url == null || url.isEmpty() || "about:blank".equalsIgnoreCase(url)) return;
                 injectBlobShim(view);
                 h.removeCallbacks(tickRun);
                 h.postDelayed(tickRun, 900);
@@ -256,15 +297,16 @@ public class PhoneFetch {
             @Override
             public void onReceivedError(WebView view, android.webkit.WebResourceRequest req,
                                         android.webkit.WebResourceError errInfo) {
-                if (req == null || !req.isForMainFrame()) return;
+                if (req == null || !req.isForMainFrame() || clearingDom) return;
+                final int seq = runSeq;
                 final String desc = errInfo == null ? "" : (errInfo.getErrorCode() + " " + errInfo.getDescription());
                 h.post(() -> {
-                    if (finished) return;
+                    if (finished || runSeq != seq) return;
                     if (!netRetried) {
                         netRetried = true;
                         if (wv != null) {
                             h.postDelayed(() -> {
-                                if (wv != null && !finished) wv.loadUrl(AUTH_DASHBOARD);
+                                if (wv != null && !finished && runSeq == seq) wv.loadUrl(AUTH_DASHBOARD);
                             }, 2500);
                         }
                         return;
@@ -308,6 +350,7 @@ public class PhoneFetch {
     private void injectBlobShim(WebView view) {
         if (view == null) return;
         String shim = "(function(){try{"
+                + "window.__cgBlobB64='';"
                 + "if(window.__cgBlobShim)return;window.__cgBlobShim=1;"
                 + "var map={};var origCreate=URL.createObjectURL;"
                 + "URL.createObjectURL=function(b){var u=origCreate.call(URL,b);"
@@ -334,9 +377,11 @@ public class PhoneFetch {
         @Override
         public void run() {
             if (finished || wv == null) return;
+            final int seq = runSeq;
             ticks++;
             wv.evaluateJavascript(uploadMode ? buildUploadTickScript() : buildTickScript(), value -> {
                 String raw = decodeJsString(value);
+                if (finished || runSeq != seq) return;
                 String tok = raw;
                 JSONObject parsed = null;
                 try {
@@ -427,6 +472,7 @@ public class PhoneFetch {
                 + ",FNAME=" + JSONObject.quote(uploadFileName) + ",B64=" + JSONObject.quote(uploadJsonB64) + ";"
                 + "var href=String(location.href||'').toLowerCase(),W=window,D=document,Q=(s,r)=>[...(r||D).querySelectorAll(s)],"
                 + "F=flat,V=vis,O=out,cl=e=>(e.click(),O('OPENING')),fv=(a,r)=>a.find(e=>V(e)&&r.test(F(e))),sv;"
+                + "if(href.indexOf('gst.gov.in')<0)return O('WAIT');"
                 + "if(href.includes('/login')||D.querySelector('[type=password]'))return O('LOGIN');"
                 + "var B=F(D.body);"
                 + "if(/access.?denied/i.test(href+B))return !W.__cA?(W.__cA=1,location='/services/auth/dashboard',O('OPENING')):O('LOGIN');"
@@ -507,6 +553,7 @@ public class PhoneFetch {
                 + "try{var FY=" + JSONObject.quote(fyLabel) + ",MONF=" + JSONObject.quote(monFull) + ",MONS=" + JSONObject.quote(monShort) + ";"
                 + "var href=String(location.href||'').toLowerCase(),W=window,D=document,Q=(s,r)=>[...(r||D).querySelectorAll(s)],"
                 + "F=flat,V=vis,O=out,cl=e=>(e.click(),O('OPENING')),fv=(a,r)=>a.find(e=>V(e)&&r.test(F(e))),sv;"
+                + "if(href.indexOf('gst.gov.in')<0)return O('WAIT');"
                 + "if(href.includes('/login')||D.querySelector('[type=password]'))return O('LOGIN');"
                 + "var B=F(D.body);"
                 + "if(/access.?denied/i.test(href+B))return !W.__cA?(W.__cA=1,location='/services/auth/dashboard',O('OPENING')):O('LOGIN');"
@@ -549,29 +596,30 @@ public class PhoneFetch {
         stage = "download";
         if (url == null || url.isEmpty()) return;
         String agent = (ua == null || ua.isEmpty()) ? cachedUa : ua;
+        final int seq = runSeq;
         if (url.startsWith("blob:")) {
-            readBlobChunk(0, new StringBuilder(), agent, 0);
+            readBlobChunk(0, new StringBuilder(), agent, 0, seq);
             return;
         }
         String cookie = "";
         try { cookie = PhoneLogin.cookieManagerForSlot(slot).getCookie(url); } catch (Exception ignored) { }
-        fetchUrl(url, agent, cookie);
+        fetchUrl(url, agent, cookie, seq);
     }
 
-    private void readBlobChunk(final int offset, final StringBuilder acc, final String ua, final int retries) {
-        if (finished || wv == null) return;
+    private void readBlobChunk(final int offset, final StringBuilder acc, final String ua, final int retries, final int seq) {
+        if (finished || runSeq != seq || wv == null) return;
         final int CH = 200000;
         final int from = offset;
         wv.evaluateJavascript("(function(){try{var s=window.__cgBlobB64||'';return s.slice(" + from
                 + "," + (from + CH) + ");}catch(e){return '';}})()", value -> {
-            if (finished) return;
+            if (finished || runSeq != seq) return;
             String chunk = unquote(value);
             if (chunk.isEmpty()) {
                 if (acc.length() > 100) {
                     handleBytes(Base64.decode(acc.toString(), Base64.DEFAULT), ua);
                 } else if (offset == 0 && retries < 15) {
                     h.postDelayed(() -> {
-                        if (!finished) readBlobChunk(0, acc, ua, retries + 1);
+                        if (!finished && runSeq == seq) readBlobChunk(0, acc, ua, retries + 1, seq);
                     }, 1000);
                 } else {
                     deliver(reqId, err("download_failed",
@@ -583,13 +631,14 @@ public class PhoneFetch {
             if (chunk.length() < CH) {
                 handleBytes(Base64.decode(acc.toString(), Base64.DEFAULT), ua);
             } else {
-                readBlobChunk(offset + CH, acc, ua, retries);
+                readBlobChunk(offset + CH, acc, ua, retries, seq);
             }
         });
     }
 
-    private void fetchUrl(final String url, final String ua, final String cookie) {
+    private void fetchUrl(final String url, final String ua, final String cookie, final int seq) {
         new Thread(() -> {
+            if (finished || runSeq != seq) return;
             HttpURLConnection c = null;
             try {
                 final String agent = (ua == null || ua.isEmpty()) ? "Mozilla/5.0" : ua;
@@ -601,6 +650,7 @@ public class PhoneFetch {
                 c.setReadTimeout(120000);
                 c.setInstanceFollowRedirects(true);
                 int code = c.getResponseCode();
+                if (finished || runSeq != seq) return;
                 if (code != 200) {
                     deliver(reqId, err("download_failed", "Phone mode: 2B download HTTP " + code + " — dobara try karein."));
                     return;
@@ -609,10 +659,13 @@ public class PhoneFetch {
                 try (InputStream in = c.getInputStream()) {
                     bodyBytes = readAll(in);
                 }
+                if (finished || runSeq != seq) return;
                 handleBytes(bodyBytes, agent);
             } catch (Exception e) {
                 Log.w(TAG, "fetchUrl fail", e);
-                deliver(reqId, err("download_failed", "Phone mode: file download nahi hui (" + e.getMessage() + ")."));
+                if (!finished && runSeq == seq) {
+                    deliver(reqId, err("download_failed", "Phone mode: file download nahi hui (" + e.getMessage() + ")."));
+                }
             } finally {
                 if (c != null) try { c.disconnect(); } catch (Exception ignored) { }
             }
@@ -730,6 +783,7 @@ public class PhoneFetch {
     }
 
     public void destroy() {
+        runSeq++;
         finished = true;
         uploadJsonB64 = "";
         cleanupUploadTemp();

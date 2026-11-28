@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.3
+  RELEASE_TAG: ios-v6.3.4
 
 jobs:
   build:
@@ -122,21 +122,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.3)
+          ## CloudGST iPad / iPhone IPA (v6.3.4)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Bug Fix (v6.3.3):
-          - 🛡️ **Bina Captcha ke Fetching Shuru Hone ka Bug Fixed**: Har naye Fetch par ab us slot ka purana DOM + stale session cookies saaf hokar fresh GST login page load hota hai, aur captcha submit kiye bina kabhi false `loggedIn` trigger nahi hoga (strict `/auth/` URL verify).
-          - 🛡️ 1 Spacebar = 1 Captcha, Zero-Tap Captcha Auto-Focus, Direct Portal Auto-Fill, `Ctrl+1..5` / `Ctrl+S` / `Esc`, aur First-Save Fingerprint Prompt sab intact.
+          ### Full Audit Bug Fixes (v6.3.4):
+          - 📥 **CSV / JSON / PDF Export Fixed on iPad**: Detached `a.click()` downloads (`HTMLAnchorElement.prototype.click`) ab seedha iOS Share/Save sheet me khulte hain (Export CSV, Fee Ledger, Client CSV, Etsy Statement).
+          - 🧩 **Large GSTR-2B (>200 KB) Atomic Payload Staging + ZIP Inflate Grow**: Multi-chunk payloads ab sirf aakhri chunk par atomically commit hote hain (half-received JSON parse error zero), aur high-ratio GSTR-2B ZIP files ab truncate nahi hongi.
+          - ⏹️ **Working Cancel (`✕`) + `phoneCancelSlot`**: Active fetch, GSTR-1 upload, ya captcha cancel karne par slot turant native side me stop hokar clean free hota hai (no stuck "Tab busy" error).
+          - 🛡️ **Zero Stale DOM / Race-Condition Protection**: `PhoneFetch` har fetch se pehle purana DOM + `__cgBlobB64` wipe karta hai, `runSeq` guards stale async callbacks ko rokhte hain, `WKUIDelegate` `target="_blank"` downloads handle karta hai, aur Master Etsy sheet double-open nahi hoti.
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.3 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.4 (IPA)" \
             --notes-file notes_ios.md
