@@ -299,8 +299,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 104, "versionCode must be >= 104 to upgrade cleanly over v6.3.14 (103)");
-  assert.match(gradle, /versionName\s+'6\.3\.15'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 105, "versionCode must be >= 105 to upgrade cleanly over v6.3.15 (104)");
+  assert.match(gradle, /versionName\s+'6\.3\.16'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
