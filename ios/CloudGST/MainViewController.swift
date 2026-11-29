@@ -506,6 +506,10 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             configurePopover(av)
             topMostPresenter().present(av, animated: true)
 
+        case "copyText":
+            let txt = body["text"] as? String ?? ""
+            UIPasteboard.general.string = txt
+
         case "setBioLock":
             let en = body["enable"] as? Bool ?? false
             setBioLock(en)

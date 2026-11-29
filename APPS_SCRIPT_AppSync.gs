@@ -1887,8 +1887,45 @@ function doGet(e) {
   var props = PropertiesService.getScriptProperties();
   var cloudPin = props.getProperty('APP_PIN') || '';
   var vaultSalt = props.getProperty('VAULT_SALT') || '';
-  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData }))
+  var noticeLog = readNoticeLog_(ss);
+  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData, noticeLog: noticeLog }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function readNoticeLog_(ss) {
+  var out = [];
+  try {
+    var logSheet = ss.getSheetByName('Notice_Log');
+    if (!logSheet) return out;
+    var lastR = logSheet.getLastRow();
+    if (lastR < 2) return out;
+    var startR = Math.max(2, lastR - 149);
+    var numCols = Math.max(10, Math.min(11, logSheet.getLastColumn()));
+    var vals = logSheet.getRange(startR, 1, lastR - startR + 1, numCols).getDisplayValues();
+    for (var i = vals.length - 1; i >= 0; i--) {
+      var r = vals[i];
+      var nType = String(r[5] || '').trim();
+      var subj = String(r[7] || '').trim();
+      var gstin = String(r[2] || '').trim();
+      var client = String(r[3] || '').trim();
+      if (!nType && !subj && !gstin && !client) continue;
+      out.push({
+        logRow: startR + i,
+        timestamp: String(r[0] || '').trim(),
+        messageId: String(r[1] || '').trim(),
+        gstin: gstin,
+        client: client,
+        tab: String(r[4] || '').trim(),
+        noticeType: nType,
+        noticeDate: String(r[6] || '').trim(),
+        subject: subj,
+        fromEmail: String(r[8] || '').trim(),
+        matchStatus: String(r[9] || '').trim(),
+        closedAt: numCols >= 11 ? String(r[10] || '').trim() : ''
+      });
+    }
+  } catch (err) {}
+  return out;
 }
 
 // 4. handleSyncAction: Header-aware Sahi Column par likhna (Formulas preserve rakhna) + PIN save karna
@@ -1978,11 +2015,13 @@ function handleSyncAction(ss, data) {
       var logSheet = ss.getSheetByName('Notice_Log');
       if (!logSheet) {
         logSheet = ss.insertSheet('Notice_Log');
-        logSheet.getRange(1, 1, 1, 10).setValues([[
-          'Timestamp', 'Message_ID', 'GSTIN', 'Client', 'Tab', 'Notice_Type', 'Notice_Date', 'Subject', 'From', 'Match_Status'
+        logSheet.getRange(1, 1, 1, 11).setValues([[
+          'Timestamp', 'Message_ID', 'GSTIN', 'Client', 'Tab', 'Notice_Type', 'Notice_Date', 'Subject', 'From', 'Match_Status', 'Closed_At'
         ]]);
-        logSheet.getRange(1, 1, 1, 10).setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+        logSheet.getRange(1, 1, 1, 11).setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
         logSheet.setFrozenRows(1);
+      } else if (logSheet.getLastColumn() < 11 || !String(logSheet.getRange(1, 11).getValue() || '').trim()) {
+        logSheet.getRange(1, 11).setValue('Closed_At').setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
       }
 
       // Existing Message_IDs check (idempotent: closed notice kabhi dobara open na ho)
@@ -2047,16 +2086,16 @@ function handleSyncAction(ss, data) {
           ndCell.setNumberFormat('@');
           ndCell.setValue(nDate);
           matched++;
-          newLogRows.push([nowStr, msgId, rawGstin || hit.gstin, hit.client, hit.tabName, nType, nDate, subj, fromEm, 'Matched']);
+          newLogRows.push([nowStr, msgId, rawGstin || hit.gstin, hit.client, hit.tabName, nType, nDate, subj, fromEm, 'Matched', '']);
         } else {
           unmatched++;
-          newLogRows.push([nowStr, msgId, rawGstin, rawFirm, '', nType, nDate, subj, fromEm, 'Unmatched']);
+          newLogRows.push([nowStr, msgId, rawGstin, rawFirm, '', nType, nDate, subj, fromEm, 'Unmatched', '']);
         }
         if (msgId) seenMsgIds[msgId] = true;
       }
 
       if (newLogRows.length > 0) {
-        logSheet.getRange(logSheet.getLastRow() + 1, 1, newLogRows.length, 10).setValues(newLogRows);
+        logSheet.getRange(logSheet.getLastRow() + 1, 1, newLogRows.length, 11).setValues(newLogRows);
       }
       SpreadsheetApp.flush();
       return { status: 'ok', matched: matched, unmatched: unmatched, skipped: skipped };
@@ -2069,34 +2108,82 @@ function handleSyncAction(ss, data) {
     var uLock = LockService.getScriptLock();
     try { uLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
     try {
-      var uTab = data.category === 'Apne' ? 'Apne' : 'PAID CLINTS';
-      var uSheet = ss.getSheetByName(uTab);
-      if (!uSheet) return { status: 'error', message: 'Sheet tab nahi mili: ' + uTab };
-      var uCols = getTabCols(uSheet);
-      var uLastR = uSheet.getLastRow();
-      if (uLastR < 2) return { status: 'error', message: 'Client row nahi mili' };
-      var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
-      var uGstins = uCols.gstin > 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
+      var uTz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
+      var uNowStr = Utilities.formatDate(new Date(), uTz, 'dd-MMM-yyyy HH:mm');
+      var nextNoticeVal = String(data.noticeStatus || '').trim();
       var wantClient = cleanClientName(data.client);
       var wantGstin = String(data.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       var uRow = -1;
-      for (var ur = 1; ur < uNames.length; ur++) {
-        var rName = cleanClientName(uNames[ur][0]);
-        var rGstin = uGstins.length > ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
-        if ((wantClient && rName === wantClient) || (wantGstin.length === 15 && rGstin === wantGstin)) {
-          uRow = ur + 1;
-          break;
+
+      if (!data.logOnly && (wantClient || wantGstin.length === 15)) {
+        var uTab = data.category === 'Apne' ? 'Apne' : 'PAID CLINTS';
+        var uSheet = ss.getSheetByName(uTab);
+        if (uSheet) {
+          var uCols = getTabCols(uSheet);
+          var uLastR = uSheet.getLastRow();
+          if (uLastR >= 2) {
+            var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
+            var uGstins = uCols.gstin > 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
+            for (var ur = 1; ur < uNames.length; ur++) {
+              var rName = cleanClientName(uNames[ur][0]);
+              var rGstin = uGstins.length > ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+              if ((wantClient && rName === wantClient) || (wantGstin.length === 15 && rGstin === wantGstin)) {
+                uRow = ur + 1;
+                break;
+              }
+            }
+            if (uRow >= 2) {
+              uSheet.getRange(uRow, uCols.noticeStatus).setValue(nextNoticeVal);
+              if (data.noticeDate !== undefined) {
+                var uNdCell = uSheet.getRange(uRow, uCols.noticeDate);
+                uNdCell.setNumberFormat('@');
+                uNdCell.setValue(String(data.noticeDate || ''));
+              }
+            }
+          }
         }
       }
-      if (uRow < 2) return { status: 'error', message: 'Client row sheet me nahi mili: ' + data.client };
-      uSheet.getRange(uRow, uCols.noticeStatus).setValue(String(data.noticeStatus || ''));
-      if (data.noticeDate !== undefined) {
-        var uNdCell = uSheet.getRange(uRow, uCols.noticeDate);
-        uNdCell.setNumberFormat('@');
-        uNdCell.setValue(String(data.noticeDate || ''));
+
+      // Sync Notice_Log status (Closed / Cleared) + Closed_At timestamp
+      var logUpdated = 0;
+      var logSh = ss.getSheetByName('Notice_Log');
+      if (logSh && logSh.getLastRow() >= 2) {
+        if (logSh.getLastColumn() < 11 || !String(logSh.getRange(1, 11).getValue() || '').trim()) {
+          logSh.getRange(1, 11).setValue('Closed_At').setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+        }
+        var logLast = logSh.getLastRow();
+        var logVals = logSh.getRange(2, 1, logLast - 1, 11).getDisplayValues();
+        var wantMsgId = String(data.messageId || '').trim();
+        var wantLogRow = Number(data.logRow || 0);
+        var logStatusLabel = /^closed$/i.test(nextNoticeVal) ? 'Closed' : (nextNoticeVal ? nextNoticeVal : 'Cleared');
+        var closedStamp = (/^(closed|cleared)$/i.test(logStatusLabel)) ? uNowStr : '';
+        for (var lr = 0; lr < logVals.length; lr++) {
+          var absRow = lr + 2;
+          var rMsgId = String(logVals[lr][1] || '').trim();
+          var rG = String(logVals[lr][2] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          var rCl = cleanClientName(logVals[lr][3]);
+          var rSt = String(logVals[lr][9] || '').trim().toLowerCase();
+          var hitById = (wantMsgId && rMsgId === wantMsgId) || (wantLogRow >= 2 && absRow === wantLogRow);
+          var hitByClient = !data.logOnly && rSt !== 'closed' && rSt !== 'cleared' && (
+            (wantGstin.length === 15 && rG === wantGstin) ||
+            (wantClient && rCl === wantClient)
+          );
+          if (hitById || hitByClient) {
+            logSh.getRange(absRow, 10).setValue(logStatusLabel);
+            var caCell = logSh.getRange(absRow, 11);
+            caCell.setNumberFormat('@');
+            caCell.setValue(closedStamp);
+            logUpdated++;
+            if (wantMsgId || wantLogRow >= 2) break;
+          }
+        }
+      }
+
+      if (uRow < 2 && logUpdated === 0) {
+        return { status: 'error', message: 'Notice ya Client row sheet me nahi mili' };
       }
       SpreadsheetApp.flush();
-      return { status: 'ok', updated: true, row: uRow };
+      return { status: 'ok', updated: true, row: uRow, logUpdated: logUpdated, closedAt: uNowStr };
     } finally {
       try { uLock.releaseLock(); } catch (re) {}
     }

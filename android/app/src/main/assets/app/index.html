@@ -219,8 +219,9 @@
           <option value="OTHER">Other References</option>
         </select>
 
-        <button id="filterNoticesBtn" type="button" data-quick="NOTICE" class="status-quick-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200/80 hover:bg-purple-100 transition">
-          🔔 Has Notices (<span id="quickNoticeCount">0</span>)
+        <button id="filterNoticesBtn" type="button" data-quick="NOTICE" title="Bell click karein — sabhi GST Notices dekhein, kab aayi thi aur turant Closed mark karein" class="status-quick-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100 transition">
+          <span>🔔 Notices</span>
+          <span id="quickNoticeCount" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold bg-purple-600 text-white">0</span>
         </button>
         <button id="filterRovBtn" type="button" data-quick="ROV" class="status-quick-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 hover:bg-emerald-100 transition">
           💵 ROV Balance (<span id="quickRovCount">0</span>)
@@ -4863,8 +4864,45 @@ function doGet(e) {
   var props = PropertiesService.getScriptProperties();
   var cloudPin = props.getProperty('APP_PIN') || '';
   var vaultSalt = props.getProperty('VAULT_SALT') || '';
-  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData }))
+  var noticeLog = readNoticeLog_(ss);
+  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData, noticeLog: noticeLog }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function readNoticeLog_(ss) {
+  var out = [];
+  try {
+    var logSheet = ss.getSheetByName('Notice_Log');
+    if (!logSheet) return out;
+    var lastR = logSheet.getLastRow();
+    if (lastR &lt; 2) return out;
+    var startR = Math.max(2, lastR - 149);
+    var numCols = Math.max(10, Math.min(11, logSheet.getLastColumn()));
+    var vals = logSheet.getRange(startR, 1, lastR - startR + 1, numCols).getDisplayValues();
+    for (var i = vals.length - 1; i &gt;= 0; i--) {
+      var r = vals[i];
+      var nType = String(r[5] || '').trim();
+      var subj = String(r[7] || '').trim();
+      var gstin = String(r[2] || '').trim();
+      var client = String(r[3] || '').trim();
+      if (!nType &amp;&amp; !subj &amp;&amp; !gstin &amp;&amp; !client) continue;
+      out.push({
+        logRow: startR + i,
+        timestamp: String(r[0] || '').trim(),
+        messageId: String(r[1] || '').trim(),
+        gstin: gstin,
+        client: client,
+        tab: String(r[4] || '').trim(),
+        noticeType: nType,
+        noticeDate: String(r[6] || '').trim(),
+        subject: subj,
+        fromEmail: String(r[8] || '').trim(),
+        matchStatus: String(r[9] || '').trim(),
+        closedAt: numCols &gt;= 11 ? String(r[10] || '').trim() : ''
+      });
+    }
+  } catch (err) {}
+  return out;
 }
 
 // 4. handleSyncAction: Header-aware Sahi Column par likhna (Formulas preserve rakhna) + PIN save karna
@@ -4954,11 +4992,13 @@ function handleSyncAction(ss, data) {
       var logSheet = ss.getSheetByName('Notice_Log');
       if (!logSheet) {
         logSheet = ss.insertSheet('Notice_Log');
-        logSheet.getRange(1, 1, 1, 10).setValues([[
-          'Timestamp', 'Message_ID', 'GSTIN', 'Client', 'Tab', 'Notice_Type', 'Notice_Date', 'Subject', 'From', 'Match_Status'
+        logSheet.getRange(1, 1, 1, 11).setValues([[
+          'Timestamp', 'Message_ID', 'GSTIN', 'Client', 'Tab', 'Notice_Type', 'Notice_Date', 'Subject', 'From', 'Match_Status', 'Closed_At'
         ]]);
-        logSheet.getRange(1, 1, 1, 10).setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+        logSheet.getRange(1, 1, 1, 11).setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
         logSheet.setFrozenRows(1);
+      } else if (logSheet.getLastColumn() &lt; 11 || !String(logSheet.getRange(1, 11).getValue() || '').trim()) {
+        logSheet.getRange(1, 11).setValue('Closed_At').setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
       }
 
       // Existing Message_IDs check (idempotent: closed notice kabhi dobara open na ho)
@@ -5023,16 +5063,16 @@ function handleSyncAction(ss, data) {
           ndCell.setNumberFormat('@');
           ndCell.setValue(nDate);
           matched++;
-          newLogRows.push([nowStr, msgId, rawGstin || hit.gstin, hit.client, hit.tabName, nType, nDate, subj, fromEm, 'Matched']);
+          newLogRows.push([nowStr, msgId, rawGstin || hit.gstin, hit.client, hit.tabName, nType, nDate, subj, fromEm, 'Matched', '']);
         } else {
           unmatched++;
-          newLogRows.push([nowStr, msgId, rawGstin, rawFirm, '', nType, nDate, subj, fromEm, 'Unmatched']);
+          newLogRows.push([nowStr, msgId, rawGstin, rawFirm, '', nType, nDate, subj, fromEm, 'Unmatched', '']);
         }
         if (msgId) seenMsgIds[msgId] = true;
       }
 
       if (newLogRows.length &gt; 0) {
-        logSheet.getRange(logSheet.getLastRow() + 1, 1, newLogRows.length, 10).setValues(newLogRows);
+        logSheet.getRange(logSheet.getLastRow() + 1, 1, newLogRows.length, 11).setValues(newLogRows);
       }
       SpreadsheetApp.flush();
       return { status: 'ok', matched: matched, unmatched: unmatched, skipped: skipped };
@@ -5045,34 +5085,82 @@ function handleSyncAction(ss, data) {
     var uLock = LockService.getScriptLock();
     try { uLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
     try {
-      var uTab = data.category === 'Apne' ? 'Apne' : 'PAID CLINTS';
-      var uSheet = ss.getSheetByName(uTab);
-      if (!uSheet) return { status: 'error', message: 'Sheet tab nahi mili: ' + uTab };
-      var uCols = getTabCols(uSheet);
-      var uLastR = uSheet.getLastRow();
-      if (uLastR &lt; 2) return { status: 'error', message: 'Client row nahi mili' };
-      var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
-      var uGstins = uCols.gstin &gt; 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
+      var uTz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
+      var uNowStr = Utilities.formatDate(new Date(), uTz, 'dd-MMM-yyyy HH:mm');
+      var nextNoticeVal = String(data.noticeStatus || '').trim();
       var wantClient = cleanClientName(data.client);
       var wantGstin = String(data.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       var uRow = -1;
-      for (var ur = 1; ur &lt; uNames.length; ur++) {
-        var rName = cleanClientName(uNames[ur][0]);
-        var rGstin = uGstins.length &gt; ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
-        if ((wantClient &amp;&amp; rName === wantClient) || (wantGstin.length === 15 &amp;&amp; rGstin === wantGstin)) {
-          uRow = ur + 1;
-          break;
+
+      if (!data.logOnly &amp;&amp; (wantClient || wantGstin.length === 15)) {
+        var uTab = data.category === 'Apne' ? 'Apne' : 'PAID CLINTS';
+        var uSheet = ss.getSheetByName(uTab);
+        if (uSheet) {
+          var uCols = getTabCols(uSheet);
+          var uLastR = uSheet.getLastRow();
+          if (uLastR &gt;= 2) {
+            var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
+            var uGstins = uCols.gstin &gt; 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
+            for (var ur = 1; ur &lt; uNames.length; ur++) {
+              var rName = cleanClientName(uNames[ur][0]);
+              var rGstin = uGstins.length &gt; ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+              if ((wantClient &amp;&amp; rName === wantClient) || (wantGstin.length === 15 &amp;&amp; rGstin === wantGstin)) {
+                uRow = ur + 1;
+                break;
+              }
+            }
+            if (uRow &gt;= 2) {
+              uSheet.getRange(uRow, uCols.noticeStatus).setValue(nextNoticeVal);
+              if (data.noticeDate !== undefined) {
+                var uNdCell = uSheet.getRange(uRow, uCols.noticeDate);
+                uNdCell.setNumberFormat('@');
+                uNdCell.setValue(String(data.noticeDate || ''));
+              }
+            }
+          }
         }
       }
-      if (uRow &lt; 2) return { status: 'error', message: 'Client row sheet me nahi mili: ' + data.client };
-      uSheet.getRange(uRow, uCols.noticeStatus).setValue(String(data.noticeStatus || ''));
-      if (data.noticeDate !== undefined) {
-        var uNdCell = uSheet.getRange(uRow, uCols.noticeDate);
-        uNdCell.setNumberFormat('@');
-        uNdCell.setValue(String(data.noticeDate || ''));
+
+      // Sync Notice_Log status (Closed / Cleared) + Closed_At timestamp
+      var logUpdated = 0;
+      var logSh = ss.getSheetByName('Notice_Log');
+      if (logSh &amp;&amp; logSh.getLastRow() &gt;= 2) {
+        if (logSh.getLastColumn() &lt; 11 || !String(logSh.getRange(1, 11).getValue() || '').trim()) {
+          logSh.getRange(1, 11).setValue('Closed_At').setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+        }
+        var logLast = logSh.getLastRow();
+        var logVals = logSh.getRange(2, 1, logLast - 1, 11).getDisplayValues();
+        var wantMsgId = String(data.messageId || '').trim();
+        var wantLogRow = Number(data.logRow || 0);
+        var logStatusLabel = /^closed$/i.test(nextNoticeVal) ? 'Closed' : (nextNoticeVal ? nextNoticeVal : 'Cleared');
+        var closedStamp = (/^(closed|cleared)$/i.test(logStatusLabel)) ? uNowStr : '';
+        for (var lr = 0; lr &lt; logVals.length; lr++) {
+          var absRow = lr + 2;
+          var rMsgId = String(logVals[lr][1] || '').trim();
+          var rG = String(logVals[lr][2] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          var rCl = cleanClientName(logVals[lr][3]);
+          var rSt = String(logVals[lr][9] || '').trim().toLowerCase();
+          var hitById = (wantMsgId &amp;&amp; rMsgId === wantMsgId) || (wantLogRow &gt;= 2 &amp;&amp; absRow === wantLogRow);
+          var hitByClient = !data.logOnly &amp;&amp; rSt !== 'closed' &amp;&amp; rSt !== 'cleared' &amp;&amp; (
+            (wantGstin.length === 15 &amp;&amp; rG === wantGstin) ||
+            (wantClient &amp;&amp; rCl === wantClient)
+          );
+          if (hitById || hitByClient) {
+            logSh.getRange(absRow, 10).setValue(logStatusLabel);
+            var caCell = logSh.getRange(absRow, 11);
+            caCell.setNumberFormat('@');
+            caCell.setValue(closedStamp);
+            logUpdated++;
+            if (wantMsgId || wantLogRow &gt;= 2) break;
+          }
+        }
+      }
+
+      if (uRow &lt; 2 &amp;&amp; logUpdated === 0) {
+        return { status: 'error', message: 'Notice ya Client row sheet me nahi mili' };
       }
       SpreadsheetApp.flush();
-      return { status: 'ok', updated: true, row: uRow };
+      return { status: 'ok', updated: true, row: uRow, logUpdated: logUpdated, closedAt: uNowStr };
     } finally {
       try { uLock.releaseLock(); } catch (re) {}
     }
@@ -6215,38 +6303,79 @@ function removeNoticeTrigger() {
     </div>
   </div>
 
-  <!-- GST Notice Detail & Quick Action Modal -->
+  <!-- GST Notice Detail & Quick Action Modal (Single Client) -->
   <div id="noticeModalOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl border border-purple-200 w-full max-w-md overflow-hidden">
-      <div class="px-5 py-3.5 bg-purple-900 text-white flex items-center justify-between">
-        <div>
-          <h3 class="text-sm font-bold">🔔 GST Notice Alert</h3>
-          <p id="noticeModalClient" class="text-xs text-purple-200 mt-0.5"></p>
+      <div class="px-5 py-3.5 bg-purple-900 text-white flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h3 class="text-sm font-bold">🔔 GST Notice Details</h3>
+            <span id="noticeModalStatePill" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">Active</span>
+          </div>
+          <p id="noticeModalClient" class="text-xs text-purple-200 mt-0.5 truncate"></p>
         </div>
         <button id="closeNoticeModalBtn" type="button" class="text-purple-200 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
       </div>
-      <div class="p-5 space-y-3 text-xs">
+      <div class="p-5 space-y-3 text-xs max-h-[80vh] overflow-y-auto">
         <div class="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-3 border border-slate-200">
           <div>
             <div class="text-[10px] font-semibold text-slate-400 uppercase">GSTIN</div>
-            <div id="noticeModalGstin" class="font-mono font-bold text-slate-800 mt-0.5">-</div>
+            <div id="noticeModalGstin" class="font-mono font-bold text-slate-800 mt-0.5 break-all">-</div>
           </div>
           <div>
-            <div class="text-[10px] font-semibold text-slate-400 uppercase">Notice Date</div>
+            <div class="text-[10px] font-semibold text-slate-400 uppercase">📅 Kab Aaya Tha</div>
             <div id="noticeModalDate" class="font-mono font-bold text-purple-700 mt-0.5">-</div>
+            <div id="noticeModalAge" class="text-[10px] text-slate-500 mt-0.5"></div>
           </div>
         </div>
-        <div class="bg-purple-50 rounded-xl p-3 border border-purple-200">
-          <div class="text-[10px] font-semibold text-purple-600 uppercase">Notice Details</div>
-          <div id="noticeModalStatus" class="font-bold text-purple-950 text-sm mt-1 break-words">-</div>
+        <div class="bg-purple-50 rounded-xl p-3.5 border border-purple-200 space-y-1.5">
+          <div class="text-[10px] font-bold text-purple-700 uppercase">📌 Kis Chij Ki Notice Hai</div>
+          <div id="noticeModalStatus" class="font-extrabold text-purple-950 text-sm break-words">-</div>
+          <div id="noticeModalDesc" class="text-[11px] text-purple-900/90 leading-relaxed"></div>
+          <div id="noticeModalSubjectWrap" class="hidden pt-2 mt-1.5 border-t border-purple-200/80">
+            <div class="text-[10px] font-semibold text-slate-500 uppercase">Email Subject</div>
+            <div id="noticeModalSubject" class="text-[11px] font-medium text-slate-800 mt-0.5 break-words"></div>
+            <div id="noticeModalFrom" class="text-[10px] text-slate-400 mt-0.5 break-all"></div>
+          </div>
+          <div id="noticeModalClosedInfo" class="hidden pt-1.5 text-[11px] font-semibold text-emerald-700"></div>
         </div>
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
-          <button id="noticeModalPortalBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">🌐 Portal Login</button>
-          <div class="flex items-center gap-2">
+        <div class="space-y-2 pt-2 border-t border-slate-200">
+          <div class="grid grid-cols-2 gap-2">
+            <button id="noticeModalCloseNoticeBtn" type="button" class="px-3 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-xs">✓ Mark Closed</button>
+            <button id="noticeModalCloseNotifyBtn" type="button" class="px-3 py-2.5 rounded-xl text-xs font-bold bg-teal-600 text-white hover:bg-teal-700 transition shadow-xs">💬 Closed + Notify</button>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <button id="noticeModalPortalBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">🌐 Portal Login</button>
             <button id="noticeModalClearBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">✕ Clear</button>
-            <button id="noticeModalCloseNoticeBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition">✓ Mark Closed</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GST Notice Center Modal (Client Page Bell Icon Popup) -->
+  <div id="noticeCenterModalOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-purple-200 w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 bg-purple-900 text-white flex items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <h3 class="text-sm sm:text-base font-bold">🔔 GST Notice Center</h3>
+          <p id="noticeCenterSubtitle" class="text-[11px] text-purple-200 mt-0.5">Kis chij ki notice hai, kab aayi thi &amp; 1-tap Closed / Notify</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="noticeCenterSyncBtn" type="button" title="Google Sheet se fresh notices layein" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-purple-800 hover:bg-purple-700 text-purple-100 border border-purple-700 transition">🔄 Sync</button>
+          <button id="noticeCenterFilterTableBtn" type="button" title="Main table me sirf notice wale clients dikhayein" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-purple-800 hover:bg-purple-700 text-purple-100 border border-purple-700 transition">🔍 Table Filter</button>
+          <button id="closeNoticeCenterBtn" type="button" class="text-purple-200 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
+        </div>
+      </div>
+      <div class="px-5 py-2.5 bg-purple-50/70 border-b border-purple-100 flex items-center gap-2 shrink-0">
+        <button id="noticeCenterTabActive" type="button" data-nc-tab="active" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-700 text-white shadow-2xs transition">
+          🔴 Active (<span id="ncActiveCount">0</span>)
+        </button>
+        <button id="noticeCenterTabClosed" type="button" data-nc-tab="closed" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition">
+          ✅ Closed (<span id="ncClosedCount">0</span>)
+        </button>
+      </div>
+      <div id="noticeCenterList" class="p-4 space-y-3 overflow-y-auto flex-1 bg-slate-50/60 text-xs">
       </div>
     </div>
   </div>
