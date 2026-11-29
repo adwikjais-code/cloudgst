@@ -24,6 +24,9 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
@@ -62,6 +65,18 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        View topBar = findViewById(R.id.topHeaderBar);
+        if (topBar != null) {
+            final int pLeft = topBar.getPaddingLeft();
+            final int pTop = topBar.getPaddingTop();
+            final int pRight = topBar.getPaddingRight();
+            final int pBottom = topBar.getPaddingBottom();
+            ViewCompat.setOnApplyWindowInsetsListener(topBar, (v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsetsCompat.Type.statusBars());
+                v.setPadding(pLeft, pTop + bars.top, pRight, pBottom);
+                return insets;
+            });
+        }
         store = new OtpStore(this);
         NotificationHelper.ensureChannels(this);
 

@@ -20,20 +20,26 @@ public final class GstOtpParser {
 
     // 1. Exact GST EVC pattern: "Your One Time Password (OTP) for Electronic Verification of the Form is F94EDF."
     private static final Pattern P_EVC_EXACT = Pattern.compile(
-            "Electronic\\s+Verification.{0,40}?Form\\s+is\\s+([A-Za-z0-9]{6})\\b",
-            Pattern.CASE_INSENSITIVE
+            "Electronic\\s+Verification.{0,60}?Form\\s+is\\s*[:\\-]?\\s*([A-Za-z0-9]{6})\\b",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
-    // 2. General GST OTP pattern: "One Time Password (OTP) ... is 123456 / F94EDF"
+    // 2. General GST OTP pattern across newlines: "One Time Password (OTP) ... is 123456 / F94EDF"
     private static final Pattern P_OTP_GENERAL = Pattern.compile(
-            "(?:One\\s+Time\\s+Password\\s*(?:\\(OTP\\))?|EVC\\s*OTP|Email\\s*OTP|\\bOTP\\b).{0,80}?\\bis\\s*[:\\-]?\\s*([A-Za-z0-9]{6})\\b",
-            Pattern.CASE_INSENSITIVE
+            "(?:One\\s+Time\\s+Password\\s*(?:\\(OTP\\))?|EVC\\s*OTP|Email\\s*OTP|Verification\\s*Code|\\bOTP\\b).{0,120}?\\bis\\s*[:\\-]?\\s*([A-Za-z0-9]{6})\\b",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
-    // 3. Direct OTP: XXXXXX fallback
+    // 3. Direct OTP: XXXXXX or OTP - XXXXXX fallback
     private static final Pattern P_OTP_COLON = Pattern.compile(
-            "\\bOTP\\b\\s*[:\\-]\\s*([A-Za-z0-9]{6})\\b",
-            Pattern.CASE_INSENSITIVE
+            "(?:\\bOTP\\b|Verification\\s*Code|One\\s+Time\\s+Password(?:\\s*\\(OTP\\))?)\\s*[:\\-]\\s*([A-Za-z0-9]{6})\\b",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+
+    // 4. Reverse order: "123456 is your One Time Password / OTP"
+    private static final Pattern P_OTP_REVERSE = Pattern.compile(
+            "\\b([A-Za-z0-9]{6})\\s+is\\s+(?:your|the)\\s+(?:One\\s+Time\\s+Password|OTP|EVC)",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
     // Client name after "Dear Sir/Madam," on next line
@@ -65,20 +71,29 @@ public final class GstOtpParser {
         String f = from == null ? "" : from.toLowerCase(Locale.ROOT);
         String s = subject == null ? "" : subject.toLowerCase(Locale.ROOT);
 
-        boolean fromGst = f.contains("gst.gov.in") || f.contains("gstn") || f.contains("donotreply");
+        boolean fromGst = f.contains("gst.gov.in")
+                || f.contains("gstn")
+                || f.contains("donotreply")
+                || f.contains("noreply")
+                || f.contains("no-reply");
+
         boolean otpSubject = s.contains("otp")
                 || s.contains("one time password")
-                || s.contains("evc");
+                || s.contains("evc")
+                || s.contains("verification")
+                || s.contains("validation");
 
-        if (f.contains("gst.gov.in") && otpSubject) {
-            return true;
-        }
-        return fromGst && otpSubject;
+        boolean gstSubject = s.contains("gst") || s.contains("evc") || s.contains("gstr");
+
+        // Direct GST sender with OTP/verification subject, OR any forwarded email whose subject mentions GST + OTP/EVC/validation
+        return (fromGst && otpSubject) || (gstSubject && otpSubject);
     }
 
     public static String stripHtml(String raw) {
         if (raw == null) return "";
         String text = raw
+                .replaceAll("(?i)<style[^>]*>.*?</style>", " ")
+                .replaceAll("(?i)<script[^>]*>.*?</script>", " ")
                 .replaceAll("(?i)<br\\s*/?>", "\n")
                 .replaceAll("(?i)</p>|</div>|</tr>|</li>", "\n")
                 .replaceAll("<[^>]+>", " ")
@@ -100,13 +115,17 @@ public final class GstOtpParser {
         // Verify GST context if sender wasn't strictly gst.gov.in
         String combinedLower = ((from == null ? "" : from) + " " + (subject == null ? "" : subject) + " " + clean)
                 .toLowerCase(Locale.ROOT);
-        if (!combinedLower.contains("gst") && !combinedLower.contains("evc")) {
+        if (!combinedLower.contains("gst")
+                && !combinedLower.contains("evc")
+                && !combinedLower.contains("goods and services tax")
+                && !combinedLower.contains("electronic verification")) {
             return null;
         }
 
         String otp = matchOtp(P_EVC_EXACT, clean);
         if (otp == null) otp = matchOtp(P_OTP_GENERAL, clean);
         if (otp == null) otp = matchOtp(P_OTP_COLON, clean);
+        if (otp == null) otp = matchOtp(P_OTP_REVERSE, clean);
         if (otp == null) return null;
 
         otp = otp.toUpperCase(Locale.ROOT);
@@ -120,17 +139,25 @@ public final class GstOtpParser {
         Matcher m = pattern.matcher(text);
         if (m.find()) {
             String candidate = m.group(1);
-            if (candidate != null && candidate.length() == 6 && !isCommonWord(candidate)) {
+            if (candidate != null && candidate.length() == 6 && hasAtLeastOneDigit(candidate) && !isCommonWord(candidate)) {
                 return candidate;
             }
         }
         return null;
     }
 
+    private static boolean hasAtLeastOneDigit(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isDigit(s.charAt(i))) return true;
+        }
+        return false;
+    }
+
     private static boolean isCommonWord(String s) {
         String up = s.toUpperCase(Locale.ROOT);
         return up.equals("PLEASE") || up.equals("REGARD") || up.equals("SYSTEM")
-                || up.equals("NUMBER") || up.equals("PORTAL") || up.equals("VALIDA");
+                || up.equals("NUMBER") || up.equals("PORTAL") || up.equals("VALIDA")
+                || up.equals("VERIFY") || up.equals("ONLINE");
     }
 
     private static String extractClientName(String text) {
