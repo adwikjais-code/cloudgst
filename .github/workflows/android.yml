@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.9
+  RELEASE_TAG: android-v6.3.10
 
 jobs:
   build:
@@ -111,7 +111,7 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.9)
+          ## CloudGST Android APK (v6.3.10)
 
           Install kaise karein:
           1. Neeche **CloudGST.apk** download karein.
@@ -119,16 +119,16 @@ jobs:
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya Update (v6.3.9):
-          - 🌐 **Clients Page par `🌐 Portal Login` Button:** Client Directory ke purane `Login` button ki jagah ab wahi **`🌐 Portal Login`** button hai (ID/Password auto-fill + `GSTR-1` & `GSTR-3B` Prepare Online shortcuts!).
-          - 🛡️ **Includes v6.3.8 Access Denied Fix.**
+          Naya Update (v6.3.10):
+          - 📤 **GSTR-1 JSON Upload Hardening:** Auto-upload pehle FY + Quarter + Month + SEARCH pakka karta hai, phir `GSTR-1` `PREPARE OFFLINE` click karta hai + AngularJS digest + WAF-safe dashboard recovery.
+          - 📁 **Android Portal Login File Picker Fix:** Ab `🌐 Portal Login` ke andar manual `PREPARE OFFLINE` → `Choose File` par Android file picker properly khulta hai!
           EOF
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_9.zip" app)
-          ls -lh "CloudGST_web_v6_3_9.zip"
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_10.zip" app)
+          ls -lh "CloudGST_web_v6_3_10.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_9.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_10.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.9 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.10 (APK + Web Bundle)" \
             --notes-file notes.md

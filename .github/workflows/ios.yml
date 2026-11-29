@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.9
+  RELEASE_TAG: ios-v6.3.10
 
 jobs:
   build:
@@ -122,21 +122,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.9)
+          ## CloudGST iPad / iPhone IPA (v6.3.10)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Update (v6.3.9):
-          - 🌐 **Clients Page par `🌐 Portal Login` Button:** Client Directory ke purane `Login` button ki jagah ab wahi **`🌐 Portal Login`** button hai — seedha app ke andar GST Portal khulega (ID/Password auto-fill + `GSTR-1` & `GSTR-3B` buttons + iPad **`⛶ Full`** toggle!).
-          - 🛡️ **Includes v6.3.8 Access Denied Fix & v6.3.5 Background Resume CSS Fix.**
+          ### Naya Update (v6.3.10):
+          - 📤 **GSTR-1 JSON Upload Hardening:** Auto-upload ab pehle selected **FY + Quarter + Month + SEARCH** pakka karta hai, phir hi `GSTR-1` ka `PREPARE OFFLINE` click karta hai (wrong-month tile risk khatam!), AngularJS `$applyAsync` digest support, already-filed detection, aur WAF-safe `services.gst.gov.in` dashboard recovery!
+          - 🌐 **Includes v6.3.9 Clients Page `🌐 Portal Login`, v6.3.8 Access Denied Fix & v6.3.5 Background Resume CSS Fix.**
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.9 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.10 (IPA)" \
             --notes-file notes_ios.md
