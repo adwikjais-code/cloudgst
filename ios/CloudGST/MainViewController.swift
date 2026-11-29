@@ -146,11 +146,26 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         if server == nil {
             server = LocalAssetServer(rootURL: appFolder)
         }
-        server?.start { [weak self] indexURL in
+        let currentBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") + ":" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+        let lastBuildKey = "cloudgst_last_asset_build"
+        let prevBuild = UserDefaults.standard.string(forKey: lastBuildKey) ?? ""
+        let loadIndex = { [weak self] in
             guard let self = self else { return }
-            if self.webView.url == nil {
-                self.webView.load(URLRequest(url: indexURL))
+            self.server?.start { [weak self] indexURL in
+                guard let self = self else { return }
+                if self.webView.url == nil {
+                    self.webView.load(URLRequest(url: indexURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+                }
             }
+        }
+        if prevBuild != currentBuild {
+            UserDefaults.standard.set(currentBuild, forKey: lastBuildKey)
+            let cacheOnly: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+            WKWebsiteDataStore.default().removeData(ofTypes: cacheOnly, modifiedSince: Date(timeIntervalSince1970: 0)) {
+                loadIndex()
+            }
+        } else {
+            loadIndex()
         }
     }
 

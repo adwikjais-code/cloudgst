@@ -185,7 +185,7 @@ final class LocalAssetServer {
 
             let ext = fileURL.pathExtension.lowercased()
             let mime = Self.mimeType(for: ext)
-            let cacheControl = (ext == "html" || ext == "htm") ? "no-cache" : "public, max-age=86400"
+            let cacheControl = "no-store, no-cache, must-revalidate"
             let header = "HTTP/1.1 200 OK\r\n"
                 + "Content-Type: \(mime)\r\n"
                 + "Content-Length: \(body.count)\r\n"

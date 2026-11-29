@@ -1561,15 +1561,18 @@
       const items = noticeCenterActiveTab === "closed" ? closed : active;
       if (!items.length) {
         listEl.innerHTML = noticeCenterActiveTab === "active"
-          ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
+          ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2.5">
                <div class="text-3xl">🎉</div>
                <div class="font-bold text-slate-800 text-sm">Abhi koi Active GST Notice nahi hai!</div>
                <div class="text-[11px] text-slate-500">Naya notice aate hi yahan dikhega. Fresh check karne ke liye upar <b>🔄 Sync</b> dabayein.</div>
+               ${closed.length ? `<div class="pt-1"><button type="button" id="ncJumpClosedBtn" class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition">✅ Closed Notices dekhein (${closed.length})</button></div>` : ""}
              </div>`
           : `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
                <div class="text-3xl">📋</div>
                <div class="font-bold text-slate-800 text-sm">Abhi koi Closed Notice record nahi hai.</div>
              </div>`;
+        const jumpBtn = document.getElementById("ncJumpClosedBtn");
+        if (jumpBtn) jumpBtn.addEventListener("click", () => { noticeCenterActiveTab = "closed"; renderNoticeCenterModal(); });
         return;
       }
 
