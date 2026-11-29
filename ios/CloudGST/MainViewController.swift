@@ -491,9 +491,8 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 fp: body["fp"] as? String ?? "",
                 periodLabel: body["per"] as? String ?? ""
             )
-            let nav = UINavigationController(rootViewController: vc)
-            nav.modalPresentationStyle = .pageSheet
-            topMostPresenter().present(nav, animated: true)
+            let host = PortalHostViewController(portalVC: vc)
+            topMostPresenter().present(host, animated: true)
 
         case "saveBase64":
             presentShareFile(name: body["name"] as? String ?? "CloudGST_file", b64: body["b64"] as? String ?? "", text: nil)

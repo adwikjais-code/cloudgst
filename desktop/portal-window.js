@@ -110,7 +110,6 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
 
   let didFill = false;
   let fillTries = 0;
-  let didAutoOpenGstr1 = false;
   let prepSeq = 0;
   let prepTicks = 0;
   let prepNoneTicks = 0;
@@ -226,14 +225,6 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
       .catch(() => {});
   };
 
-  const checkPostLogin = (urlStr) => {
-    const u = String(urlStr || "").toLowerCase();
-    if (!didAutoOpenGstr1 && (u.includes("/services/auth/dashboard") || u.includes("/returns/auth/dashboard")) && !u.includes("/login")) {
-      didAutoOpenGstr1 = true;
-      setTimeout(() => startPrepare("GSTR-1"), 850);
-    }
-  };
-
   win.webContents.on("did-finish-load", () => {
     if (win.isDestroyed()) return;
     const u = String(win.webContents.getURL() || "").toLowerCase();
@@ -241,15 +232,12 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     if (u.includes("/login") && !didFill) {
       fillTries = 0;
       setTimeout(tryFill, 450);
-    } else {
-      checkPostLogin(u);
     }
   });
 
-  win.webContents.on("did-navigate-in-page", (_ev, url) => {
+  win.webContents.on("did-navigate-in-page", () => {
     if (win.isDestroyed()) return;
     injectTopBar();
-    checkPostLogin(url);
   });
 
   win.webContents.on("before-input-event", (_ev, input) => {

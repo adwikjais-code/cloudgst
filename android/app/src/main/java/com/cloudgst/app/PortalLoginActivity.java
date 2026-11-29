@@ -48,7 +48,6 @@ public class PortalLoginActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int tries = 0;
     private boolean injected = false;
-    private boolean didAutoOpenGstr1 = false;
 
     // Resolved filing period (defaults to previous calendar month)
     private String targetFy = "";       // e.g. "2026-27"
@@ -160,10 +159,6 @@ public class PortalLoginActivity extends Activity {
                     tries = 0;
                     injected = false;
                     fillLoginFields();
-                } else if (!didAutoOpenGstr1
-                        && (u.contains("/services/auth/dashboard") || u.contains("/returns/auth/dashboard"))) {
-                    didAutoOpenGstr1 = true;
-                    handler.postDelayed(() -> openPrepare("GSTR-1", true), 850);
                 }
             }
 
