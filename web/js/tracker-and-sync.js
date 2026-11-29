@@ -1192,6 +1192,93 @@
       return true;
     }
 
+    function hasActiveNotice(c) {
+      const s = String((c && c.noticeStatus) || "").trim();
+      if (!s) return false;
+      return !/^(closed|resolved|cleared|none|nil|no|-)$/i.test(s);
+    }
+
+    function formatShortNoticeBadge(c) {
+      const raw = String((c && c.noticeStatus) || "").replace(/^active\s*:\s*/i, "").trim();
+      const formHit = raw.match(/\b(REG-?\d+|GSTR-?3A|ASMT-?\d+|DRC-?\d+[A-Z]?|RFD-?\d+|ADT-?\d+|CMP-?\d+|SCN)\b/i);
+      const label = formHit ? formHit[1].toUpperCase() : (raw.length > 16 ? raw.slice(0, 15) + "…" : (raw || "Notice"));
+      const d = String((c && c.noticeDate) || "").trim().replace(/-20\d\d$/, "");
+      return d ? `${label} • ${d}` : label;
+    }
+
+    let activeNoticeModalSr = null;
+    function openNoticeModal(sr) {
+      const target = clients.find(c => Number(c.sr) === Number(sr));
+      if (!target) return;
+      activeNoticeModalSr = target.sr;
+      const ov = document.getElementById("noticeModalOverlay");
+      if (!ov) return;
+      document.getElementById("noticeModalClient").textContent = `${target.client} — ${target.firm || ""}`;
+      document.getElementById("noticeModalGstin").textContent = target.gstin || "-";
+      document.getElementById("noticeModalDate").textContent = target.noticeDate || "-";
+      document.getElementById("noticeModalStatus").textContent = target.noticeStatus || "Active Notice";
+      ov.classList.remove("hidden");
+    }
+
+    function closeNoticeModal() {
+      const ov = document.getElementById("noticeModalOverlay");
+      if (ov) ov.classList.add("hidden");
+      activeNoticeModalSr = null;
+    }
+
+    async function setClientNoticeStatus(sr, nextStatus, nextDate) {
+      const target = clients.find(c => Number(c.sr) === Number(sr));
+      if (!target) return;
+      target.noticeStatus = String(nextStatus || "");
+      if (nextDate !== undefined) target.noticeDate = String(nextDate || "");
+      saveClients();
+      closeNoticeModal();
+      renderApp();
+      if (scriptUrl) {
+        try {
+          const res = await fetch(scriptUrl, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(withSyncSecret({
+              action: "updateNoticeStatus",
+              category: target.category,
+              client: target.client,
+              gstin: target.gstin,
+              noticeStatus: target.noticeStatus,
+              noticeDate: target.noticeDate
+            }))
+          });
+          const data = await res.json().catch(() => ({}));
+          if (data && data.status === "ok") {
+            showToast(nextStatus === "Closed" ? `✅ ${target.client} ka Notice Closed mark ho gaya!` : `✅ ${target.client} ka Notice clear ho gaya!`);
+            return;
+          }
+        } catch (e) {}
+      }
+      showToast(nextStatus === "Closed" ? `✅ ${target.client} Notice Closed (local saved)` : `✅ ${target.client} Notice cleared`);
+    }
+
+    (function wireNoticeModal() {
+      const closeBtn = document.getElementById("closeNoticeModalBtn");
+      const ov = document.getElementById("noticeModalOverlay");
+      const portalBtn = document.getElementById("noticeModalPortalBtn");
+      const clearBtn = document.getElementById("noticeModalClearBtn");
+      const closedBtn = document.getElementById("noticeModalCloseNoticeBtn");
+      if (closeBtn) closeBtn.addEventListener("click", closeNoticeModal);
+      if (ov) ov.addEventListener("click", ev => { if (ev.target === ov) closeNoticeModal(); });
+      if (portalBtn) portalBtn.addEventListener("click", () => {
+        const sr = activeNoticeModalSr;
+        closeNoticeModal();
+        if (sr != null) triggerGstLogin(sr);
+      });
+      if (clearBtn) clearBtn.addEventListener("click", () => {
+        if (activeNoticeModalSr != null) setClientNoticeStatus(activeNoticeModalSr, "", "");
+      });
+      if (closedBtn) closedBtn.addEventListener("click", () => {
+        if (activeNoticeModalSr != null) setClientNoticeStatus(activeNoticeModalSr, "Closed");
+      });
+    })();
+
     function getCurrentlyFilteredClients() {
       const q = searchQuery.trim().toLowerCase();
       const matchesSearch = c => !q || (
@@ -1211,7 +1298,7 @@
         if (!matchesRefGroup(c.reference, activeRefFilter)) return false;
         if (activeStatusFilter === "PENDING" && c.filed) return false;
         if (activeStatusFilter === "FILED" && !c.filed) return false;
-        if (activeStatusFilter === "NOTICE" && !c.noticeStatus) return false;
+        if (activeStatusFilter === "NOTICE" && !hasActiveNotice(c)) return false;
         if (activeStatusFilter === "ROV" && !(Number(c.rov || 0) > 0)) return false;
         if (!q) return true;
         return (
@@ -1269,7 +1356,7 @@
       // Quick filter counts (Has Notices / ROV Balance)
       const noticeCountEl = document.getElementById("quickNoticeCount");
       const rovCountEl = document.getElementById("quickRovCount");
-      if (noticeCountEl) noticeCountEl.textContent = tabFiltered.filter(c => Boolean(c.noticeStatus)).length;
+      if (noticeCountEl) noticeCountEl.textContent = tabFiltered.filter(c => hasActiveNotice(c)).length;
       if (rovCountEl) rovCountEl.textContent = tabFiltered.filter(c => Number(c.rov || 0) > 0).length;
 
       document.querySelectorAll(".status-quick-btn").forEach(b => {
@@ -1305,8 +1392,8 @@
           dueBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">🟡 1 Mon</span>`;
         }
 
-        const noticeBadge = c.noticeStatus
-          ? `<div class="mt-1"><span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">🔔 Notice</span></div>`
+        const noticeBadge = hasActiveNotice(c)
+          ? `<div class="mt-1"><button type="button" data-notice-sr="${c.sr}" title="${String(c.noticeStatus || '').replace(/"/g, '&quot;')} (${String(c.noticeDate || '')})" class="notice-badge-btn inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300 hover:bg-purple-200 cursor-pointer transition">🔔 ${formatShortNoticeBadge(c).replace(/</g, '&lt;')}</button></div>`
           : "";
 
         const statusBtn = c.filed
@@ -1397,6 +1484,13 @@
         btn.addEventListener("click", ev => { ev.stopPropagation(); openContactMenu(parseInt(btn.getAttribute("data-contact-sr"), 10), btn); });
       });
 
+      document.querySelectorAll(".notice-badge-btn").forEach(btn => {
+        btn.addEventListener("click", ev => {
+          ev.stopPropagation();
+          openNoticeModal(parseInt(btn.getAttribute("data-notice-sr"), 10));
+        });
+      });
+
       document.querySelectorAll(".edit-client-btn").forEach(btn => {
         btn.addEventListener("click", () => {
           openEditModal(parseInt(btn.getAttribute("data-edit-sr"), 10));
@@ -1440,6 +1534,8 @@
       document.getElementById("formPtDate").value = (initCat === "Apne" && Number(defaultFeeRates.apne || 0) === 0) ? "FREE" : getDefaultMonthEndPtDate(new Date());
       document.getElementById("formDueMon").value = 0;
       document.getElementById("formRov").value = 0;
+      const fnS = document.getElementById("formNoticeStatus"); if (fnS) fnS.value = "";
+      const fnD = document.getElementById("formNoticeDate"); if (fnD) fnD.value = "";
       document.getElementById("formAddress").value = "";
       document.getElementById("formDriveFolder").value = "";
       document.getElementById("clientModalOverlay").classList.remove("hidden");
@@ -1468,6 +1564,8 @@
       document.getElementById("formPtDate").value = target.ptDate || "";
       document.getElementById("formDueMon").value = Number(target.dueMon || 0);
       document.getElementById("formRov").value = Number(target.rov || 0);
+      const fnS = document.getElementById("formNoticeStatus"); if (fnS) fnS.value = target.noticeStatus || "";
+      const fnD = document.getElementById("formNoticeDate"); if (fnD) fnD.value = target.noticeDate || "";
       document.getElementById("formAddress").value = target.address || "";
       document.getElementById("formDriveFolder").value = target.driveUrl || "";
       document.getElementById("clientModalOverlay").classList.remove("hidden");
@@ -1526,6 +1624,8 @@
       };
       const dueMon = isApneFreeSubmit ? 0 : Math.min(36, Math.max(0, Math.round(numOf(document.getElementById("formDueMon").value))));
       const rov = Math.max(0, numOf(document.getElementById("formRov").value));
+      const noticeStatus = ((document.getElementById("formNoticeStatus") || {}).value || "").trim();
+      const noticeDate = ((document.getElementById("formNoticeDate") || {}).value || "").trim();
       const address = document.getElementById("formAddress").value.trim();
       const driveUrl = document.getElementById("formDriveFolder").value.trim();
 
@@ -1572,6 +1672,8 @@
           target.dueMon = dueMon;
           target.rov = rov;
           target._rovLocal = true; target._rovTs = Date.now();
+          target.noticeStatus = noticeStatus;
+          target.noticeDate = noticeDate;
           target.address = address;
           target.driveUrl = driveUrl;
           const newKey = getClientKey(target);
@@ -1603,8 +1705,8 @@
           filed: false,
           ptDate: ptDate,
           dueMon: dueMon,
-          noticeStatus: "",
-          noticeDate: "",
+          noticeStatus: noticeStatus,
+          noticeDate: noticeDate,
           rov: rov,
           activeM: "",
           reference: reference,
@@ -2354,6 +2456,37 @@
         showToast("Code copy fail hua");
       }
     });
+
+    const copyGmailBtn = document.getElementById("copyGmailNoticeScriptBtn");
+    if (copyGmailBtn) {
+      copyGmailBtn.addEventListener("click", () => {
+        const block = document.getElementById("gmailNoticeScriptCodeBlock");
+        let code = block ? block.textContent : "";
+        if (!code || code.includes("__GMAIL_NOTICE_SCANNER_CODE_BLOCK__")) {
+          showToast("⚠️ Gmail Scanner code load nahi hua");
+          return;
+        }
+        const curUrl = (document.getElementById("scriptUrlInput") ? document.getElementById("scriptUrlInput").value.trim() : "") || scriptUrl || "";
+        const curSec = (typeof syncSecret === "string" ? syncSecret : "") || (document.getElementById("syncSecretInput") ? document.getElementById("syncSecretInput").value.trim() : "");
+        if (curUrl) {
+          code = code.replace(/var CLOUDGST_WEBAPP_URL = '[^']*';/, `var CLOUDGST_WEBAPP_URL = '${curUrl.replace(/'/g, "\\'")}';`);
+        }
+        if (curSec) {
+          code = code.replace(/var CLOUDGST_SYNC_SECRET = '[^']*';/, `var CLOUDGST_SYNC_SECRET = '${curSec.replace(/'/g, "\\'")}';`);
+        }
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = code;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          showToast(curUrl ? "✅ Gmail Notice Scanner code (URL pre-filled!) copy ho gaya!" : "✅ Gmail Notice Scanner code copy ho gaya (URL paste kar lein)");
+        } catch (e) {
+          showToast("Code copy fail hua");
+        }
+      });
+    }
 
     // CSV Export
     document.getElementById("exportCsvBtn").addEventListener("click", () => {

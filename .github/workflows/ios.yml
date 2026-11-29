@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.18
+  RELEASE_TAG: ios-v6.3.19
 
 jobs:
   build:
@@ -122,20 +122,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.18)
+          ## CloudGST iPad / iPhone IPA (v6.3.19)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Update (v6.3.18):
-          - 🛡️ **Edge-case Polish:** Strict `.breadcrumb a` matching (kabhi navbar `#` link click nahi hoga), Bootstrap `.open` click ke baad apply hota hai (Certificate menu kabhi toggle-close nahi hoga), aur Certificate page se `GSTR-1`/`GSTR-3B` dabane par turant fast switch hota hai!
+          ### Naya Update (v6.3.19):
+          - 🔔 **Auto Gmail GST Notice Alert (2-Email Support):** Alag Gmail ID par aane wale GST Notices (REG-17, REG-03, GSTR-3A, ASMT-10, DRC-01, SCN, etc.) har 15 minute me auto-scan hokar Sheet + CloudGST App me **`🔔 Notice`** dikhayenge!
+          - 👆 **1-Tap Notice Action Popup:** Client ke **`🔔 Notice`** badge par tap karke Notice details + Date dekhein, seedha **Portal Login** kholein, ya 1 tap me **Mark Closed / Clear** karein!
+          - 📋 **Built-in 1-Click Copy (`⚙️ Sync Setup`):** Sync Setup modal me ab naya **`Copy Gmail Scanner Code`** button hai jo aapka Web App URL apne aap bhar kar copy kar deta hai!
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.18 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.19 (IPA)" \
             --notes-file notes_ios.md

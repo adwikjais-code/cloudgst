@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.18
+  RELEASE_TAG: android-v6.3.19
 
 jobs:
   build:
@@ -111,24 +111,25 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.18)
+          ## CloudGST Android APK (v6.3.19)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.18.apk** download karein.
+          1. Neeche **CloudGST-v6.3.19.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya Update (v6.3.18):
-          - 🛡️ **Edge-case Polish:** Strict `.breadcrumb a` matching (kabhi navbar `#` link click nahi hoga), Bootstrap `.open` click ke baad apply hota hai (Certificate menu kabhi toggle-close nahi hoga), aur Certificate page se `GSTR-1`/`GSTR-3B` dabane par turant fast switch hota hai!
+          Naya Update (v6.3.19):
+          - 🔔 **Auto Gmail GST Notice Alert (2-Email Support):** Alag Gmail ID par aane wale GST Notices (REG-17, REG-03, GSTR-3A, ASMT-10, DRC-01, SCN) har 15 min me auto-scan hokar Sheet + App me **`🔔 Notice`** dikhayenge!
+          - 👆 **1-Tap Notice Action Popup:** Badge par tap karke Notice details + Date dekhein, **Portal Login** kholein, ya **Mark Closed / Clear** karein!
           EOF
-          cp CloudGST.apk CloudGST-v6.3.18.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_18.zip" app)
-          ls -lh "CloudGST-v6.3.18.apk" "CloudGST_web_v6_3_18.zip"
+          cp CloudGST.apk CloudGST-v6.3.19.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_19.zip" app)
+          ls -lh "CloudGST-v6.3.19.apk" "CloudGST_web_v6_3_19.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.18.apk" "CloudGST.apk" "CloudGST_web_v6_3_18.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.19.apk" "CloudGST.apk" "CloudGST_web_v6_3_19.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.18 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.19 (APK + Web Bundle)" \
             --notes-file notes.md
