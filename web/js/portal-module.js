@@ -2246,10 +2246,15 @@
           rows.push([c.sheetSr, c.category, c.clientName, c.gstin, pd.period || "", pd.igst || 0, pd.cgst || 0, pd.sgst || 0, pd.cess || 0, pd.suppliers || 0, pd.ecomGross || 0, pd.ecomTcs || 0, pd.ecomPlatforms || "", pd.driveLink || "", pd.updatedAt || ""]);
         });
         const csv = rows.map(r => r.map(v => '"' + String(v ?? "").replace(/"/g, '""') + '"').join(",")).join("\n");
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-        a.download = "GST_Portal_Fetched_Data.csv";
-        a.click();
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        if (typeof window.cloudGstDownloadBlob === "function") {
+          window.cloudGstDownloadBlob(blob, "GST_Portal_Fetched_Data.csv");
+        } else {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "GST_Portal_Fetched_Data.csv";
+          a.click();
+        }
       });
 
       // ===== Android back / swipe gesture / Esc key: pehle dropdown/drawer/modal band, phir pichhla page, phir app =====

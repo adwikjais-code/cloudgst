@@ -204,6 +204,8 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private var prepNoneTicks = 0
     private var prepWork: DispatchWorkItem?
     private var activeDownloadDestinations: [ObjectIdentifier: URL] = [:]
+    private var activeDownloadSources: [ObjectIdentifier: WKWebView] = [:]
+    private var popupWebViews: [WKWebView] = []
 
     override var keyCommands: [UIKeyCommand]? {
         let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(closeTapped))
@@ -224,6 +226,11 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     deinit {
         prepWork?.cancel()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "portalDownload")
+        for pw in popupWebViews {
+            pw.stopLoading()
+            pw.removeFromSuperview()
+        }
+        popupWebViews.removeAll()
     }
 
     override func viewDidLoad() {
@@ -292,7 +299,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                     var cut = res.indexOf(',');
                     var b64 = cut >= 0 ? res.slice(cut + 1) : '';
                     if (b64 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.portalDownload) {
-                      window.webkit.messageHandlers.portalDownload.postMessage({ name: fname, b64: b64 });
+                      window.webkit.messageHandlers.portalDownload.postMessage({ name: fname, mime: String((b && b.type) || ''), b64: b64 });
                     }
                   };
                   fr.readAsDataURL(b);
@@ -762,6 +769,20 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let urlStr = (webView.url?.absoluteString ?? "").lowercased()
+        if webView !== self.webView {
+            // Popup window (e.g. target="_blank" form/link). Wait briefly in case it starts a download.
+            if !urlStr.isEmpty && urlStr != "about:blank" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, weak webView] in
+                    guard let self = self, let pw = webView, self.popupWebViews.contains(pw) else { return }
+                    let isDownloading = self.activeDownloadSources.values.contains(where: { $0 === pw })
+                    if !isDownloading, let u = pw.url, let scheme = u.scheme?.lowercased(), (scheme == "https" || scheme == "http") {
+                        self.webView.load(URLRequest(url: u))
+                        self.cleanupPopup(pw)
+                    }
+                }
+            }
+            return
+        }
         if urlStr.contains("/login") && !didFill {
             fillTries = 0
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
@@ -783,16 +804,40 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             let mime = (navigationResponse.response.mimeType ?? "").lowercased()
             let httpResp = navigationResponse.response as? HTTPURLResponse
             let disp = (httpResp?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
+            let urlStr = (navigationResponse.response.url?.absoluteString ?? "").lowercased()
+            let sug = (navigationResponse.response.suggestedFilename ?? "").lowercased()
             let isAttachment = disp.contains("attachment")
-            let isDownloadMime = mime == "application/pdf"
+            let isJsonMime = mime == "application/json" || mime == "text/json"
+            let isPdfOrArchiveMime = mime == "application/pdf"
                 || mime == "application/zip"
                 || mime == "application/x-zip-compressed"
                 || mime == "application/octet-stream"
-                || mime == "application/json"
                 || mime == "text/csv"
                 || mime.contains("spreadsheet")
                 || mime.contains("excel")
-            if !navigationResponse.canShowMIMEType || isAttachment || (navigationResponse.isForMainFrame && isDownloadMime) {
+
+            // Never turn an inline API JSON response into a .json file download unless it's truly a JSON attachment/export
+            if isJsonMime {
+                let explicitJsonDownload = isAttachment
+                    || sug.hasSuffix(".json")
+                    || urlStr.contains(".json")
+                    || urlStr.contains("offline")
+                    || urlStr.contains("gstr2b")
+                if explicitJsonDownload {
+                    decisionHandler(.download)
+                    return
+                }
+                if webView !== self.webView {
+                    cleanupPopup(webView)
+                    setStatusBanner("⚠️ Portal ne PDF ke bajaye JSON response diya — dobara try karein", autoHideAfter: 4.0)
+                    decisionHandler(.cancel)
+                    return
+                }
+                decisionHandler(.allow)
+                return
+            }
+
+            if !navigationResponse.canShowMIMEType || isAttachment || (navigationResponse.isForMainFrame && isPdfOrArchiveMime) {
                 decisionHandler(.download)
                 return
             }
@@ -803,16 +848,23 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     @available(iOS 14.5, *)
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         download.delegate = self
+        activeDownloadSources[ObjectIdentifier(download)] = webView
     }
 
     @available(iOS 14.5, *)
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
+        activeDownloadSources[ObjectIdentifier(download)] = webView
     }
 
     @available(iOS 14.5, *)
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
-        let clean = sanitizeFileName(suggestedFilename.isEmpty ? "GST_File.pdf" : suggestedFilename)
+        let mime = (response.mimeType ?? "").lowercased()
+        let urlStr = (response.url?.absoluteString ?? "").lowercased()
+        let baseName = suggestedFilename.isEmpty
+            ? (urlStr.contains("cert") ? "GST_Certificate.pdf" : "GST_File")
+            : suggestedFilename
+        let clean = normalizeFileExtension(name: sanitizeFileName(baseName), mime: mime, data: nil)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("portal_downloads", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dest = dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))_\(clean)")
@@ -826,16 +878,22 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     func downloadDidFinish(_ download: WKDownload) {
         let key = ObjectIdentifier(download)
         let dest = activeDownloadDestinations.removeValue(forKey: key)
+        if let src = activeDownloadSources.removeValue(forKey: key), src !== webView {
+            DispatchQueue.main.async { [weak self] in self?.cleanupPopup(src) }
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let fileURL = dest else { return }
-            self.setStatusBanner("✅ Download ready: \(fileURL.lastPathComponent)", autoHideAfter: 3.5)
-            self.presentDownloadedFile(fileURL)
+            self.finalizeAndPresentDownloadedFile(at: fileURL, mime: "")
         }
     }
 
     @available(iOS 14.5, *)
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        activeDownloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+        let key = ObjectIdentifier(download)
+        activeDownloadDestinations.removeValue(forKey: key)
+        if let src = activeDownloadSources.removeValue(forKey: key), src !== webView {
+            DispatchQueue.main.async { [weak self] in self?.cleanupPopup(src) }
+        }
         DispatchQueue.main.async { [weak self] in
             self?.setStatusBanner("❌ Download fail: \(error.localizedDescription)", autoHideAfter: 4.5)
         }
@@ -847,21 +905,103 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               let b64 = dict["b64"] as? String,
               let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else { return }
         let rawName = (dict["name"] as? String) ?? "GST_Download"
-        let clean = sanitizeFileName(rawName)
+        let mime = ((dict["mime"] as? String) ?? "").lowercased()
+        let clean = normalizeFileExtension(name: sanitizeFileName(rawName), mime: mime, data: data)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("portal_downloads", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dest = dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))_\(clean)")
         do {
             try data.write(to: dest, options: .atomic)
             DispatchQueue.main.async { [weak self] in
-                self?.setStatusBanner("✅ Download ready: \(clean)", autoHideAfter: 3.5)
-                self?.presentDownloadedFile(dest)
+                self?.finalizeAndPresentDownloadedFile(at: dest, mime: mime)
             }
         } catch {
             DispatchQueue.main.async { [weak self] in
                 self?.setStatusBanner("❌ File save nahi hui: \(error.localizedDescription)", autoHideAfter: 4.0)
             }
         }
+    }
+
+    private func finalizeAndPresentDownloadedFile(at fileURL: URL, mime: String) {
+        let data = (try? Data(contentsOf: fileURL)) ?? Data()
+        // Detect accidental portal API error JSON (e.g. {"status_cd":"0","error":...}) — never offer broken .json on PDF click
+        if isPortalErrorJson(data) {
+            try? FileManager.default.removeItem(at: fileURL)
+            setStatusBanner("⚠️ Portal ne file nahi bheji (error response) — page refresh karke dobara download karein", autoHideAfter: 5.0)
+            return
+        }
+        // Fix extension based on real magic bytes (%PDF- -> .pdf, PK -> .zip, real JSON -> .json)
+        let oldName = fileURL.lastPathComponent
+        let fixedName = normalizeFileExtension(name: oldName, mime: mime, data: data)
+        var finalURL = fileURL
+        if fixedName != oldName {
+            let renamed = fileURL.deletingLastPathComponent().appendingPathComponent(fixedName)
+            try? FileManager.default.removeItem(at: renamed)
+            if (try? FileManager.default.moveItem(at: fileURL, to: renamed)) != nil {
+                finalURL = renamed
+            }
+        }
+        setStatusBanner("✅ Download ready: \(finalURL.lastPathComponent)", autoHideAfter: 3.5)
+        presentDownloadedFile(finalURL)
+    }
+
+    private func isPortalErrorJson(_ data: Data) -> Bool {
+        guard !data.isEmpty, data.count < 4096,
+              let txt = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              txt.hasPrefix("{"), txt.hasSuffix("}") else { return false }
+        let lower = txt.lowercased()
+        let looksLikeReturn = lower.contains("\"gstin\"") || lower.contains("\"b2b\"") || lower.contains("\"docdata\"") || lower.contains("\"fp\"")
+        if looksLikeReturn { return false }
+        return lower.contains("\"error\"") || lower.contains("\"errorcode\"") || lower.contains("\"status_cd\":\"0\"") || lower.contains("\"status_cd\": \"0\"")
+    }
+
+    private func normalizeFileExtension(name: String, mime: String, data: Data?) -> String {
+        let lower = name.lowercased()
+        let m = mime.lowercased()
+        // 1) Magic bytes are ground truth
+        if let d = data, d.count >= 5 {
+            let prefix = [UInt8](d.prefix(5))
+            if prefix == [0x25, 0x50, 0x44, 0x46, 0x2D] { // %PDF-
+                return replaceOrAppendExt(name, ext: "pdf", badExts: ["json", "txt", "bin", "download", "html", "htm"])
+            }
+            if prefix[0] == 0x50 && prefix[1] == 0x4B && prefix[2] == 0x03 && prefix[3] == 0x04 { // PK.. (ZIP/XLSX)
+                if lower.hasSuffix(".xlsx") || lower.hasSuffix(".docx") || lower.hasSuffix(".zip") { return name }
+                return replaceOrAppendExt(name, ext: "zip", badExts: ["json", "txt", "bin", "download"])
+            }
+        }
+        // 2) MIME type fallback
+        if m.contains("pdf") {
+            return replaceOrAppendExt(name, ext: "pdf", badExts: ["json", "txt", "bin", "download", "html", "htm"])
+        }
+        if m.contains("zip") {
+            return replaceOrAppendExt(name, ext: "zip", badExts: ["json", "txt", "bin", "download"])
+        }
+        if m.contains("csv") {
+            return replaceOrAppendExt(name, ext: "csv", badExts: ["txt", "bin", "download"])
+        }
+        if m.contains("json") {
+            return replaceOrAppendExt(name, ext: "json", badExts: ["txt", "bin", "download"])
+        }
+        return name
+    }
+
+    private func replaceOrAppendExt(_ name: String, ext: String, badExts: [String]) -> String {
+        let lower = name.lowercased()
+        if lower.hasSuffix(".\(ext)") { return name }
+        for bad in badExts {
+            if lower.hasSuffix(".\(bad)") {
+                let stem = String(name.dropLast(bad.count + 1))
+                return "\(stem).\(ext)"
+            }
+        }
+        let hasExt = (name as NSString).pathExtension.count >= 2 && (name as NSString).pathExtension.count <= 5
+        return hasExt ? name : "\(name).\(ext)"
+    }
+
+    private func cleanupPopup(_ pw: WKWebView) {
+        pw.stopLoading()
+        pw.removeFromSuperview()
+        popupWebViews.removeAll { $0 === pw }
     }
 
     private func presentDownloadedFile(_ url: URL) {
@@ -881,10 +1021,22 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil {
-            webView.load(navigationAction.request)
+        // Return a real hidden child WKWebView using WebKit's exact configuration so target="_blank" POST forms
+        // (GST Registration Certificate PDF, Payment Challan PDF, Filed Return PDF) preserve their POST body!
+        let popup = WKWebView(frame: .zero, configuration: configuration)
+        popup.isHidden = true
+        popup.navigationDelegate = self
+        popup.uiDelegate = self
+        popup.customUserAgent = self.webView.customUserAgent
+        view.addSubview(popup)
+        popupWebViews.append(popup)
+        return popup
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if webView !== self.webView {
+            cleanupPopup(webView)
         }
-        return nil
     }
 
     private func jsQuote(_ s: String) -> String {

@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.11
+  RELEASE_TAG: windows-v6.3.12
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.11)
+          ## CloudGST Windows PC App (v6.3.12)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,10 +113,8 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naya Update (v6.3.11):
-          - 📄 **Etsy Branded PDF & CSV Native Save:** Native `saveBase64` se seedha Downloads me save hota hai.
-          - 🔐 **New Device Gmail OTP Support:** Embedded Apps Script me `sendDeviceOtp` + `verifyDeviceOtp` add kar diya gaya hai.
-          - 📤 **Includes v6.3.10 GSTR-1 Upload Hardening, v6.3.9 Clients `🌐 Portal Login` & v6.3.8 Access Denied Fix.**
+          ### Naya Update (v6.3.12):
+          - 📄 **GST Certificate / Challan / Filed Return PDF Fix:** `*.gst.gov.in` `target="_blank"` POST popups ab preserve hote hain aur MIME check se PDFs hamesha `.pdf`, JSONs `.json`, ZIPs `.zip` aur CSVs `.csv` me save hote hain!
           EOF
           {
             echo '```'
@@ -130,5 +128,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.11 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.12 (Setup + Portable .exe)" \
             --notes-file notes_win.md

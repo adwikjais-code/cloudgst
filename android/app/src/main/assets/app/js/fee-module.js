@@ -1829,14 +1829,7 @@
         ].map(esc).join(","));
       });
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `GST_Fee_Tracker_${rows.length}_Clients.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      window.cloudGstDownloadBlob(blob, `GST_Fee_Tracker_${rows.length}_Clients.csv`);
       showToast("📥 Fee Tracker CSV download ho gayi!");
     });
 
@@ -1849,14 +1842,7 @@
         lines.push([r.receiptNo, r.date, r.client, r.firm, r.months, r.amount, r.mode, r.newPtDate, r.remarks].map(esc).join(","));
       });
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `GST_Fee_Payment_Ledger_${feeLedger.length}_Receipts.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      window.cloudGstDownloadBlob(blob, `GST_Fee_Payment_Ledger_${feeLedger.length}_Receipts.csv`);
       showToast("📥 Payment Ledger CSV download ho gayi!");
     });
 
