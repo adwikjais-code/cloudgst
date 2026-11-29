@@ -1089,26 +1089,41 @@
         return;
       }
 
-      // Password (encrypted ho to decrypt karke)
+      // Same password resolution as GST Portal page (handles plain, enc:v1:, and enc:sa:)
       let pwd = "";
-      try {
-        const p = await getClientPw(c);
-        pwd = (p || "").trim();
-      } catch (e) { pwd = ""; }
+      let pwReason = "";
+      if (typeof window.gpResolvePassword === "function") {
+        try {
+          const pwRes = await window.gpResolvePassword({ rawPassword: c.password || "", _ref: c });
+          pwd = String((pwRes && pwRes.pw) || "").trim();
+          pwReason = (pwRes && pwRes.reason) || "";
+        } catch (_) { pwd = ""; }
+      } else {
+        try {
+          const p = await getClientPw(c);
+          if (p === null) { pwReason = "locked"; pwd = ""; }
+          else { pwd = (p || "").trim(); }
+        } catch (_) { pwd = ""; }
+      }
 
-      // Native iPad / Android app me seedha in-app GST Portal kholein jahan ID + Password auto-fill hote hain!
+      // Native iPad / Android / Windows Desktop app: same in-app Portal Login with auto-fill + GSTR-1 & GSTR-3B buttons!
       if (window.CloudGSTNative && typeof window.CloudGSTNative.openPortal === "function") {
-        if (!pwd || pwd.startsWith("enc:")) {
+        if (pwReason === "locked") {
           if (window.gpAskAppPassword) {
-            window.gpAskAppPassword("Client password auto-fill karne ke liye app ka password dalein.");
+            window.gpAskAppPassword("👆 Biometric se app khula hai — is client ka portal password decrypt karne ke liye app ka password dalein.");
           }
+          showToast("🔐 Client password dekhne ke liye app password dalein");
+          return;
+        }
+        if (!pwd || pwd.startsWith("enc:")) {
           showToast("⚠️ Password decrypt nahi hua — ✏️ Edit me plain password save karein.");
+          return;
         }
         try {
           const fp = (typeof window.gpGetSelectedFp === "function") ? window.gpGetSelectedFp() : "";
           const perLabel = (typeof window.gpGetSelectedMonthDisplay === "function") ? window.gpGetSelectedMonthDisplay() : "";
-          window.CloudGSTNative.openPortal(username, pwd.startsWith("enc:") ? "" : pwd, String(c.gstin || ""), String(fp || ""), String(perLabel || ""));
-          showToast(`🚀 GST Portal khul gaya — ${username} ka ID & Password auto-fill ho raha hai!`);
+          window.CloudGSTNative.openPortal(username, pwd, String(c.gstin || ""), String(fp || ""), String(perLabel || ""));
+          showToast(`🌐 Portal Login khul gaya — ${username} ka ID & Password auto-fill ho raha hai!`);
           return;
         } catch (err) {
           console.warn("openPortal fallback:", err);
@@ -1334,8 +1349,8 @@
                 <button type="button" data-files-sr="${c.sr}" title="Drive, Documents aur Etsy options" class="client-files-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/80 transition">
                   <span>📁 Files</span><span class="text-[9px] text-slate-500">▾</span>
                 </button>
-                <button type="button" data-login-sr="${c.sr}" title="Open GST Portal &amp; Copy ID" class="gst-login-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-2xs transition">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5 inline-block align-[-2px]"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3.2"/><path d="M5.5 19a7 7 0 0 1 13 0"/></svg><span>Login</span>
+                <button type="button" data-login-sr="${c.sr}" title="App ke andar GST Portal khulega, ID/password auto-fill + GSTR-1 / GSTR-3B buttons" class="gst-login-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-2xs transition">
+                  <span>🌐 Portal Login</span>
                 </button>
                 <button type="button" data-wa-sr="${c.sr}" title="WhatsApp reminder" class="client-wa-btn inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition">
                   ${WA_ICON_SVG}<span class="text-[9px]">▾</span>
