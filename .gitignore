@@ -26,5 +26,11 @@ otp-notifier/build/
 otp-notifier/app/build/
 otp-notifier/local.properties
 notes_otp.md
+otp-notifier-ios/GSTOTPNotifier.xcodeproj/
+otp-notifier-ios/build/
+otp-notifier-ios/GstOtpNotifier/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+GST-OTP-Notifier-*.ipa
+notes_otp_ios.md
+
 
 
