@@ -92,8 +92,17 @@ final class PortalHostViewController: UIViewController {
 /// - Automatic username/password pre-fill on login
 /// - Stays on normal GST Dashboard after login so user can do any manual action freely
 /// - Top bar shortcut buttons for GSTR-1 & GSTR-3B Prepare Online (previous filing month) on click
+private final class PortalScriptWeakProxy: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
 /// - Full Screen / Normal screen-size toggle button for iPad
-final class PortalLoginViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+/// - In-app PDF / Challan / Ack / JSON / Blob download -> iOS Save to Files / Share sheet
+final class PortalLoginViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private enum PrepareTarget {
         case gstr1
         case gstr3b
@@ -194,6 +203,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private var prepTicks = 0
     private var prepNoneTicks = 0
     private var prepWork: DispatchWorkItem?
+    private var activeDownloadDestinations: [ObjectIdentifier: URL] = [:]
 
     override var keyCommands: [UIKeyCommand]? {
         let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(closeTapped))
@@ -213,6 +223,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
     deinit {
         prepWork?.cancel()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "portalDownload")
     }
 
     override func viewDidLoad() {
@@ -262,6 +273,39 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
+        let ucc = WKUserContentController()
+        ucc.add(PortalScriptWeakProxy(self), name: "portalDownload")
+        let blobHookJS = """
+        (function(){
+          if (window.__cgPortalBlobHook) return;
+          window.__cgPortalBlobHook = 1;
+          var origClick = HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click = function() {
+            try {
+              var href = String(this.href || '');
+              if (href.indexOf('blob:') === 0 && (this.hasAttribute('download') || this.download)) {
+                var fname = this.download || 'GST_Download';
+                fetch(href).then(function(r){ return r.blob(); }).then(function(b){
+                  var fr = new FileReader();
+                  fr.onload = function(){
+                    var res = String(fr.result || '');
+                    var cut = res.indexOf(',');
+                    var b64 = cut >= 0 ? res.slice(cut + 1) : '';
+                    if (b64 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.portalDownload) {
+                      window.webkit.messageHandlers.portalDownload.postMessage({ name: fname, b64: b64 });
+                    }
+                  };
+                  fr.readAsDataURL(b);
+                }).catch(function(){});
+                return;
+              }
+            } catch (_) {}
+            return origClick.apply(this, arguments);
+          };
+        })();
+        """
+        ucc.addUserScript(WKUserScript(source: blobHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        cfg.userContentController = ucc
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.navigationDelegate = self
@@ -714,7 +758,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         """
     }
 
-    // MARK: - WKNavigationDelegate & WKUIDelegate
+    // MARK: - WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate & WKScriptMessageHandler
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let urlStr = (webView.url?.absoluteString ?? "").lowercased()
@@ -724,6 +768,116 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                 self?.fillCredentials()
             }
         }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if #available(iOS 14.5, *), navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if #available(iOS 14.5, *) {
+            let mime = (navigationResponse.response.mimeType ?? "").lowercased()
+            let httpResp = navigationResponse.response as? HTTPURLResponse
+            let disp = (httpResp?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
+            let isAttachment = disp.contains("attachment")
+            let isDownloadMime = mime == "application/pdf"
+                || mime == "application/zip"
+                || mime == "application/x-zip-compressed"
+                || mime == "application/octet-stream"
+                || mime == "application/json"
+                || mime == "text/csv"
+                || mime.contains("spreadsheet")
+                || mime.contains("excel")
+            if !navigationResponse.canShowMIMEType || isAttachment || (navigationResponse.isForMainFrame && isDownloadMime) {
+                decisionHandler(.download)
+                return
+            }
+        }
+        decisionHandler(.allow)
+    }
+
+    @available(iOS 14.5, *)
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    @available(iOS 14.5, *)
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    @available(iOS 14.5, *)
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let clean = sanitizeFileName(suggestedFilename.isEmpty ? "GST_File.pdf" : suggestedFilename)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("portal_downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))_\(clean)")
+        try? FileManager.default.removeItem(at: dest)
+        activeDownloadDestinations[ObjectIdentifier(download)] = dest
+        setStatusBanner("⬇️ Download ho raha hai: \(clean)…")
+        completionHandler(dest)
+    }
+
+    @available(iOS 14.5, *)
+    func downloadDidFinish(_ download: WKDownload) {
+        let key = ObjectIdentifier(download)
+        let dest = activeDownloadDestinations.removeValue(forKey: key)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let fileURL = dest else { return }
+            self.setStatusBanner("✅ Download ready: \(fileURL.lastPathComponent)", autoHideAfter: 3.5)
+            self.presentDownloadedFile(fileURL)
+        }
+    }
+
+    @available(iOS 14.5, *)
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        activeDownloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+        DispatchQueue.main.async { [weak self] in
+            self?.setStatusBanner("❌ Download fail: \(error.localizedDescription)", autoHideAfter: 4.5)
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "portalDownload",
+              let dict = message.body as? [String: Any],
+              let b64 = dict["b64"] as? String,
+              let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else { return }
+        let rawName = (dict["name"] as? String) ?? "GST_Download"
+        let clean = sanitizeFileName(rawName)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("portal_downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))_\(clean)")
+        do {
+            try data.write(to: dest, options: .atomic)
+            DispatchQueue.main.async { [weak self] in
+                self?.setStatusBanner("✅ Download ready: \(clean)", autoHideAfter: 3.5)
+                self?.presentDownloadedFile(dest)
+            }
+        } catch {
+            DispatchQueue.main.async { [weak self] in
+                self?.setStatusBanner("❌ File save nahi hui: \(error.localizedDescription)", autoHideAfter: 4.0)
+            }
+        }
+    }
+
+    private func presentDownloadedFile(_ url: URL) {
+        let av = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let pop = av.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.safeAreaInsets.top + 44, width: 1, height: 1)
+            pop.permittedArrowDirections = [.up]
+        }
+        present(av, animated: true)
+    }
+
+    private func sanitizeFileName(_ name: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        let cleaned = name.components(separatedBy: bad).joined(separator: "_").trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "GST_File" : cleaned
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
