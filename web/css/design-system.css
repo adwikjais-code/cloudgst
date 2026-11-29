@@ -9,6 +9,12 @@
       --text-muted: #64748b;
       --brand-primary: #4f46e5;
       --brand-hover: #4338ca;
+      --brand-navy: #12265C;
+      --brand-navy-deep: #0B1A42;
+      --brand-navy-elev: #1B357A;
+      --brand-navy-hover: #25469E;
+      --brand-navy-border: #1E3B8A;
+      --brand-navy-border-soft: #2D51B3;
       --shadow-card: 0 1px 3px 0 rgba(15, 23, 42, 0.04), 0 1px 2px -1px rgba(15, 23, 42, 0.03);
       --shadow-elevated: 0 10px 25px -5px rgba(15, 23, 42, 0.06), 0 8px 10px -6px rgba(15, 23, 42, 0.04);
     }
@@ -104,7 +110,7 @@
       border-bottom: 1px solid #f1f5f9 !important;
     }
     table tfoot tr {
-      background-color: #0f172a !important;
+      background-color: var(--brand-navy) !important;
       color: #f8fafc !important;
     }
     table tfoot td {
@@ -184,3 +190,57 @@
     body:not(.show-srefs) .sref,
     body:not(.show-srefs) .sref-col { display: none !important; }
     .sref-toggle input { accent-color: #fbbf24; }
+
+    /* ===== Unified J&A Signature Opening Navy Blue Theme (#12265C) ===== */
+    /* Matches splash / app icon / status bar navy seamlessly across headers, active tabs, dark buttons, modals, footers & toasts */
+    header {
+      background-color: var(--brand-navy) !important;
+      border-bottom-color: var(--brand-navy-border) !important;
+      box-shadow: 0 2px 10px rgba(18, 38, 92, 0.22);
+    }
+    .bg-slate-900 {
+      background-color: var(--brand-navy) !important;
+    }
+    .bg-slate-950 {
+      background-color: var(--brand-navy-deep) !important;
+    }
+    .bg-slate-800 {
+      background-color: var(--brand-navy-elev) !important;
+    }
+    .bg-slate-800\/90 {
+      background-color: rgba(27, 53, 122, 0.92) !important;
+    }
+    .bg-slate-700\/80 {
+      background-color: rgba(45, 81, 179, 0.72) !important;
+    }
+    .hover\:bg-slate-800:hover {
+      background-color: var(--brand-navy-elev) !important;
+    }
+    .hover\:bg-slate-700:hover {
+      background-color: var(--brand-navy-hover) !important;
+    }
+    .border-slate-800 {
+      border-color: var(--brand-navy-border) !important;
+    }
+    .border-slate-700 {
+      border-color: var(--brand-navy-border-soft) !important;
+    }
+    .border-slate-600 {
+      border-color: #3A60C7 !important;
+    }
+    .bg-slate-950\/95 {
+      background-color: rgba(11, 26, 66, 0.96) !important;
+    }
+    .bg-slate-900\/75 {
+      background-color: rgba(18, 38, 92, 0.75) !important;
+    }
+    .bg-slate-900\/70 {
+      background-color: rgba(18, 38, 92, 0.70) !important;
+    }
+    .bg-slate-900\/60 {
+      background-color: rgba(18, 38, 92, 0.60) !important;
+    }
+    .bg-slate-900\/50 {
+      background-color: rgba(18, 38, 92, 0.50) !important;
+    }
+

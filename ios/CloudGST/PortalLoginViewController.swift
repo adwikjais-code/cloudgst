@@ -263,7 +263,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         if UIDevice.current.userInterfaceIdiom == .pad {
             let fsBtn = makePillButton(
                 title: "⛶ Full",
-                bgColor: UIColor(red: 0x33 / 255.0, green: 0x41 / 255.0, blue: 0x55 / 255.0, alpha: 1.0),
+                bgColor: UIColor(red: 0x1B / 255.0, green: 0x35 / 255.0, blue: 0x7A / 255.0, alpha: 1.0),
                 action: #selector(fullScreenTapped)
             )
             fullScreenBtn = fsBtn
@@ -454,7 +454,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private func setupStatusBanner() {
         statusBarView = UIView()
         statusBarView.translatesAutoresizingMaskIntoConstraints = false
-        statusBarView.backgroundColor = UIColor(red: 0x0F / 255.0, green: 0x17 / 255.0, blue: 0x2A / 255.0, alpha: 1.0)
+        statusBarView.backgroundColor = UIColor(red: 0x12 / 255.0, green: 0x26 / 255.0, blue: 0x5C / 255.0, alpha: 1.0)
         statusBarView.clipsToBounds = true
 
         statusLabel = UILabel()

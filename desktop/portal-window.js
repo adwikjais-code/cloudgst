@@ -262,13 +262,13 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
       if(document.getElementById('__cgPortalTopBar'))return;
       var bar=document.createElement('div');
       bar.id='__cgPortalTopBar';
-      bar.style.cssText='position:fixed;top:8px;right:14px;z-index:2147483647;display:flex;gap:6px;align-items:center;background:#0f172a;color:#fff;padding:6px 10px;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.35);font-family:system-ui,sans-serif;font-size:12px;';
+      bar.style.cssText='position:fixed;top:8px;right:14px;z-index:2147483647;display:flex;gap:6px;align-items:center;background:#12265C;color:#fff;padding:6px 10px;border-radius:10px;box-shadow:0 4px 16px rgba(18,38,92,.40);font-family:system-ui,sans-serif;font-size:12px;';
       bar.innerHTML='<span style="opacity:.85;font-weight:600;margin-right:4px;">CloudGST • ${period.displayLabel.replace(/'/g, "")}</span>'
         +'<button id="__cgBtnG1" style="background:#16a34a;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-1 (${period.monTitle})</button>'
         +'<button id="__cgBtnG3" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-3B (${period.monTitle})</button>'
         +'<div style="position:relative;display:inline-block;">'
         +'<button id="__cgBtnDl" style="background:#7c3aed;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">⬇ Download ▾</button>'
-        +'<div id="__cgDlMenu" style="display:none;position:absolute;right:0;top:115%;min-width:230px;background:#1e293b;border:1px solid #334155;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);padding:4px;z-index:2147483647;">'
+        +'<div id="__cgDlMenu" style="display:none;position:absolute;right:0;top:115%;min-width:230px;background:#1B357A;border:1px solid #2D51B3;border-radius:8px;box-shadow:0 8px 24px rgba(18,38,92,.45);padding:4px;z-index:2147483647;">'
         +'<button id="__cgDlG1" style="display:block;width:100%;text-align:left;background:transparent;color:#fff;border:none;border-radius:6px;padding:8px 10px;font-weight:600;font-size:12px;cursor:pointer;">📄 GSTR-1 PDF (${prevLbl})</button>'
         +'<button id="__cgDlG3" style="display:block;width:100%;text-align:left;background:transparent;color:#fff;border:none;border-radius:6px;padding:8px 10px;font-weight:600;font-size:12px;cursor:pointer;">📄 GSTR-3B PDF (${prevLbl})</button>'
         +'<button id="__cgDlCert" style="display:block;width:100%;text-align:left;background:transparent;color:#fff;border:none;border-radius:6px;padding:8px 10px;font-weight:600;font-size:12px;cursor:pointer;">📜 GST Certificate (PDF)</button>'
