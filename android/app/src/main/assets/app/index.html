@@ -4880,6 +4880,61 @@ function handleSyncAction(ss, data) {
     return { status: 'ok', vaultSaltSaved: true };
   }
 
+  if (data.action === 'sendDeviceOtp') {
+    var devId = String(data.deviceId || '').trim().slice(0, 80);
+    if (!devId) return { status: 'error', message: 'Device ID missing hai' };
+    var ownerEmail = '';
+    try { ownerEmail = String(Session.getEffectiveUser().getEmail() || '').trim(); } catch (e) {}
+    if (!ownerEmail) {
+      try { ownerEmail = String(PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL') || '').trim(); } catch (e) {}
+    }
+    if (!ownerEmail) {
+      return { status: 'error', message: 'Apps Script owner email detect nahi hua — Script Properties me OWNER_EMAIL set karein.' };
+    }
+    var otp = String(Math.floor(100000 + Math.random() * 900000));
+    var cache = CacheService.getScriptCache();
+    cache.put('CG_DEV_OTP_' + devId, JSON.stringify({ otp: otp, tries: 0 }), 600);
+    try {
+      MailApp.sendEmail({
+        to: ownerEmail,
+        subject: 'CloudGST New Device OTP: ' + otp,
+        body: 'Namaste,\n\nAapke CloudGST app me ek naye device par login attempt hua hai.\n\nDevice OTP: ' + otp + '\n(Yeh OTP 10 minute tak valid hai)\n\nAgar yeh aap nahi hain to is email ko ignore karein.'
+      });
+    } catch (me) {
+      return { status: 'error', message: 'OTP email bhejne me error: ' + String(me) };
+    }
+    var masked = ownerEmail.replace(/^(.{2})(.*)(@.*)$/, function(_, a, b, c) {
+      return a + '***' + c;
+    });
+    return { status: 'ok', email: masked };
+  }
+
+  if (data.action === 'verifyDeviceOtp') {
+    var vDevId = String(data.deviceId || '').trim().slice(0, 80);
+    var entered = String(data.otp || '').trim();
+    if (!vDevId || !/^\d{6}$/.test(entered)) {
+      return { status: 'error', message: 'Sahi 6-digit OTP dalein.' };
+    }
+    var vCache = CacheService.getScriptCache();
+    var rawRec = vCache.get('CG_DEV_OTP_' + vDevId);
+    if (!rawRec) {
+      return { status: 'error', message: 'OTP expire ho gaya hai — naya OTP mangwayein.' };
+    }
+    var rec = {};
+    try { rec = JSON.parse(rawRec); } catch (e) { rec = {}; }
+    var tries = Number(rec.tries || 0) + 1;
+    if (tries &gt; 5) {
+      vCache.remove('CG_DEV_OTP_' + vDevId);
+      return { status: 'error', message: 'Bahut zyada galat koshish — naya OTP mangwayein.' };
+    }
+    if (String(rec.otp || '') !== entered) {
+      vCache.put('CG_DEV_OTP_' + vDevId, JSON.stringify({ otp: rec.otp, tries: tries }), 600);
+      return { status: 'error', message: 'Galat OTP! Dobara check karein.' };
+    }
+    vCache.remove('CG_DEV_OTP_' + vDevId);
+    return { status: 'ok', verified: true };
+  }
+
   if (data.action === 'syncAllPasswords') {
     var pwLock = LockService.getScriptLock();
     try { pwLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }

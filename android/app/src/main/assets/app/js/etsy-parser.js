@@ -876,6 +876,22 @@
     // ---------- PDF Action Sheet: Download ya WhatsApp (2 options) ----------
     let pdfActionState = null;
     function downloadBlobFile(blob, fileName) {
+      if (window.CloudGSTNative && typeof window.CloudGSTNative.saveBase64 === "function") {
+        blobToBase64(blob)
+          .then((b64) => {
+            window.CloudGSTNative.saveBase64(fileName, b64);
+          })
+          .catch(() => {
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+          });
+        return;
+      }
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = fileName;
@@ -1072,14 +1088,7 @@
         lines.push([idx + 1, `"${o.date}"`, `"${o.orderNo}"`, o.gross, o.refund, o.buyerTax, o.tcs, o.tds, taxable, "5703"].join(","));
       });
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `Etsy_Order_Wise_Statement_${currentParsedOrders.length}_Orders.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadBlobFile(blob, `Etsy_Order_Wise_Statement_${currentParsedOrders.length}_Orders.csv`);
       showToast("Order-Wise CSV download ho gayi!");
     });
 

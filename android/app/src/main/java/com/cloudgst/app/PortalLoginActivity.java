@@ -2,18 +2,25 @@ package com.cloudgst.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.JavascriptInterface;
+import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -25,7 +32,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.webkit.Profile;
+import androidx.webkit.ProfileStore;
+import androidx.webkit.WebViewCompat;
+
 import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Calendar;
 import java.util.Locale;
 
@@ -39,12 +57,14 @@ public class PortalLoginActivity extends Activity {
 
     private static final String LOGIN_URL = "https://services.gst.gov.in/services/login";
     private static final String AUTH_DASHBOARD_URL = "https://services.gst.gov.in/services/auth/dashboard";
+    private static final String PORTAL_PROFILE = "gst_portal_ui";
     private static final String[] MONTH_NAMES = {
             "January", "February", "March", "April", "May", "June",
             "July", "August", "September", "October", "November", "December"
     };
 
     private WebView web;
+    private CookieManager portalCookieManager;
     private String username = "";
     private String password = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -139,6 +159,17 @@ public class PortalLoginActivity extends Activity {
 
         // ---- webview ----
         web = new WebView(this);
+        if (PhoneLogin.multiProfileSupported()) {
+            try {
+                WebViewCompat.setProfile(web, PORTAL_PROFILE);
+                Profile prof = ProfileStore.getInstance().getOrCreateProfile(PORTAL_PROFILE);
+                portalCookieManager = prof.getCookieManager();
+            } catch (Throwable ignored) {
+                portalCookieManager = CookieManager.getInstance();
+            }
+        } else {
+            portalCookieManager = CookieManager.getInstance();
+        }
         root.addView(web, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
@@ -152,8 +183,9 @@ public class PortalLoginActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        portalCookieManager.setAcceptCookie(true);
+        portalCookieManager.setAcceptThirdPartyCookies(web, true);
+        web.addJavascriptInterface(new PortalDownloadBridge(), "CloudGSTPortalDl");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -219,22 +251,170 @@ public class PortalLoginActivity extends Activity {
         });
 
         web.setDownloadListener((url, userAgent, disposition, mime, size) -> {
-            try {
-                Uri u = url == null ? null : Uri.parse(url);
-                String scheme = u == null || u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.US);
-                if (!"https".equals(scheme) && !"http".equals(scheme)) {
-                    Toast.makeText(PortalLoginActivity.this, "Invalid download URI scheme",
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                startActivity(new Intent(Intent.ACTION_VIEW, u));
-            } catch (Exception e) {
-                Toast.makeText(PortalLoginActivity.this, "Download link khol nahi paye",
-                        Toast.LENGTH_SHORT).show();
+            if (url == null || url.isEmpty()) return;
+            final String fname = guessDownloadName(url, disposition, mime);
+            final String safeMime = (mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime;
+            if (url.startsWith("blob:")) {
+                captureBlobDownload(url, fname, safeMime);
+                return;
             }
+            if (url.startsWith("data:")) {
+                saveDataUriDownload(url, fname, safeMime);
+                return;
+            }
+            Uri u = Uri.parse(url);
+            String scheme = u == null || u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.US);
+            if (!"https".equals(scheme) && !"http".equals(scheme)) {
+                Toast.makeText(PortalLoginActivity.this, "Invalid download URI scheme",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final String cookie = portalCookieManager != null ? portalCookieManager.getCookie(url) : "";
+            final String referer = web != null ? web.getUrl() : LOGIN_URL;
+            final String ua = (userAgent == null || userAgent.isEmpty())
+                    ? (web != null ? web.getSettings().getUserAgentString() : "") : userAgent;
+            Toast.makeText(PortalLoginActivity.this, "⬇️ Download ho raha hai: " + fname, Toast.LENGTH_SHORT).show();
+            new Thread(() -> downloadAuthenticatedUrl(url, ua, cookie, referer, fname, safeMime)).start();
         });
 
-        web.loadUrl(LOGIN_URL);
+        // Har client ke liye fresh isolated portal session (purane client ke cookies clear)
+        try {
+            portalCookieManager.removeAllCookies(ignored -> {
+                try { portalCookieManager.flush(); } catch (Throwable ignored2) { }
+                if (web != null) web.loadUrl(LOGIN_URL);
+            });
+        } catch (Throwable ignored) {
+            web.loadUrl(LOGIN_URL);
+        }
+    }
+
+    private class PortalDownloadBridge {
+        @JavascriptInterface
+        public void saveBlob(final String name, final String b64, final String mime) {
+            if (b64 == null || b64.isEmpty()) {
+                runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this, "❌ Download khaali mila", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            new Thread(() -> {
+                try {
+                    byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                    saveBytesToDownloads(bytes, sanitizeDlName(name), mime);
+                } catch (Throwable t) {
+                    runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
+                            "❌ Download save fail: " + t.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            }).start();
+        }
+    }
+
+    private void captureBlobDownload(String blobUrl, String fname, String mime) {
+        if (web == null) return;
+        Toast.makeText(this, "⬇️ Download ho raha hai: " + fname, Toast.LENGTH_SHORT).show();
+        String js = "(function(){try{fetch(" + JSONObject.quote(blobUrl) + ").then(function(r){return r.blob();}).then(function(b){"
+                + "var fr=new FileReader();fr.onload=function(){var s=String(fr.result||'');var i=s.indexOf(',');"
+                + "if(window.CloudGSTPortalDl)window.CloudGSTPortalDl.saveBlob(" + JSONObject.quote(fname)
+                + ",i>=0?s.slice(i+1):''," + JSONObject.quote(mime) + ");};fr.readAsDataURL(b);});}catch(e){}})()";
+        web.evaluateJavascript(js, null);
+    }
+
+    private void saveDataUriDownload(String dataUrl, String fname, String mime) {
+        new Thread(() -> {
+            try {
+                int cut = dataUrl.indexOf(',');
+                if (cut < 0) return;
+                String meta = dataUrl.substring(5, cut);
+                String payload = dataUrl.substring(cut + 1);
+                byte[] bytes = meta.contains(";base64")
+                        ? Base64.decode(payload, Base64.DEFAULT)
+                        : Uri.decode(payload).getBytes("UTF-8");
+                saveBytesToDownloads(bytes, sanitizeDlName(fname), mime);
+            } catch (Throwable t) {
+                runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
+                        "❌ Download save fail: " + t.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    private void downloadAuthenticatedUrl(String urlStr, String ua, String cookie, String referer,
+                                          String fallbackName, String fallbackMime) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL(urlStr);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(25000);
+            conn.setReadTimeout(45000);
+            if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
+            if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+            if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code);
+            }
+            String disp = conn.getHeaderField("Content-Disposition");
+            String ctype = conn.getContentType();
+            String finalMime = (ctype != null && !ctype.isEmpty()) ? ctype.split(";")[0].trim() : fallbackMime;
+            String finalName = (disp != null && !disp.isEmpty())
+                    ? guessDownloadName(urlStr, disp, finalMime) : fallbackName;
+            InputStream in = conn.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+                if (bos.size() > 35 * 1024 * 1024) throw new Exception("File > 35MB");
+            }
+            in.close();
+            saveBytesToDownloads(bos.toByteArray(), sanitizeDlName(finalName), finalMime);
+        } catch (Throwable t) {
+            runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
+                    "❌ Download fail: " + t.getMessage(), Toast.LENGTH_LONG).show());
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void saveBytesToDownloads(byte[] data, String fileName, String mime) throws Exception {
+        String safeMime = (mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+            cv.put(MediaStore.Downloads.MIME_TYPE, safeMime);
+            cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CloudGST");
+            Uri outUri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (outUri == null) throw new Exception("Downloads write failed");
+            try (OutputStream os = getContentResolver().openOutputStream(outUri)) {
+                if (os == null) throw new Exception("Stream null");
+                os.write(data);
+                os.flush();
+            }
+        } else {
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CloudGST");
+            if (!dir.exists()) dir.mkdirs();
+            File f = new File(dir, fileName);
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                fos.write(data);
+                fos.flush();
+            }
+        }
+        runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
+                "✅ Downloads/CloudGST me save hua: " + fileName, Toast.LENGTH_LONG).show());
+    }
+
+    private String guessDownloadName(String url, String disposition, String mime) {
+        try {
+            String guess = URLUtil.guessFileName(url, disposition, mime);
+            if (guess != null && !guess.trim().isEmpty()) return sanitizeDlName(guess);
+        } catch (Throwable ignored) { }
+        String ext = (mime != null && mime.toLowerCase(Locale.US).contains("pdf")) ? ".pdf"
+                : (mime != null && mime.toLowerCase(Locale.US).contains("json")) ? ".json"
+                : (mime != null && mime.toLowerCase(Locale.US).contains("zip")) ? ".zip" : "";
+        return "GST_File_" + System.currentTimeMillis() + ext;
+    }
+
+    private String sanitizeDlName(String name) {
+        String s = (name == null ? "" : name).replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        return s.isEmpty() ? ("GST_File_" + System.currentTimeMillis()) : s;
     }
 
     private void resolveTargetPeriod(String rawFp, String rawLabel) {
