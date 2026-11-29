@@ -23,6 +23,7 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -45,6 +46,7 @@ public class MainActivity extends AppCompatActivity {
     private Button btnToggleService;
     private Button btnToggleSettings;
     private Button btnBattery;
+    private Button btnNotifAccess;
     private LinearLayout layoutSettingsBody;
     private EditText etEmail;
     private EditText etAppPassword;
@@ -85,6 +87,7 @@ public class MainActivity extends AppCompatActivity {
         btnToggleService = findViewById(R.id.btnToggleService);
         btnToggleSettings = findViewById(R.id.btnToggleSettings);
         btnBattery = findViewById(R.id.btnBattery);
+        btnNotifAccess = findViewById(R.id.btnNotifAccess);
         layoutSettingsBody = findViewById(R.id.layoutSettingsBody);
         etEmail = findViewById(R.id.etEmail);
         etAppPassword = findViewById(R.id.etAppPassword);
@@ -146,6 +149,14 @@ public class MainActivity extends AppCompatActivity {
         });
 
         btnBattery.setOnClickListener(v -> requestBatteryExemption());
+        btnNotifAccess.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                Toast.makeText(this, "GST OTP Notifier ON karein (0.2s instant trigger)", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Settings > Notification Access me GST OTP Notifier ON karein", Toast.LENGTH_LONG).show();
+            }
+        });
 
         requestNotificationPermissionIfNeeded();
         refreshUi();
@@ -237,6 +248,13 @@ public class MainActivity extends AppCompatActivity {
         viewStatusDot.getBackground().setTint(dotColor);
 
         updateBatteryButtonVisibility();
+        boolean notifListenerOn = NotificationManagerCompat.getEnabledListenerPackages(this).contains(getPackageName());
+        if (btnNotifAccess != null) {
+            btnNotifAccess.setVisibility(notifListenerOn ? View.GONE : View.VISIBLE);
+        }
+        if (notifListenerOn && status.startsWith("Listening")) {
+            tvStatus.setText("⚡ " + status + " + 0.2s Trigger");
+        }
         renderOtpList();
     }
 
