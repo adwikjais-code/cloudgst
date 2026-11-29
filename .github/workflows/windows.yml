@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.13
+  RELEASE_TAG: windows-v6.3.14
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.13)
+          ## CloudGST Windows PC App (v6.3.14)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,8 +113,8 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naya Update (v6.3.13):
-          - 📄 **Synced with v6.3.13 Release** (includes GST Certificate/Challan/Return PDF fixes & all native CSV/PDF exports).
+          ### Naya Update (v6.3.14):
+          - ⬇️ **New `⬇ Download ▾` Dropdown (GSTR-1 & GSTR-3B ke bagal me):** Pichhle month ka **GSTR-1 PDF**, **GSTR-3B PDF**, aur **GST Registration Certificate (PDF)** 1-click me download!
           EOF
           {
             echo '```'
@@ -128,5 +128,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.13 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.14 (Setup + Portable .exe)" \
             --notes-file notes_win.md

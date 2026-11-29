@@ -103,14 +103,20 @@ private final class PortalScriptWeakProxy: NSObject, WKScriptMessageHandler {
 /// - Full Screen / Normal screen-size toggle button for iPad
 /// - In-app PDF / Challan / Ack / JSON / Blob download -> iOS Save to Files / Share sheet
 final class PortalLoginViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
-    private enum PrepareTarget {
-        case gstr1
-        case gstr3b
+    private enum PortalAction: Equatable {
+        case prepareGstr1
+        case prepareGstr3b
+        case downloadGstr1
+        case downloadGstr3b
+        case downloadCert
 
         var label: String {
             switch self {
-            case .gstr1: return "GSTR-1"
-            case .gstr3b: return "GSTR-3B"
+            case .prepareGstr1: return "GSTR-1"
+            case .prepareGstr3b: return "GSTR-3B"
+            case .downloadGstr1: return "GSTR-1 PDF"
+            case .downloadGstr3b: return "GSTR-3B PDF"
+            case .downloadCert: return "GST Certificate"
             }
         }
     }
@@ -120,13 +126,23 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         let monFull: String      // e.g. "OCTOBER"
         let monShort: String     // e.g. "OCT"
         let monTitle: String     // e.g. "Oct"
+        let year: Int            // e.g. 2026
         let displayLabel: String // e.g. "October (2026-27)"
         let fp: String           // e.g. "102026"
+
+        var shortMonthYear: String { "\(monTitle) \(year)" }
 
         private static let monthNames = [
             "January", "February", "March", "April", "May", "June",
             "July", "August", "September", "October", "November", "December"
         ]
+
+        static func previousCalendarMonth() -> TargetPeriod {
+            let cal = Calendar(identifier: .gregorian)
+            let prev = cal.date(byAdding: .month, value: -1, to: Date()) ?? Date()
+            let comps = cal.dateComponents([.year, .month], from: prev)
+            return build(month: comps.month ?? 10, year: comps.year ?? 2026)
+        }
 
         static func resolve(fp rawFp: String, periodLabel rawLabel: String) -> TargetPeriod {
             let trimmedFp = rawFp.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -152,10 +168,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             }
 
             // Default: previous calendar month (current month me pichhle month ki filing hoti hai)
-            let cal = Calendar(identifier: .gregorian)
-            let prev = cal.date(byAdding: .month, value: -1, to: Date()) ?? Date()
-            let comps = cal.dateComponents([.year, .month], from: prev)
-            return build(month: comps.month ?? 10, year: comps.year ?? 2026)
+            return previousCalendarMonth()
         }
 
         private static func build(month: Int, year: Int) -> TargetPeriod {
@@ -171,6 +184,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                 monFull: name.uppercased(),
                 monShort: shortTitle.uppercased(),
                 monTitle: shortTitle,
+                year: year,
                 displayLabel: "\(name) (\(fy))",
                 fp: fp
             )
@@ -188,6 +202,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private let password: String
     private let gstin: String
     private let targetPeriod: TargetPeriod
+    private let prevMonthPeriod: TargetPeriod
 
     private var webView: WKWebView!
     private var statusBarView: UIView!
@@ -198,7 +213,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private var didFill = false
     private var fillTries = 0
 
-    private var prepTarget: PrepareTarget?
+    private var prepTarget: PortalAction?
     private var prepRunSeq = 0
     private var prepTicks = 0
     private var prepNoneTicks = 0
@@ -218,6 +233,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         self.password = password
         self.gstin = gstin
         self.targetPeriod = TargetPeriod.resolve(fp: fp, periodLabel: periodLabel)
+        self.prevMonthPeriod = TargetPeriod.previousCalendarMonth()
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -254,23 +270,26 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             navigationItem.leftBarButtonItem = closeItem
         }
 
+        let isPhone = (UIDevice.current.userInterfaceIdiom == .phone)
         let g1Btn = makePillButton(
-            title: "GSTR-1 (\(targetPeriod.monTitle))",
+            title: isPhone ? "G1 (\(targetPeriod.monTitle))" : "GSTR-1 (\(targetPeriod.monTitle))",
             bgColor: UIColor(red: 0x16 / 255.0, green: 0xA3 / 255.0, blue: 0x4A / 255.0, alpha: 1.0),
             action: #selector(openGstr1Tapped)
         )
         let g3Btn = makePillButton(
-            title: "GSTR-3B (\(targetPeriod.monTitle))",
+            title: isPhone ? "G3B (\(targetPeriod.monTitle))" : "GSTR-3B (\(targetPeriod.monTitle))",
             bgColor: UIColor(red: 0x02 / 255.0, green: 0x84 / 255.0, blue: 0xC7 / 255.0, alpha: 1.0),
             action: #selector(openGstr3bTapped)
         )
+        let dlBtn = makeDownloadMenuButton(isPhone: isPhone)
         let fillBtn = UIBarButtonItem(title: "Fill ID", style: .plain, target: self, action: #selector(fillCredentials))
         let refreshBtn = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(reloadTapped))
 
-        // rightBarButtonItems lays out right-to-left -> shows GSTR-1 | GSTR-3B | Fill ID | Refresh
+        // rightBarButtonItems lays out right-to-left -> shows GSTR-1 | GSTR-3B | Download ▾ | Fill ID | Refresh
         navigationItem.rightBarButtonItems = [
             refreshBtn,
             fillBtn,
+            UIBarButtonItem(customView: dlBtn),
             UIBarButtonItem(customView: g3Btn),
             UIBarButtonItem(customView: g1Btn)
         ]
@@ -383,6 +402,39 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         return btn
     }
 
+    private func makeDownloadMenuButton(isPhone: Bool) -> UIButton {
+        let btn = UIButton(type: .system)
+        btn.setTitle(isPhone ? "⬇ DL ▾" : "⬇ Download ▾", for: .normal)
+        btn.setTitleColor(.white, for: .normal)
+        btn.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
+        btn.backgroundColor = UIColor(red: 0x7C / 255.0, green: 0x3A / 255.0, blue: 0xED / 255.0, alpha: 1.0)
+        btn.layer.cornerRadius = 8
+        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+
+        let mLabel = prevMonthPeriod.shortMonthYear
+        let g1Action = UIAction(
+            title: "GSTR-1 PDF (\(mLabel))",
+            image: UIImage(systemName: "doc.text.fill")
+        ) { [weak self] _ in
+            self?.startAction(.downloadGstr1)
+        }
+        let g3Action = UIAction(
+            title: "GSTR-3B PDF (\(mLabel))",
+            image: UIImage(systemName: "doc.richtext.fill")
+        ) { [weak self] _ in
+            self?.startAction(.downloadGstr3b)
+        }
+        let certAction = UIAction(
+            title: "GST Registration Certificate (PDF)",
+            image: UIImage(systemName: "checkmark.seal.fill")
+        ) { [weak self] _ in
+            self?.startAction(.downloadCert)
+        }
+        btn.menu = UIMenu(title: "Download • \(mLabel)", children: [g1Action, g3Action, certAction])
+        btn.showsMenuAsPrimaryAction = true
+        return btn
+    }
+
     private func setupStatusBanner() {
         statusBarView = UIView()
         statusBarView.translatesAutoresizingMaskIntoConstraints = false
@@ -469,11 +521,11 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     }
 
     @objc private func openGstr1Tapped() {
-        startPrepare(target: .gstr1)
+        startAction(.prepareGstr1)
     }
 
     @objc private func openGstr3bTapped() {
-        startPrepare(target: .gstr3b)
+        startAction(.prepareGstr3b)
     }
 
     @objc private func fillCredentials() {
@@ -521,10 +573,10 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         prepWork = nil
     }
 
-    private func startPrepare(target: PrepareTarget) {
+    private func startAction(_ target: PortalAction) {
         let currentUrl = (webView.url?.absoluteString ?? "").lowercased()
         if currentUrl.contains("/login") {
-            setStatusBanner("⚠️ Pehle Captcha daal kar Login dabayein — phir \(target.label) button chalega", autoHideAfter: 3.5)
+            setStatusBanner("⚠️ Pehle Captcha daal kar Login dabayein — phir \(target.label) chalega", autoHideAfter: 3.5)
             return
         }
 
@@ -533,7 +585,14 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         prepTicks = 0
         prepNoneTicks = 0
         let seq = prepRunSeq
-        setStatusBanner("⏳ \(target.label) Prepare Online (\(targetPeriod.displayLabel)) khol rahe hain...")
+        switch target {
+        case .prepareGstr1, .prepareGstr3b:
+            setStatusBanner("⏳ \(target.label) Prepare Online (\(targetPeriod.displayLabel)) khol rahe hain...")
+        case .downloadGstr1, .downloadGstr3b:
+            setStatusBanner("⬇️ \(target.label) (\(prevMonthPeriod.shortMonthYear)) download kar rahe hain...")
+        case .downloadCert:
+            setStatusBanner("⬇️ GST Registration Certificate (PDF) khol rahe hain...")
+        }
         schedulePrepareStep(seq: seq, delay: 0.35)
     }
 
@@ -547,10 +606,22 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func runPrepareStep(target: PrepareTarget, seq: Int) {
+    private func runPrepareStep(target: PortalAction, seq: Int) {
         guard prepRunSeq == seq, prepTarget == target else { return }
         prepTicks += 1
-        let js = buildPrepareStepScript(target: target)
+        let js: String
+        switch target {
+        case .prepareGstr1:
+            js = buildPrepareStepScript(is3b: false)
+        case .prepareGstr3b:
+            js = buildPrepareStepScript(is3b: true)
+        case .downloadGstr1:
+            js = buildDownloadReturnScript(is3b: false, period: prevMonthPeriod)
+        case .downloadGstr3b:
+            js = buildDownloadReturnScript(is3b: true, period: prevMonthPeriod)
+        case .downloadCert:
+            js = buildDownloadCertScript()
+        }
         webView.evaluateJavaScript(js) { [weak self] value, _ in
             guard let self = self, self.prepRunSeq == seq, self.prepTarget == target else { return }
             let token = ((value as? String) ?? "NONE").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -572,26 +643,66 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                 return
 
             case "CLICKED_PREPARE":
-                // Stop immediately once PREPARE ONLINE has been clicked — never keep polling or risk WAF redirect!
                 self.cancelPrepare()
                 self.setStatusBanner("✅ \(target.label) Prepare Online khul raha hai • \(self.targetPeriod.displayLabel)", autoHideAfter: 3.2)
                 return
 
+            case "CLICKED_DOWNLOAD":
+                self.cancelPrepare()
+                let suffix = (target == .downloadCert) ? "" : " • \(self.prevMonthPeriod.shortMonthYear)"
+                self.setStatusBanner("✅ \(target.label)\(suffix) download start ho gaya!", autoHideAfter: 3.8)
+                return
+
+            case "NOT_FILED":
+                self.cancelPrepare()
+                self.setStatusBanner("ℹ️ \(self.prevMonthPeriod.shortMonthYear) ka \(target.label) abhi Filed nahi hai", autoHideAfter: 4.5)
+                return
+
+            case "NO_CERT":
+                self.cancelPrepare()
+                self.setStatusBanner("ℹ️ Portal par abhi koi Certificate record nahi mila", autoHideAfter: 4.5)
+                return
+
+            case "OPENED_VIEW":
+                self.prepNoneTicks = 0
+                self.setStatusBanner("⬇️ \(target.label) page khul raha hai — PDF button dhoondh rahe hain...")
+                self.schedulePrepareStep(seq: seq, delay: 1.6)
+                return
+
+            case "OPENED_SUMMARY":
+                self.prepNoneTicks = 0
+                self.setStatusBanner("⬇️ Summary khul raha hai — PDF download kar rahe hain...")
+                self.schedulePrepareStep(seq: seq, delay: 1.6)
+                return
+
+            case "GOTO_CERT":
+                self.prepNoneTicks = 0
+                self.setStatusBanner("⬇️ View/Download Certificates khol rahe hain...")
+                self.schedulePrepareStep(seq: seq, delay: 1.6)
+                return
+
+            case "WAIT_CERT":
+                self.prepNoneTicks = 0
+                self.schedulePrepareStep(seq: seq, delay: 1.2)
+                return
+
             case "SETTING":
                 self.prepNoneTicks = 0
-                self.setStatusBanner("⏳ Month select ho raha hai: \(self.targetPeriod.displayLabel)...")
+                let pLbl = (target == .downloadGstr1 || target == .downloadGstr3b) ? self.prevMonthPeriod.displayLabel : self.targetPeriod.displayLabel
+                self.setStatusBanner("⏳ Month select ho raha hai: \(pLbl)...")
                 self.schedulePrepareStep(seq: seq, delay: 1.0)
                 return
 
             case "SEARCHED":
                 self.prepNoneTicks = 0
-                self.setStatusBanner("⏳ \(self.targetPeriod.displayLabel) ke returns load ho rahe hain...")
+                let pLbl = (target == .downloadGstr1 || target == .downloadGstr3b) ? self.prevMonthPeriod.displayLabel : self.targetPeriod.displayLabel
+                self.setStatusBanner("⏳ \(pLbl) ke returns load ho rahe hain...")
                 self.schedulePrepareStep(seq: seq, delay: 1.3)
                 return
 
             case "GOTO_DASH":
                 self.prepNoneTicks = 0
-                self.setStatusBanner("⏳ Dashboard se Returns khol rahe hain...")
+                self.setStatusBanner("⏳ Dashboard se aage ja rahe hain...")
                 self.schedulePrepareStep(seq: seq, delay: 1.5)
                 return
 
@@ -610,18 +721,22 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                 }
             }
 
-            if self.prepTicks >= 24 {
+            if self.prepTicks >= 26 {
                 self.cancelPrepare()
-                self.setStatusBanner("⚠️ \(target.label) page auto-open nahi hua — Returns Dashboard par \(self.targetPeriod.monTitle) select karein", autoHideAfter: 4.5)
+                if target == .downloadCert {
+                    self.setStatusBanner("⚠️ Certificate auto-download nahi hua — Services → User Services → View/Download Certificates kholein", autoHideAfter: 5.0)
+                } else {
+                    let m = (target == .downloadGstr1 || target == .downloadGstr3b) ? self.prevMonthPeriod.shortMonthYear : self.targetPeriod.monTitle
+                    self.setStatusBanner("⚠️ \(target.label) auto-open nahi hua — Returns Dashboard par \(m) select karein", autoHideAfter: 4.5)
+                }
                 return
             }
             self.schedulePrepareStep(seq: seq, delay: 1.25)
         }
     }
 
-    private func buildPrepareStepScript(target: PrepareTarget) -> String {
-        let is3b = (target == .gstr3b)
-        let targetKey = "\(target.label)|\(targetPeriod.fyLabel)|\(targetPeriod.monFull)"
+    private func buildPrepareStepScript(is3b: Bool) -> String {
+        let targetKey = "\(is3b ? "GSTR-3B" : "GSTR-1")|\(targetPeriod.fyLabel)|\(targetPeriod.monFull)"
         return """
         (function(){
           try {
@@ -792,6 +907,332 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               return 'GOTO_DASH';
             }
 
+            return 'NONE';
+          } catch (e) {
+            return 'NONE';
+          }
+        })()
+        """
+    }
+
+    private func buildDownloadReturnScript(is3b: Bool, period: TargetPeriod) -> String {
+        let targetKey = "DL|\(prepRunSeq)|\(is3b ? "GSTR-3B" : "GSTR-1")|\(period.fyLabel)|\(period.monFull)"
+        return """
+        (function(){
+          try {
+            var IS3B = \(is3b ? "true" : "false");
+            var FY = \(jsQuote(period.fyLabel));
+            var MONF = \(jsQuote(period.monFull));
+            var MONS = \(jsQuote(period.monShort));
+            var TKEY = \(jsQuote(targetKey));
+            var D = document, W = window;
+            var Q = function(s, r){ return Array.prototype.slice.call((r || D).querySelectorAll(s)); };
+            var vis = function(e){ try { return !!(e && e.offsetParent !== null); } catch (_) { return false; } };
+            var flat = function(e){ return String((e && (e.innerText || e.textContent)) || '').replace(/\\s+/g, ' ').trim(); };
+
+            var href = String(location.href || '').toLowerCase();
+            if (href.indexOf('gst.gov.in') < 0) return 'NONE';
+            if (href.indexOf('/login') >= 0 || D.querySelector('input[type="password"]')) return 'LOGIN';
+
+            var bodyU = flat(D.body).toUpperCase();
+            var isDash = href.indexOf('/dashboard') >= 0;
+
+            if (/ACCESS\\s+DENIED/i.test(bodyU)) {
+              W.__cgDlSearchedKey = '';
+              var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
+              if (dashNav) { dashNav.click(); return 'GOTO_DASH'; }
+              location.href = 'https://services.gst.gov.in/services/auth/dashboard';
+              return 'GOTO_DASH';
+            }
+
+            // Dismiss informational modals
+            Q('.modal button, .modal a').forEach(function(b){
+              if (!vis(b)) return;
+              var bt = flat(b).toUpperCase();
+              if (/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(bt)) {
+                try { b.click(); } catch (_) {}
+              }
+            });
+
+            var bs = Q('button, a');
+
+            // 1) If we opened the Filed Return View/Summary page in this download run -> click Download PDF / View Summary
+            var onTargetView = !isDash && (W.__cgDlOpenedViewKey === TKEY) && (
+              IS3B
+                ? (href.indexOf('gstr3b') >= 0 || href.indexOf('return3b') >= 0 || /GSTR-?3B/i.test(bodyU))
+                : (href.indexOf('gstr1') >= 0 || href.indexOf('returns2') >= 0 || /GSTR-?1/i.test(bodyU))
+            );
+            if (onTargetView) {
+              var dlPdf = bs.find(function(b){
+                if (!vis(b)) return false;
+                var bt = flat(b).toUpperCase();
+                if (/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|NIL/.test(bt)) return false;
+                return /DOWNLOAD.*PDF|DOWNLOAD\\s+SUMMARY|DOWNLOAD\\s+FILED|PREVIEW.*PDF|SYSTEM\\s+GENERATED.*PDF/.test(bt);
+              }) || bs.find(function(b){
+                if (!vis(b)) return false;
+                var bt = flat(b).toUpperCase();
+                if (/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|CHALLAN/.test(bt)) return false;
+                return /^DOWNLOAD(\\s+GSTR-?(1|3B))?$/.test(bt);
+              });
+              if (dlPdf) {
+                try { dlPdf.scrollIntoView({ block: 'center' }); } catch (_) {}
+                dlPdf.click();
+                return 'CLICKED_DOWNLOAD';
+              }
+              if (W.__cgDlSummaryKey !== TKEY) {
+                var sumBtn = bs.find(function(b){
+                  if (!vis(b)) return false;
+                  return /^(VIEW\\s+SUMMARY|SUMMARY|PREVIEW)$/i.test(flat(b));
+                });
+                if (sumBtn) {
+                  W.__cgDlSummaryKey = TKEY;
+                  try { sumBtn.scrollIntoView({ block: 'center' }); } catch (_) {}
+                  sumBtn.click();
+                  return 'OPENED_SUMMARY';
+                }
+              }
+              return 'OPENED_VIEW';
+            }
+
+            // 2) If currently on another page (different return, certificates, profile, offline) -> go back to Returns Dashboard safely
+            var onOtherSubPage = !isDash && (
+              href.indexOf('/returns/auth/gstr') >= 0 ||
+              href.indexOf('/returns2/') >= 0 ||
+              href.indexOf('/return3b') >= 0 ||
+              href.indexOf('offline') >= 0 ||
+              href.indexOf('cert') >= 0 ||
+              href.indexOf('profile') >= 0
+            );
+            if (onOtherSubPage) {
+              W.__cgDlSearchedKey = '';
+              var rdl = D.querySelector('a[href*="/returns/auth/dash"]');
+              if (rdl && vis(rdl)) { rdl.click(); return 'GOTO_DASH'; }
+              var md = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
+              if (md) { md.click(); return 'GOTO_DASH'; }
+              location.href = 'https://services.gst.gov.in/services/auth/dashboard';
+              return 'GOTO_DASH';
+            }
+
+            // 3) On Returns Dashboard -> select previous calendar month -> Search -> Download / View
+            if (href.indexOf('/returns') >= 0) {
+              var sels = Q('select').filter(vis);
+              if (sels.length) {
+                var changed = false;
+                var qn = (Math.floor('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS) / 9)) + 1;
+                var qR = [0, /APR/, /JUL/, /OCT/, /JAN/];
+                var mR = MONS.length >= 3 ? new RegExp('(^|[^A-Z])' + MONS + '([^A-Z]|$)') : null;
+
+                sels.forEach(function(sl){
+                  var ops = sl.options || [];
+                  var allTxt = flat(sl).toUpperCase();
+                  var isFY = /20\\d{2}/.test(allTxt);
+                  var isQ = /QUARTER|APR.*JUN/.test(allTxt);
+                  for (var o = 0; o < ops.length; o++) {
+                    var ot = String(ops[o].text || '').toUpperCase().trim();
+                    if (!ot || /^SELECT/.test(ot)) continue;
+                    var hit = (isFY && ot.indexOf(FY) >= 0)
+                      || (isQ && qn > 0 && (ot.indexOf('QUARTER ' + qn) >= 0 || (qR[qn] && qR[qn].test(ot))))
+                      || (!isFY && !isQ && (ot.indexOf(MONF) >= 0 || (mR && mR.test(ot))));
+                    if (hit) {
+                      if (sl.selectedIndex !== o) {
+                        sl.selectedIndex = o;
+                        sl.dispatchEvent(new Event('change', { bubbles: true }));
+                        try { if (W.angular && W.angular.element) W.angular.element(sl).triggerHandler('change'); } catch (_) {}
+                        changed = true;
+                      }
+                      break;
+                    }
+                  }
+                });
+
+                if (changed) {
+                  W.__cgDlSearchedKey = '';
+                  return 'SETTING';
+                }
+
+                if (W.__cgDlSearchedKey !== TKEY) {
+                  var searchBtn = bs.find(function(b){ return vis(b) && /^SEARCH$/i.test(flat(b)); });
+                  if (searchBtn) {
+                    W.__cgDlSearchedKey = TKEY;
+                    searchBtn.click();
+                    return 'SEARCHED';
+                  }
+                }
+
+                var matchCardFn = function(pt) {
+                  return IS3B
+                    ? /GSTR-?3B\\b/i.test(pt)
+                    : (/GSTR-?1(?!A)\\b/i.test(pt) && !/GSTR-?1A/i.test(pt) && !/GSTR-?3B/i.test(pt));
+                };
+
+                // Priority A: Direct DOWNLOAD button on the Filed tile (e.g. GSTR-3B Filed card)
+                for (var i = 0; i < bs.length; i++) {
+                  var b = bs[i];
+                  if (!vis(b)) continue;
+                  var bt = flat(b).toUpperCase();
+                  if (/OFFLINE|JSON|EXCEL|CSV/.test(bt)) continue;
+                  if (!/^DOWNLOAD(\\s*\\(PDF\\)|\\s+FILED|\\s+GSTR-?(1|3B))?$/.test(bt)) continue;
+                  for (var p = b.parentNode, h = 0; p && h < 6; p = p.parentNode, h++) {
+                    var pt = flat(p);
+                    if (pt.length > 1500) break;
+                    if (matchCardFn(pt)) {
+                      try { b.scrollIntoView({ block: 'center' }); } catch (_) {}
+                      b.click();
+                      return 'CLICKED_DOWNLOAD';
+                    }
+                  }
+                }
+
+                // Priority B: VIEW button on the Filed tile (e.g. GSTR-1 Filed card -> opens View Summary -> Download PDF)
+                for (var j = 0; j < bs.length; j++) {
+                  var vb = bs[j];
+                  if (!vis(vb)) continue;
+                  if (!/^VIEW$/i.test(flat(vb))) continue;
+                  for (var vp = vb.parentNode, vh = 0; vp && vh < 6; vp = vp.parentNode, vh++) {
+                    var vpt = flat(vp);
+                    if (vpt.length > 1500) break;
+                    if (matchCardFn(vpt)) {
+                      W.__cgDlOpenedViewKey = TKEY;
+                      W.__cgDlSummaryKey = '';
+                      try { vb.scrollIntoView({ block: 'center' }); } catch (_) {}
+                      vb.click();
+                      return 'OPENED_VIEW';
+                    }
+                  }
+                }
+
+                // Priority C: If only PREPARE ONLINE is shown, this month's return isn't filed yet
+                for (var k = 0; k < bs.length; k++) {
+                  var pb = bs[k];
+                  if (!vis(pb)) continue;
+                  if (!/PREPARE\\s+ONLINE/i.test(flat(pb))) continue;
+                  for (var pp = pb.parentNode, ph = 0; pp && ph < 6; pp = pp.parentNode, ph++) {
+                    var ppt = flat(pp);
+                    if (ppt.length > 1500) break;
+                    if (matchCardFn(ppt)) return 'NOT_FILED';
+                  }
+                }
+
+                return 'WAIT_TILES';
+              }
+            }
+
+            // 4) Main Dashboard -> click Return Dashboard
+            var retLink = D.querySelector('a[href*="/returns/auth/dash"]');
+            if (retLink && vis(retLink)) { retLink.click(); return 'GOTO_DASH'; }
+            var retBtn = Q('a, button, span, li').find(function(e){ return vis(e) && /^RETURNS?\\s+DASHBOARD$/i.test(flat(e)); });
+            if (retBtn) { retBtn.click(); return 'GOTO_DASH'; }
+
+            return 'NONE';
+          } catch (e) {
+            return 'NONE';
+          }
+        })()
+        """
+    }
+
+    private func buildDownloadCertScript() -> String {
+        let targetKey = "CERT|\(prepRunSeq)"
+        return """
+        (function(){
+          try {
+            var TKEY = \(jsQuote(targetKey));
+            var D = document, W = window;
+            var Q = function(s, r){ return Array.prototype.slice.call((r || D).querySelectorAll(s)); };
+            var vis = function(e){ try { return !!(e && e.offsetParent !== null); } catch (_) { return false; } };
+            var flat = function(e){ return String((e && (e.innerText || e.textContent)) || '').replace(/\\s+/g, ' ').trim(); };
+
+            var href = String(location.href || '').toLowerCase();
+            if (href.indexOf('gst.gov.in') < 0) return 'NONE';
+            if (href.indexOf('/login') >= 0 || D.querySelector('input[type="password"]')) return 'LOGIN';
+
+            var bodyU = flat(D.body).toUpperCase();
+            if (/ACCESS\\s+DENIED/i.test(bodyU)) {
+              var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
+              if (dashNav) { dashNav.click(); return 'GOTO_DASH'; }
+              location.href = 'https://services.gst.gov.in/services/auth/dashboard';
+              return 'GOTO_DASH';
+            }
+
+            // Dismiss modals
+            Q('.modal button, .modal a').forEach(function(b){
+              if (!vis(b)) return;
+              if (/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(flat(b).toUpperCase())) {
+                try { b.click(); } catch (_) {}
+              }
+            });
+
+            // 1) Already on View/Download Certificates page?
+            var onCertPage = (href.indexOf('cert') >= 0 && href.indexOf('dsc') < 0)
+              || (/VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?/i.test(bodyU) && /FORM\\s+DESCRIPTION|DATE\\s+OF\\s+ISSUE|REG-?06|REGISTRATION\\s+CERTIFICATE|NO\\s+RECORDS/i.test(bodyU));
+            if (onCertPage) {
+              var rows = Q('table tr').filter(function(tr){ return tr.querySelectorAll('td').length > 0; });
+              var findDl = function(tr) {
+                var cands = Q('a, button, i.fa-download, span.fa-download, .glyphicon-download, .glyphicon-download-alt, [title*="Download" i], [ng-click*="down" i], [ng-click*="cert" i]', tr);
+                for (var i = 0; i < cands.length; i++) {
+                  var el = cands[i];
+                  if (!vis(el)) continue;
+                  var clickTarget = el.closest ? (el.closest('a, button') || el) : el;
+                  return clickTarget;
+                }
+                return null;
+              };
+              // Prefer Registration Certificate / REG-06 row
+              for (var r = 0; r < rows.length; r++) {
+                var rt = flat(rows[r]).toUpperCase();
+                if (/REG-?06|REGISTRATION\\s+CERTIFICATE/.test(rt)) {
+                  var btn = findDl(rows[r]);
+                  if (btn) {
+                    try { btn.scrollIntoView({ block: 'center' }); } catch (_) {}
+                    btn.click();
+                    return 'CLICKED_DOWNLOAD';
+                  }
+                }
+              }
+              // Fallback: first downloadable row in certificates table
+              for (var r2 = 0; r2 < rows.length; r2++) {
+                var btn2 = findDl(rows[r2]);
+                if (btn2) {
+                  try { btn2.scrollIntoView({ block: 'center' }); } catch (_) {}
+                  btn2.click();
+                  return 'CLICKED_DOWNLOAD';
+                }
+              }
+              if (/NO\\s+RECORDS?\\s+FOUND|NO\\s+CERTIFICATES?\\s+AVAILABLE/i.test(bodyU)) return 'NO_CERT';
+              return 'WAIT_CERT';
+            }
+
+            // 2) Click "View/Download Certificates" link directly in Services -> User Services navbar
+            var allLinks = Q('a');
+            var certLink = allLinks.find(function(a){
+              return /^VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?$/i.test(flat(a));
+            }) || allLinks.find(function(a){
+              var h = String(a.getAttribute('href') || '').toLowerCase();
+              return h.indexOf('/services/auth/') >= 0 && h.indexOf('cert') >= 0 && h.indexOf('dsc') < 0;
+            });
+            if (certLink) {
+              W.__cgCertNavKey = TKEY;
+              certLink.click();
+              return 'GOTO_CERT';
+            }
+
+            // 3) Expand Services -> User Services if navbar links render on click
+            if (W.__cgCertSvcKey !== TKEY) {
+              var svc = Q('a, button, li').find(function(e){ return vis(e) && /^SERVICES$/i.test(flat(e)); });
+              if (svc) {
+                W.__cgCertSvcKey = TKEY;
+                svc.click();
+                return 'GOTO_CERT';
+              }
+            }
+
+            // 4) Fallback to Services Auth Dashboard where top navbar is guaranteed
+            var mainDash = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
+            if (mainDash) { mainDash.click(); return 'GOTO_DASH'; }
+            if (href.indexOf('services.gst.gov.in') < 0) {
+              location.href = 'https://services.gst.gov.in/services/auth/dashboard';
+              return 'GOTO_DASH';
+            }
             return 'NONE';
           } catch (e) {
             return 'NONE';

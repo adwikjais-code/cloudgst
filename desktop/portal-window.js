@@ -93,8 +93,117 @@ function buildPrepareScript(targetType, period) {
   }catch(e){return 'NONE';}})()`;
 }
 
+function getPreviousCalendarMonth() {
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const month = prev.getMonth() + 1;
+  const year = prev.getFullYear();
+  const name = MONTH_NAMES[Math.max(0, Math.min(11, month - 1))];
+  const fyStart = month >= 4 ? year : year - 1;
+  const fy = `${fyStart}-${String((fyStart + 1) % 100).padStart(2, "0")}`;
+  return {
+    fyLabel: fy,
+    monFull: name.toUpperCase(),
+    monShort: name.slice(0, 3).toUpperCase(),
+    monTitle: name.slice(0, 3),
+    year,
+    shortMonthYear: `${name.slice(0, 3)} ${year}`,
+    displayLabel: `${name} (${fy})`
+  };
+}
+
+function buildDownloadReturnScript(is3b, period, seq) {
+  const targetKey = `DL|${seq}|${is3b ? "GSTR-3B" : "GSTR-1"}|${period.fyLabel}|${period.monFull}`;
+  return `(function(){try{
+    var IS3B=${is3b ? "true" : "false"},FY=${JSON.stringify(period.fyLabel)},MONF=${JSON.stringify(period.monFull)},MONS=${JSON.stringify(period.monShort)},TKEY=${JSON.stringify(targetKey)};
+    var D=document,W=window;
+    var Q=function(s,r){return Array.prototype.slice.call((r||D).querySelectorAll(s));};
+    var vis=function(e){try{return !!(e&&e.offsetParent!==null);}catch(_){return false;}};
+    var flat=function(e){return String((e&&(e.innerText||e.textContent))||'').replace(/\\s+/g,' ').trim();};
+    var href=String(location.href||'').toLowerCase();
+    if(href.indexOf('gst.gov.in')<0)return 'NONE';
+    if(href.indexOf('/login')>=0||D.querySelector('input[type="password"]'))return 'LOGIN';
+    var bodyU=flat(D.body).toUpperCase(),isDash=href.indexOf('/dashboard')>=0;
+    if(/ACCESS\\s+DENIED/i.test(bodyU)){W.__cgDlSearchedKey='';var dn=D.querySelector('a[href*="/services/auth/dashboard"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(dn){dn.click();return 'GOTO_DASH';}location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';}
+    Q('.modal button,.modal a').forEach(function(b){if(!vis(b))return;if(/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(flat(b).toUpperCase())){try{b.click();}catch(_){}}});
+    var bs=Q('button,a');
+    var onTargetView=!isDash&&(W.__cgDlOpenedViewKey===TKEY)&&(IS3B?(href.indexOf('gstr3b')>=0||href.indexOf('return3b')>=0||/GSTR-?3B/i.test(bodyU)):(href.indexOf('gstr1')>=0||href.indexOf('returns2')>=0||/GSTR-?1/i.test(bodyU)));
+    if(onTargetView){
+      var dlPdf=bs.find(function(b){if(!vis(b))return false;var bt=flat(b).toUpperCase();if(/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|NIL/.test(bt))return false;return /DOWNLOAD.*PDF|DOWNLOAD\\s+SUMMARY|DOWNLOAD\\s+FILED|PREVIEW.*PDF|SYSTEM\\s+GENERATED.*PDF/.test(bt);})
+        ||bs.find(function(b){if(!vis(b))return false;var bt=flat(b).toUpperCase();if(/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|CHALLAN/.test(bt))return false;return /^DOWNLOAD(\\s+GSTR-?(1|3B))?$/.test(bt);});
+      if(dlPdf){try{dlPdf.scrollIntoView({block:'center'});}catch(_){}dlPdf.click();return 'CLICKED_DOWNLOAD';}
+      if(W.__cgDlSummaryKey!==TKEY){var sb=bs.find(function(b){return vis(b)&&/^(VIEW\\s+SUMMARY|SUMMARY|PREVIEW)$/i.test(flat(b));});if(sb){W.__cgDlSummaryKey=TKEY;try{sb.scrollIntoView({block:'center'});}catch(_){}sb.click();return 'OPENED_SUMMARY';}}
+      return 'OPENED_VIEW';
+    }
+    if(!isDash&&(href.indexOf('/returns/auth/gstr')>=0||href.indexOf('/returns2/')>=0||href.indexOf('/return3b')>=0||href.indexOf('offline')>=0||href.indexOf('cert')>=0||href.indexOf('profile')>=0)){
+      W.__cgDlSearchedKey='';var rdl=D.querySelector('a[href*="/returns/auth/dash"]');if(rdl&&vis(rdl)){rdl.click();return 'GOTO_DASH';}
+      var md=D.querySelector('a[href*="/services/auth/dashboard"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(md){md.click();return 'GOTO_DASH';}
+      location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';
+    }
+    if(href.indexOf('/returns')>=0){
+      var sels=Q('select').filter(vis);
+      if(sels.length){
+        var changed=false,qn=(Math.floor('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9))+1;
+        var qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>=3?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):null;
+        sels.forEach(function(sl){var ops=sl.options||[],allTxt=flat(sl).toUpperCase(),isFY=/20\\d{2}/.test(allTxt),isQ=/QUARTER|APR.*JUN/.test(allTxt);
+          for(var o=0;o<ops.length;o++){var ot=String(ops[o].text||'').toUpperCase().trim();if(!ot||/^SELECT/.test(ot))continue;
+            var hit=(isFY&&ot.indexOf(FY)>=0)||(isQ&&qn>0&&(ot.indexOf('QUARTER '+qn)>=0||(qR[qn]&&qR[qn].test(ot))))||(!isFY&&!isQ&&(ot.indexOf(MONF)>=0||(mR&&mR.test(ot))));
+            if(hit){if(sl.selectedIndex!==o){sl.selectedIndex=o;sl.dispatchEvent(new Event('change',{bubbles:true}));try{if(W.angular&&W.angular.element)W.angular.element(sl).triggerHandler('change');}catch(_){}changed=true;}break;}}});
+        if(changed){W.__cgDlSearchedKey='';return 'SETTING';}
+        if(W.__cgDlSearchedKey!==TKEY){var sb2=bs.find(function(b){return vis(b)&&/^SEARCH$/i.test(flat(b));});if(sb2){W.__cgDlSearchedKey=TKEY;sb2.click();return 'SEARCHED';}}
+        var mcFn=function(pt){return IS3B?/GSTR-?3B\\b/i.test(pt):(/GSTR-?1(?!A)\\b/i.test(pt)&&!/GSTR-?1A/i.test(pt)&&!/GSTR-?3B/i.test(pt));};
+        for(var i=0;i<bs.length;i++){var b=bs[i];if(!vis(b))continue;var bt=flat(b).toUpperCase();if(/OFFLINE|JSON|EXCEL|CSV/.test(bt))continue;if(!/^DOWNLOAD(\\s*\\(PDF\\)|\\s+FILED|\\s+GSTR-?(1|3B))?$/.test(bt))continue;
+          for(var p=b.parentNode,h=0;p&&h<6;p=p.parentNode,h++){var pt=flat(p);if(pt.length>1500)break;if(mcFn(pt)){try{b.scrollIntoView({block:'center'});}catch(_){}b.click();return 'CLICKED_DOWNLOAD';}}}
+        for(var j=0;j<bs.length;j++){var vb=bs[j];if(!vis(vb)||!/^VIEW$/i.test(flat(vb)))continue;
+          for(var vp=vb.parentNode,vh=0;vp&&vh<6;vp=vp.parentNode,vh++){var vpt=flat(vp);if(vpt.length>1500)break;if(mcFn(vpt)){W.__cgDlOpenedViewKey=TKEY;W.__cgDlSummaryKey='';try{vb.scrollIntoView({block:'center'});}catch(_){}vb.click();return 'OPENED_VIEW';}}}
+        for(var k=0;k<bs.length;k++){var pb=bs[k];if(!vis(pb)||!/PREPARE\\s+ONLINE/i.test(flat(pb)))continue;
+          for(var pp=pb.parentNode,ph=0;pp&&ph<6;pp=pp.parentNode,ph++){var ppt=flat(pp);if(ppt.length>1500)break;if(mcFn(ppt))return 'NOT_FILED';}}
+        return 'WAIT_TILES';
+      }
+    }
+    var rl=D.querySelector('a[href*="/returns/auth/dash"]');if(rl&&vis(rl)){rl.click();return 'GOTO_DASH';}
+    var rb=Q('a,button,span,li').find(function(e){return vis(e)&&/^RETURNS?\\s+DASHBOARD$/i.test(flat(e));});if(rb){rb.click();return 'GOTO_DASH';}
+    return 'NONE';
+  }catch(e){return 'NONE';}})()`;
+}
+
+function buildDownloadCertScript(seq) {
+  const targetKey = `CERT|${seq}`;
+  return `(function(){try{
+    var TKEY=${JSON.stringify(targetKey)};
+    var D=document,W=window;
+    var Q=function(s,r){return Array.prototype.slice.call((r||D).querySelectorAll(s));};
+    var vis=function(e){try{return !!(e&&e.offsetParent!==null);}catch(_){return false;}};
+    var flat=function(e){return String((e&&(e.innerText||e.textContent))||'').replace(/\\s+/g,' ').trim();};
+    var href=String(location.href||'').toLowerCase();
+    if(href.indexOf('gst.gov.in')<0)return 'NONE';
+    if(href.indexOf('/login')>=0||D.querySelector('input[type="password"]'))return 'LOGIN';
+    var bodyU=flat(D.body).toUpperCase();
+    if(/ACCESS\\s+DENIED/i.test(bodyU)){var dn=D.querySelector('a[href*="/services/auth/dashboard"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(dn){dn.click();return 'GOTO_DASH';}location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';}
+    Q('.modal button,.modal a').forEach(function(b){if(!vis(b))return;if(/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(flat(b).toUpperCase())){try{b.click();}catch(_){}}});
+    var onCert=(href.indexOf('cert')>=0&&href.indexOf('dsc')<0)||(/VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?/i.test(bodyU)&&/FORM\\s+DESCRIPTION|DATE\\s+OF\\s+ISSUE|REG-?06|REGISTRATION\\s+CERTIFICATE|NO\\s+RECORDS/i.test(bodyU));
+    if(onCert){
+      var rows=Q('table tr').filter(function(tr){return tr.querySelectorAll('td').length>0;});
+      var findDl=function(tr){var cs=Q('a,button,i.fa-download,span.fa-download,.glyphicon-download,.glyphicon-download-alt,[title*="Download" i],[ng-click*="down" i],[ng-click*="cert" i]',tr);for(var i=0;i<cs.length;i++){var el=cs[i];if(!vis(el))continue;return el.closest?(el.closest('a,button')||el):el;}return null;};
+      for(var r=0;r<rows.length;r++){if(/REG-?06|REGISTRATION\\s+CERTIFICATE/.test(flat(rows[r]).toUpperCase())){var btn=findDl(rows[r]);if(btn){try{btn.scrollIntoView({block:'center'});}catch(_){}btn.click();return 'CLICKED_DOWNLOAD';}}}
+      for(var r2=0;r2<rows.length;r2++){var btn2=findDl(rows[r2]);if(btn2){try{btn2.scrollIntoView({block:'center'});}catch(_){}btn2.click();return 'CLICKED_DOWNLOAD';}}
+      if(/NO\\s+RECORDS?\\s+FOUND|NO\\s+CERTIFICATES?\\s+AVAILABLE/i.test(bodyU))return 'NO_CERT';
+      return 'WAIT_CERT';
+    }
+    var links=Q('a');
+    var cl=links.find(function(a){return /^VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?$/i.test(flat(a));})
+      ||links.find(function(a){var h=String(a.getAttribute('href')||'').toLowerCase();return h.indexOf('/services/auth/')>=0&&h.indexOf('cert')>=0&&h.indexOf('dsc')<0;});
+    if(cl){W.__cgCertNavKey=TKEY;cl.click();return 'GOTO_CERT';}
+    if(W.__cgCertSvcKey!==TKEY){var svc=Q('a,button,li').find(function(e){return vis(e)&&/^SERVICES$/i.test(flat(e));});if(svc){W.__cgCertSvcKey=TKEY;svc.click();return 'GOTO_CERT';}}
+    var md=D.querySelector('a[href*="/services/auth/dashboard"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(md){md.click();return 'GOTO_DASH';}
+    if(href.indexOf('services.gst.gov.in')<0){location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';}
+    return 'NONE';
+  }catch(e){return 'NONE';}})()`;
+}
+
 function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, iconPath }) {
   const period = resolveTargetPeriod(fp, periodLabel);
+  const prevMonth = getPreviousCalendarMonth();
   const titleParts = [gstin, period.displayLabel].filter(Boolean);
   const partName = "portal_win_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
   const win = new BrowserWindow({
@@ -126,6 +235,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
 
   const injectTopBar = () => {
     if (win.isDestroyed()) return;
+    const prevLbl = prevMonth.shortMonthYear.replace(/'/g, "");
     const barJs = `(function(){try{
       if(document.getElementById('__cgPortalTopBar'))return;
       var bar=document.createElement('div');
@@ -134,10 +244,23 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
       bar.innerHTML='<span style="opacity:.85;font-weight:600;margin-right:4px;">CloudGST • ${period.displayLabel.replace(/'/g, "")}</span>'
         +'<button id="__cgBtnG1" style="background:#16a34a;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-1 (${period.monTitle})</button>'
         +'<button id="__cgBtnG3" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-3B (${period.monTitle})</button>'
+        +'<div style="position:relative;display:inline-block;">'
+        +'<button id="__cgBtnDl" style="background:#7c3aed;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">⬇ Download ▾</button>'
+        +'<div id="__cgDlMenu" style="display:none;position:absolute;right:0;top:115%;min-width:230px;background:#1e293b;border:1px solid #334155;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);padding:4px;z-index:2147483647;">'
+        +'<button id="__cgDlG1" style="display:block;width:100%;text-align:left;background:transparent;color:#fff;border:none;border-radius:6px;padding:8px 10px;font-weight:600;font-size:12px;cursor:pointer;">📄 GSTR-1 PDF (${prevLbl})</button>'
+        +'<button id="__cgDlG3" style="display:block;width:100%;text-align:left;background:transparent;color:#fff;border:none;border-radius:6px;padding:8px 10px;font-weight:600;font-size:12px;cursor:pointer;">📄 GSTR-3B PDF (${prevLbl})</button>'
+        +'<button id="__cgDlCert" style="display:block;width:100%;text-align:left;background:transparent;color:#fff;border:none;border-radius:6px;padding:8px 10px;font-weight:600;font-size:12px;cursor:pointer;">📜 GST Certificate (PDF)</button>'
+        +'</div></div>'
         +'<span id="__cgPrepSt" style="color:#fde047;font-weight:600;margin-left:4px;"></span>';
       document.body.appendChild(bar);
-      document.getElementById('__cgBtnG1').onclick=function(){window.__cgPortalCmd='GSTR-1';};
-      document.getElementById('__cgBtnG3').onclick=function(){window.__cgPortalCmd='GSTR-3B';};
+      var menu=document.getElementById('__cgDlMenu');
+      document.getElementById('__cgBtnG1').onclick=function(){menu.style.display='none';window.__cgPortalCmd='GSTR-1';};
+      document.getElementById('__cgBtnG3').onclick=function(){menu.style.display='none';window.__cgPortalCmd='GSTR-3B';};
+      document.getElementById('__cgBtnDl').onclick=function(ev){ev.stopPropagation();menu.style.display=(menu.style.display==='block')?'none':'block';};
+      document.getElementById('__cgDlG1').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_GSTR1';};
+      document.getElementById('__cgDlG3').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_GSTR3B';};
+      document.getElementById('__cgDlCert').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_CERT';};
+      document.addEventListener('click',function(){if(menu)menu.style.display='none';});
     }catch(_){}})()`;
     win.webContents.executeJavaScript(barJs, true).catch(() => {});
   };
@@ -153,21 +276,32 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     const seq = prepSeq;
     prepTicks = 0;
     prepNoneTicks = 0;
-    setBarStatus(`⏳ Opening ${targetType}...`);
+    if (targetType === "DL_GSTR1") setBarStatus(`⬇️ GSTR-1 PDF (${prevMonth.shortMonthYear})...`);
+    else if (targetType === "DL_GSTR3B") setBarStatus(`⬇️ GSTR-3B PDF (${prevMonth.shortMonthYear})...`);
+    else if (targetType === "DL_CERT") setBarStatus("⬇️ GST Certificate (PDF)...");
+    else setBarStatus(`⏳ Opening ${targetType}...`);
 
     const step = () => {
       if (win.isDestroyed() || seq !== prepSeq) return;
       prepTicks++;
-      win.webContents.executeJavaScript(buildPrepareScript(targetType, period), true).then((tok) => {
+      let script;
+      if (targetType === "DL_GSTR1") script = buildDownloadReturnScript(false, prevMonth, seq);
+      else if (targetType === "DL_GSTR3B") script = buildDownloadReturnScript(true, prevMonth, seq);
+      else if (targetType === "DL_CERT") script = buildDownloadCertScript(seq);
+      else script = buildPrepareScript(targetType, period);
+      win.webContents.executeJavaScript(script, true).then((tok) => {
         if (win.isDestroyed() || seq !== prepSeq) return;
         const t = String(tok || "NONE").trim();
         if (t === "LOGIN") { stopPrepare(); setBarStatus("⚠️ Pehle Login karein"); return; }
         if (t === "DONE" || t === "CLICKED_PREPARE") { stopPrepare(); setBarStatus(`✅ ${targetType} Ready`); return; }
         if (t === "ALREADY_FILED") { stopPrepare(); setBarStatus(`ℹ️ ${targetType} Filed`); return; }
+        if (t === "CLICKED_DOWNLOAD") { stopPrepare(); setBarStatus("✅ Download Started!"); return; }
+        if (t === "NOT_FILED") { stopPrepare(); setBarStatus(`ℹ️ ${prevMonth.shortMonthYear} Filed nahi hai`); return; }
+        if (t === "NO_CERT") { stopPrepare(); setBarStatus("ℹ️ Koi Certificate nahi mila"); return; }
         let delay = 1250;
-        if (t === "GOTO_DASH") { prepNoneTicks = 0; delay = 1450; }
+        if (t === "GOTO_DASH" || t === "GOTO_CERT" || t === "OPENED_VIEW" || t === "OPENED_SUMMARY") { prepNoneTicks = 0; delay = 1550; }
         else if (t === "SETTING") { prepNoneTicks = 0; delay = 1000; }
-        else if (t === "SEARCHED" || t === "WAIT_TILES") { prepNoneTicks = 0; delay = 1300; }
+        else if (t === "SEARCHED" || t === "WAIT_TILES" || t === "WAIT_CERT") { prepNoneTicks = 0; delay = 1300; }
         else {
           prepNoneTicks++;
           if (prepNoneTicks === 3) {
@@ -176,7 +310,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
             return;
           }
         }
-        if (prepTicks >= 24) { stopPrepare(); setBarStatus(""); return; }
+        if (prepTicks >= 26) { stopPrepare(); setBarStatus(""); return; }
         prepTimer = setTimeout(step, delay);
       }).catch(() => {});
     };
@@ -188,7 +322,9 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     if (win.isDestroyed()) { clearInterval(cmdPoller); return; }
     win.webContents.executeJavaScript(`(function(){var c=window.__cgPortalCmd||'';if(c)window.__cgPortalCmd='';return c;})()`, true)
       .then((cmd) => {
-        if (cmd === "GSTR-1" || cmd === "GSTR-3B") startPrepare(cmd);
+        if (cmd === "GSTR-1" || cmd === "GSTR-3B" || cmd === "DL_GSTR1" || cmd === "DL_GSTR3B" || cmd === "DL_CERT") {
+          startPrepare(cmd);
+        }
       }).catch(() => {});
   }, 400);
 
