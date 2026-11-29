@@ -54,8 +54,8 @@ public class ImapMonitorService extends Service {
     public static final String ACTION_FAST_FETCH = "com.adwik.gstotp.FAST_FETCH";
     public static final String BROADCAST_UPDATE = "com.adwik.gstotp.UPDATE";
 
-    // 12s keepalive defeats carrier NAT drops AND guarantees fast pickup even if Gmail delays IDLE push
-    private static final long KEEPALIVE_SECONDS = 12L;
+    // 8s fast keepalive defeats carrier NAT drops AND guarantees rapid pickup even if Gmail batches IDLE push
+    private static final long KEEPALIVE_SECONDS = 8L;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean forceCheckRequested = new AtomicBoolean(false);
@@ -206,10 +206,11 @@ public class ImapMonitorService extends Service {
                 props.put("mail.imaps.host", "imap.gmail.com");
                 props.put("mail.imaps.port", "993");
                 props.put("mail.imaps.ssl.enable", "true");
-                props.put("mail.imaps.timeout", "12000");
-                props.put("mail.imaps.connectiontimeout", "12000");
-                props.put("mail.imaps.writetimeout", "12000");
-                props.put("mail.imaps.fetchsize", "65536");
+                props.put("mail.imaps.timeout", "10000");
+                props.put("mail.imaps.connectiontimeout", "10000");
+                props.put("mail.imaps.writetimeout", "10000");
+                props.put("mail.imaps.partialfetch", "false");
+                props.put("mail.imaps.fetchsize", "131072");
 
                 Session session = Session.getInstance(props);
                 Store store = session.getStore("imaps");
@@ -235,8 +236,9 @@ public class ImapMonitorService extends Service {
                 fastFetchRequested.set(false);
                 scanRecentMessages(inbox, wasManual);
                 int lastCount = inbox.getMessageCount();
+                long lastUidNext = safeUidNext(inbox);
 
-                // 12-second fast NOOP keepalive beats carrier NAT and triggers immediate count sync
+                // 8-second fast NOOP keepalive beats carrier NAT and triggers immediate count/UID sync
                 noopFuture = keepAliveExec.scheduleWithFixedDelay(() -> {
                     try {
                         if (running.get() && inbox.isOpen()) {
@@ -250,7 +252,7 @@ public class ImapMonitorService extends Service {
                 }, KEEPALIVE_SECONDS, KEEPALIVE_SECONDS, TimeUnit.SECONDS);
 
                 while (running.get() && inbox.isOpen()) {
-                    // Instant wake on Gmail * EXISTS push OR GmailNotifListenerService wake OR 12s NOOP
+                    // Instant wake on Gmail * EXISTS push OR 8s NOOP sync
                     inbox.idle(true);
 
                     if (!running.get() || !inbox.isOpen()) break;
@@ -259,25 +261,12 @@ public class ImapMonitorService extends Service {
                     boolean fast = fastFetchRequested.getAndSet(false);
                     boolean arrived = mailArrived.getAndSet(false);
                     int curCount = inbox.getMessageCount();
+                    long curUidNext = safeUidNext(inbox);
 
-                    if (manual || fast || arrived || curCount != lastCount) {
+                    if (manual || fast || arrived || curCount != lastCount || (curUidNext > 0 && curUidNext != lastUidNext)) {
                         lastCount = curCount;
-                        int hits = scanRecentMessages(inbox, manual);
-
-                        // If Gmail FCM notification beat IMAP indexing by a fraction of a second,
-                        // do one tiny 700ms follow-up NOOP + check so the OTP pops immediately!
-                        if (fast && hits == 0 && running.get() && inbox.isOpen()) {
-                            try {
-                                Thread.sleep(700L);
-                                inbox.doCommand(protocol -> {
-                                    protocol.simpleCommand("NOOP", null);
-                                    return null;
-                                });
-                                lastCount = inbox.getMessageCount();
-                                scanRecentMessages(inbox, false);
-                            } catch (Exception ignored) {
-                            }
-                        }
+                        if (curUidNext > 0) lastUidNext = curUidNext;
+                        scanRecentMessages(inbox, manual);
                     }
                 }
 
@@ -299,6 +288,14 @@ public class ImapMonitorService extends Service {
                 if (noopFuture != null) noopFuture.cancel(true);
                 closeConnectionQuietly();
             }
+        }
+    }
+
+    private long safeUidNext(IMAPFolder inbox) {
+        try {
+            return inbox.getUIDNext();
+        } catch (Exception e) {
+            return -1L;
         }
     }
 

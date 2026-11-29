@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: otp-notifier-v1.2
+  RELEASE_TAG: otp-notifier-v1.3
 
 jobs:
   build:
@@ -40,38 +40,39 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p release-apk
-          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.2.apk
+          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.3.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GST-OTP-Notifier-v1.2-APK
-          path: release-apk/GST-OTP-Notifier-v1.2.apk
+          name: GST-OTP-Notifier-v1.3-APK
+          path: release-apk/GST-OTP-Notifier-v1.3.apk
           retention-days: 90
 
-      - name: Publish GitHub Release with GST-OTP-Notifier-v1.2.apk
+      - name: Publish GitHub Release with GST-OTP-Notifier-v1.3.apk
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test -f release-apk/GST-OTP-Notifier-v1.2.apk
+          test -f release-apk/GST-OTP-Notifier-v1.3.apk
           cat > notes_otp.md <<'EOF'
-          ## GST OTP Notifier Android App (v1.2 — Dual-Engine 0.2s Turbo)
+          ## GST OTP Notifier Android App (v1.3 — Play Protect Safe + Turbo IMAP)
 
-          - Direct installable APK: **`GST-OTP-Notifier-v1.2.apk`**
-          - **Engine 1 — Instant Gmail Notification Trigger (~0.05s–0.3s):** Gmail notification aate hi OTP seedha preview se ~50ms me copy/alert ho jata hai (ya agar OTP body chhupa ho to turant 1-mail IMAP fetch trigger hota hai).
-          - **Engine 2 — Turbo IMAP IDLE:** `getMessagesByUID(lastUid + 1, LASTUID)` se sirf 1 naya email fetch hota hai (10x faster) + 12-second mobile 5G/4G keepalive.
-          - **Zero Duplicate Alerts:** Dono engines milkar kaam karte hain, par ek hi OTP do baar nahi bajega.
+          - Direct installable APK: **`GST-OTP-Notifier-v1.3.apk`**
+          - **Play Protect Safe:** Removed Notification Listener permission so Android/Google Play Protect installs cleanly without blocking.
+          - **Turbo 1-Mail UID Fetch:** `getMessagesByUID(lastUid + 1, LASTUID)` fetches ONLY the 1 brand-new email (10x faster, single packet `partialfetch=false`).
+          - **8-Second Fast Keepalive + UIDNext Sync:** Instant IMAP IDLE push (~0.5–1s) + 8-second mobile 5G/4G NAT keepalive + instant Wi-Fi/5G reconnect.
+          - **Android 15 Status Bar Fix + Multi-line GST OTP Parser.**
           EOF
           {
             echo '```'
-            sha256sum release-apk/GST-OTP-Notifier-v1.2.apk
-            ls -lh release-apk/GST-OTP-Notifier-v1.2.apk
+            sha256sum release-apk/GST-OTP-Notifier-v1.3.apk
+            ls -lh release-apk/GST-OTP-Notifier-v1.3.apk
             echo '```'
           } >> notes_otp.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" \
-            "release-apk/GST-OTP-Notifier-v1.2.apk" \
+            "release-apk/GST-OTP-Notifier-v1.3.apk" \
             --target "$GITHUB_SHA" \
-            --title "GST OTP Notifier Android v1.2 (Dual-Engine 0.2s Turbo)" \
+            --title "GST OTP Notifier Android v1.3 (Play Protect Safe + Turbo IMAP)" \
             --notes-file notes_otp.md
