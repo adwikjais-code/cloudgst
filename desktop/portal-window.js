@@ -52,13 +52,16 @@ function buildPrepareScript(targetType, period) {
     if(href.indexOf('gst.gov.in')<0)return 'NONE';
     if(href.indexOf('/login')>=0||D.querySelector('input[type="password"]'))return 'LOGIN';
     var bodyU=flat(D.body).toUpperCase(),isDash=href.indexOf('/dashboard')>=0;
+    if(/ACCESS\\s+DENIED/i.test(bodyU)){W.__cgPrepSearchedKey='';var dn=D.querySelector('a[href*="/services/auth/dashboard"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(dn){dn.click();return 'GOTO_DASH';}location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';}
     if(IS3B){
       if(((href.indexOf('gstr3b')>=0||href.indexOf('return3b')>=0)&&!isDash)||/DO YOU WANT TO FILE NIL RETURN|3\\.1\\s*\\(?[A-Z]?\\)?\\s*DETAILS OF OUTWARD|SAVE GSTR-?3B|SYSTEM GENERATED SUMMARY FOR GSTR-?3B/i.test(bodyU))return 'DONE';
     }else{
-      if((href.indexOf('gstr1')>=0&&href.indexOf('gstr1a')<0&&href.indexOf('offline')<0&&!isDash)||(/B2B,\\s*SEZ,\\s*DE|ADD RECORD DETAILS|GENERATE SUMMARY|SAVE GSTR-?1/i.test(bodyU)&&!/GSTR-?3B/i.test(bodyU)))return 'DONE';
+      if((href.indexOf('gstr1')>=0&&href.indexOf('gstr1a')<0&&href.indexOf('offline')<0&&!isDash)||(/B2B,\\s*SEZ,\\s*DE|ADD RECORD DETAILS|GENERATE SUMMARY|SAVE GSTR-?1|GSTR-?1\\s*\\/\\s*IFF/i.test(bodyU)&&!/GSTR-?3B/i.test(bodyU)))return 'DONE';
     }
-    if(!isDash&&(href.indexOf('/returns/auth/gstr')>=0||href.indexOf('/return3b')>=0||href.indexOf('offline')>=0)){
-      W.__cgPrepSearchedKey='';location.href='https://return.gst.gov.in/returns/auth/dashboard';return 'GOTO_DASH';
+    if(!isDash&&(href.indexOf('/returns/auth/gstr')>=0||href.indexOf('/returns2/')>=0||href.indexOf('/return3b')>=0||href.indexOf('offline')>=0)){
+      W.__cgPrepSearchedKey='';var rdl=D.querySelector('a[href*="/returns/auth/dash"]');if(rdl&&vis(rdl)){rdl.click();return 'GOTO_DASH';}
+      var md=D.querySelector('a[href*="/services/auth/dashboard"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(md){md.click();return 'GOTO_DASH';}
+      location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';
     }
     Q('.modal button,.modal a').forEach(function(b){if(!vis(b))return;if(/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(flat(b).toUpperCase())){try{b.click();}catch(_){}}});
     var bs=Q('button,a');
@@ -76,7 +79,7 @@ function buildPrepareScript(targetType, period) {
         for(var i=0;i<bs.length;i++){var b=bs[i];if(!vis(b)||!/PREPARE\\s+ONLINE/i.test(flat(b)))continue;
           for(var p=b.parentNode,h=0;p&&h<6;p=p.parentNode,h++){var pt=flat(p);if(pt.length>1500)break;
             var mc=IS3B?/GSTR-?3B\\b/i.test(pt):(/GSTR-?1(?!A)\\b/i.test(pt)&&!/GSTR-?1A/i.test(pt)&&!/GSTR-?3B/i.test(pt));
-            if(mc){try{b.scrollIntoView({block:'center'});}catch(_){}b.click();return 'CLICKED_PREPARE';}}}
+            if(mc){W.__cgPrepSearchedKey='';try{b.scrollIntoView({block:'center'});}catch(_){}b.click();return 'CLICKED_PREPARE';}}}
         for(var j=0;j<bs.length;j++){var vb=bs[j];if(!vis(vb)||!/^VIEW$/i.test(flat(vb)))continue;
           for(var vp=vb.parentNode,vh=0;vp&&vh<6;vp=vp.parentNode,vh++){var vpt=flat(vp);if(vpt.length>1500)break;
             var mf=IS3B?(/GSTR-?3B\\b/i.test(vpt)&&/FILED/i.test(vpt)):(/GSTR-?1(?!A)\\b/i.test(vpt)&&!/GSTR-?1A/i.test(vpt)&&!/GSTR-?3B/i.test(vpt)&&/FILED/i.test(vpt));
@@ -158,17 +161,17 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
         if (win.isDestroyed() || seq !== prepSeq) return;
         const t = String(tok || "NONE").trim();
         if (t === "LOGIN") { stopPrepare(); setBarStatus("⚠️ Pehle Login karein"); return; }
-        if (t === "DONE") { stopPrepare(); setBarStatus(`✅ ${targetType} Ready`); return; }
+        if (t === "DONE" || t === "CLICKED_PREPARE") { stopPrepare(); setBarStatus(`✅ ${targetType} Ready`); return; }
         if (t === "ALREADY_FILED") { stopPrepare(); setBarStatus(`ℹ️ ${targetType} Filed`); return; }
         let delay = 1250;
-        if (t === "CLICKED_PREPARE" || t === "GOTO_DASH") { prepNoneTicks = 0; delay = 1450; }
+        if (t === "GOTO_DASH") { prepNoneTicks = 0; delay = 1450; }
         else if (t === "SETTING") { prepNoneTicks = 0; delay = 1000; }
         else if (t === "SEARCHED" || t === "WAIT_TILES") { prepNoneTicks = 0; delay = 1300; }
         else {
           prepNoneTicks++;
-          if (prepNoneTicks === 2) {
-            win.loadURL("https://return.gst.gov.in/returns/auth/dashboard").catch(() => {});
-            prepTimer = setTimeout(step, 1600);
+          if (prepNoneTicks === 3) {
+            win.loadURL("https://services.gst.gov.in/services/auth/dashboard").catch(() => {});
+            prepTimer = setTimeout(step, 1800);
             return;
           }
         }

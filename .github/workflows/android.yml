@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.7
+  RELEASE_TAG: android-v6.3.8
 
 jobs:
   build:
@@ -111,7 +111,7 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.7)
+          ## CloudGST Android APK (v6.3.8)
 
           Install kaise karein:
           1. Neeche **CloudGST.apk** download karein.
@@ -119,16 +119,16 @@ jobs:
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya Update (v6.3.7):
-          - 🧭 **Normal GST Dashboard on Login:** Login ke baad normal GST Dashboard khulega so aap koi bhi manual action aaram se kar sakein.
-          - 📄 **On-Click `GSTR-1` & `GSTR-3B` Top Buttons:** Dono buttons click karne par hi pichhle mahine ke Prepare Online page par seedha pahunchayenge.
+          Access Denied Fix (v6.3.8):
+          - 🛡️ **Fixed "Access Denied!" After Clicking GSTR-1 / GSTR-3B:** `PREPARE ONLINE` click hote hi script turant stop ho jati hai aur kabhi direct `return.gst.gov.in` par WAF-blocked redirect nahi karti.
+          - 🔄 **WAF-Safe Switching (GSTR-1 ↔ GSTR-3B):** Safe `Dashboard → Return Dashboard` click flow + Access Denied auto-recovery.
           EOF
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_7.zip" app)
-          ls -lh "CloudGST_web_v6_3_7.zip"
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_8.zip" app)
+          ls -lh "CloudGST_web_v6_3_8.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_7.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_8.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.7 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.8 (APK + Web Bundle)" \
             --notes-file notes.md

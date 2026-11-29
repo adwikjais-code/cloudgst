@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.7
+  RELEASE_TAG: windows-v6.3.8
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.7)
+          ## CloudGST Windows PC App (v6.3.8)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,9 +113,8 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naya Update (v6.3.7):
-          - 🧭 **Normal GST Dashboard on Login:** Login ke baad normal GST Dashboard khulega so aap koi bhi manual action kar sakein.
-          - 📄 **On-Click Top Quick Buttons (`GSTR-1` & `GSTR-3B`):** Click karne par hi pichhle mahine ke Prepare Online page par seedha pahunchayenge!
+          ### Access Denied Fix (v6.3.8):
+          - 🛡️ **Fixed "Access Denied!" After Clicking GSTR-1 / GSTR-3B:** `PREPARE ONLINE` click hote hi script turant stop ho jati hai aur WAF-safe `Dashboard → Return Dashboard` flow use karti hai.
           EOF
           {
             echo '```'
@@ -129,5 +128,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.7 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.8 (Setup + Portable .exe)" \
             --notes-file notes_win.md
