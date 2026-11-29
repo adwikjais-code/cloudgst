@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.4
+  RELEASE_TAG: ios-v6.3.5
 
 jobs:
   build:
@@ -122,23 +122,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.4)
+          ## CloudGST iPad / iPhone IPA (v6.3.5)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Full Audit Bug Fixes (v6.3.4):
-          - 📥 **CSV / JSON / PDF Export Fixed on iPad**: Detached `a.click()` downloads (`HTMLAnchorElement.prototype.click`) ab seedha iOS Share/Save sheet me khulte hain (Export CSV, Fee Ledger, Client CSV, Etsy Statement).
-          - 🧩 **Large GSTR-2B (>200 KB) Atomic Payload Staging + ZIP Inflate Grow**: Multi-chunk payloads ab sirf aakhri chunk par atomically commit hote hain (half-received JSON parse error zero), aur high-ratio GSTR-2B ZIP files ab truncate nahi hongi.
-          - ⏹️ **Working Cancel (`✕`) + `phoneCancelSlot`**: Active fetch, GSTR-1 upload, ya captcha cancel karne par slot turant native side me stop hokar clean free hota hai (no stuck "Tab busy" error).
-          - 🛡️ **Zero Stale DOM / Race-Condition Protection**: `PhoneFetch` har fetch se pehle purana DOM + `__cgBlobB64` wipe karta hai, `runSeq` guards stale async callbacks ko rokhte hain, `WKUIDelegate` `target="_blank"` downloads handle karta hai, aur Master Etsy sheet double-open nahi hoti.
+          ### Background Resume / Broken UI Fix (v6.3.5):
+          - 🛡️ **Fixed Broken / Unstyled Page After Minimizing App:** iPadOS background me jane par `LocalAssetServer` ka local socket cleanly pause hota hai aur wapas aate hi same port (`18472`) par turant restart hota hai — isse `localStorage` data safe rehta hai aur CSS kabhi miss nahi hota.
+          - 🔁 **Auto-Healing WebView & CSS Health Guard:** `webViewWebContentProcessDidTerminate` + automatic CSS/stylesheet health check add kiya gaya hai. Agar iPadOS RAM bachane ke liye background me WebView reset bhi kar de, to app wapas khulte hi automatically poori CSS ke saath clean reload ho jayega.
+          - ⚡ **Static Asset Caching:** Bundled Tailwind CSS & JS files par proper cache headers add kiye gaye hain so foreground resume instant ho.
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.4 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.5 (IPA)" \
             --notes-file notes_ios.md

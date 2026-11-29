@@ -3,13 +3,21 @@ import Network
 
 /// Embedded loopback-only HTTP server (127.0.0.1) serving Bundle.main/app/
 /// so WKWebView gets a stable HTTP origin (persistent localStorage, PDF.js worker, standard CORS fetch).
+/// Cleanly pauses on app background and restarts on the exact same port (18472) on foreground
+/// so iPadOS background socket suspension never causes missing CSS / unstyled pages.
 final class LocalAssetServer {
     static let preferredPort: UInt16 = 18472
+    private static let maxSamePortRetries = 6
+
     private let queue = DispatchQueue(label: "com.cloudgst.localserver", qos: .userInitiated)
     private var listener: NWListener?
     private let rootURL: URL
     private(set) var port: UInt16 = preferredPort
     private(set) var isReady = false
+    private var isPaused = false
+    private var isStarting = false
+    private var hasEverBound = false
+    private var pendingCompletions: [(URL) -> Void] = []
 
     init(rootURL: URL) {
         self.rootURL = rootURL.standardizedFileURL
@@ -20,37 +28,69 @@ final class LocalAssetServer {
     }
 
     func start(completion: @escaping (URL) -> Void) {
+        ensureRunning(forceRestart: false, completion: completion)
+    }
+
+    func ensureRunning(forceRestart: Bool = false, completion: ((URL) -> Void)? = nil) {
         queue.async { [weak self] in
             guard let self = self else { return }
-            if self.isReady, let l = self.listener, l.state == .ready {
-                let url = self.baseURL
-                DispatchQueue.main.async { completion(url) }
+            self.isPaused = false
+            if let cb = completion {
+                self.pendingCompletions.append(cb)
+            }
+            if !forceRestart, self.isReady, let l = self.listener, l.state == .ready {
+                self.flushCompletions()
                 return
             }
-            self.startOnPort(Self.preferredPort, fallbackAllowed: true, completion: completion)
+            if !forceRestart, self.isStarting {
+                // Already restarting; completion will fire once ready.
+                return
+            }
+            let target = self.hasEverBound ? self.port : Self.preferredPort
+            self.startOnPort(target, retriesLeft: Self.maxSamePortRetries, fallbackAllowed: !self.hasEverBound)
         }
     }
 
-    func ensureRunning() {
+    /// Cleanly tears down the listening socket before iPadOS suspends the app,
+    /// avoiding POSIXError 53 / zombie NWListener sockets on resume.
+    func pauseForBackground() {
         queue.async { [weak self] in
             guard let self = self else { return }
-            if let l = self.listener, l.state == .ready { return }
-            self.startOnPort(self.port, fallbackAllowed: true) { _ in }
+            self.isPaused = true
+            self.isStarting = false
+            self.isReady = false
+            self.listener?.stateUpdateHandler = nil
+            self.listener?.cancel()
+            self.listener = nil
         }
     }
 
     func stop() {
-        queue.async { [weak self] in
-            self?.listener?.cancel()
-            self?.listener = nil
-            self?.isReady = false
+        pauseForBackground()
+    }
+
+    private func flushCompletions() {
+        let callbacks = pendingCompletions
+        pendingCompletions.removeAll()
+        let url = baseURL
+        if !callbacks.isEmpty {
+            DispatchQueue.main.async {
+                for cb in callbacks { cb(url) }
+            }
         }
     }
 
-    private func startOnPort(_ targetPort: UInt16, fallbackAllowed: Bool, completion: @escaping (URL) -> Void) {
+    private func startOnPort(_ targetPort: UInt16, retriesLeft: Int, fallbackAllowed: Bool) {
+        listener?.stateUpdateHandler = nil
         listener?.cancel()
         listener = nil
         isReady = false
+        isStarting = true
+
+        guard !isPaused else {
+            isStarting = false
+            return
+        }
 
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
@@ -61,27 +101,35 @@ final class LocalAssetServer {
 
         do {
             let newListener = try NWListener(using: params)
-            var didComplete = false
-            newListener.stateUpdateHandler = { [weak self] state in
-                guard let self = self else { return }
+            newListener.stateUpdateHandler = { [weak self, weak newListener] state in
+                guard let self = self, let active = newListener, self.listener === active else { return }
                 switch state {
                 case .ready:
-                    self.port = newListener.port?.rawValue ?? targetPort
+                    self.port = active.port?.rawValue ?? targetPort
+                    self.hasEverBound = true
                     self.isReady = true
-                    if !didComplete {
-                        didComplete = true
-                        let url = self.baseURL
-                        DispatchQueue.main.async { completion(url) }
-                    }
+                    self.isStarting = false
+                    self.flushCompletions()
                 case .failed:
                     self.isReady = false
-                    newListener.cancel()
-                    if !didComplete && fallbackAllowed {
-                        didComplete = true
-                        self.startOnPort(targetPort + 1, fallbackAllowed: false, completion: completion)
+                    self.isStarting = false
+                    active.stateUpdateHandler = nil
+                    active.cancel()
+                    self.listener = nil
+                    guard !self.isPaused else { return }
+                    if retriesLeft > 0 {
+                        self.queue.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                            guard let self = self, !self.isPaused else { return }
+                            self.startOnPort(targetPort, retriesLeft: retriesLeft - 1, fallbackAllowed: fallbackAllowed)
+                        }
+                    } else if fallbackAllowed {
+                        self.startOnPort(targetPort + 1, retriesLeft: 2, fallbackAllowed: false)
+                    } else {
+                        self.flushCompletions()
                     }
                 case .cancelled:
                     self.isReady = false
+                    self.isStarting = false
                 default:
                     break
                 }
@@ -92,8 +140,16 @@ final class LocalAssetServer {
             self.listener = newListener
             newListener.start(queue: queue)
         } catch {
-            if fallbackAllowed {
-                startOnPort(targetPort + 1, fallbackAllowed: false, completion: completion)
+            isStarting = false
+            if retriesLeft > 0 && !isPaused {
+                queue.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    guard let self = self, !self.isPaused else { return }
+                    self.startOnPort(targetPort, retriesLeft: retriesLeft - 1, fallbackAllowed: fallbackAllowed)
+                }
+            } else if fallbackAllowed && !isPaused {
+                startOnPort(targetPort + 1, retriesLeft: 2, fallbackAllowed: false)
+            } else {
+                flushCompletions()
             }
         }
     }
@@ -127,11 +183,13 @@ final class LocalAssetServer {
                 return
             }
 
-            let mime = Self.mimeType(for: fileURL.pathExtension.lowercased())
+            let ext = fileURL.pathExtension.lowercased()
+            let mime = Self.mimeType(for: ext)
+            let cacheControl = (ext == "html" || ext == "htm") ? "no-cache" : "public, max-age=86400"
             let header = "HTTP/1.1 200 OK\r\n"
                 + "Content-Type: \(mime)\r\n"
                 + "Content-Length: \(body.count)\r\n"
-                + "Cache-Control: no-cache\r\n"
+                + "Cache-Control: \(cacheControl)\r\n"
                 + "Connection: close\r\n\r\n"
             var response = Data(header.utf8)
             if method.uppercased() != "HEAD" {
