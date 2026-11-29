@@ -2,6 +2,7 @@ package com.cloudgst.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Color;
@@ -193,6 +194,7 @@ public class PortalLoginActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
+                injectBlobHook(view);
                 String u = url == null ? "" : url.toLowerCase(Locale.US);
                 if (u.contains("/login")) {
                     tries = 0;
@@ -267,15 +269,17 @@ public class PortalLoginActivity extends Activity {
                         portalCookieManager.setAcceptCookie(true);
                         portalCookieManager.setAcceptThirdPartyCookies(popup, true);
                     }
+                    popup.addJavascriptInterface(new PortalDownloadBridge(), "CloudGSTPortalDl");
                     popup.setDownloadListener((url, userAgent, disposition, mime, size) -> {
-                        handlePortalDownload(url, userAgent, disposition, mime);
+                        handlePortalDownload(popup, url, userAgent, disposition, mime);
                         handler.postDelayed(() -> {
                             try { popup.destroy(); } catch (Throwable ignored) { }
-                        }, 1500);
+                        }, 8000);
                     });
                     popup.setWebViewClient(new WebViewClient() {
                         @Override
                         public void onPageFinished(WebView pv, String purl) {
+                            injectBlobHook(pv);
                             if (purl != null && (purl.startsWith("http://") || purl.startsWith("https://"))
                                     && !purl.toLowerCase(Locale.US).contains("download")) {
                                 handler.postDelayed(() -> {
@@ -283,7 +287,7 @@ public class PortalLoginActivity extends Activity {
                                         if (web != null) web.loadUrl(purl);
                                         pv.destroy();
                                     } catch (Throwable ignored) { }
-                                }, 900);
+                                }, 1200);
                             }
                         }
                     });
@@ -298,7 +302,7 @@ public class PortalLoginActivity extends Activity {
         });
 
         web.setDownloadListener((url, userAgent, disposition, mime, size) ->
-                handlePortalDownload(url, userAgent, disposition, mime));
+                handlePortalDownload(web, url, userAgent, disposition, mime));
 
         // Har client ke liye fresh isolated portal session (purane client ke cookies clear)
         try {
@@ -311,12 +315,34 @@ public class PortalLoginActivity extends Activity {
         }
     }
 
-    private void handlePortalDownload(String url, String userAgent, String disposition, String mime) {
+    private void injectBlobHook(WebView target) {
+        if (target == null) return;
+        String js = "(function(){"
+                + "if(window.__cgPortalBlobHook)return;window.__cgPortalBlobHook=1;"
+                + "var blobs=window.__cgBlobs=window.__cgBlobs||Object.create(null);"
+                + "var oc=URL.createObjectURL,or=URL.revokeObjectURL;"
+                + "if(typeof oc==='function'){URL.createObjectURL=function(o){var u=oc.apply(this,arguments);try{if(u&&o instanceof Blob)blobs[u]=o;}catch(_){}return u;};}"
+                + "if(typeof or==='function'){URL.revokeObjectURL=function(u){if(u&&blobs[u]){setTimeout(function(){try{delete blobs[u];}catch(_){}try{or.call(URL,u);}catch(_){}},15000);return;}return or.apply(this,arguments);};}"
+                + "function sendB(b,rn){try{var fn=String(rn||'').trim();if(!fn||fn==='undefined'||fn==='null')fn='GST_Download';"
+                + "var fr=new FileReader();fr.onload=function(){var s=String(fr.result||'');var i=s.indexOf(',');"
+                + "if(window.CloudGSTPortalDl)window.CloudGSTPortalDl.saveBlob(fn,i>=0?s.slice(i+1):'',String((b&&b.type)||''));};fr.readAsDataURL(b);}catch(_){}}"
+                + "var ock=HTMLAnchorElement.prototype.click;"
+                + "HTMLAnchorElement.prototype.click=function(){try{var h=String(this.href||'');if(h.indexOf('blob:')===0){"
+                + "var fn=this.getAttribute('download')||this.download||'';"
+                + "if(blobs[h]){sendB(blobs[h],fn);return;}"
+                + "if(this.hasAttribute('download')||this.download){fetch(h).then(function(r){return r.blob();}).then(function(b){sendB(b,fn);}).catch(function(){});return;}"
+                + "}}catch(_){}return ock.apply(this,arguments);};"
+                + "})()";
+        try { target.evaluateJavascript(js, null); } catch (Throwable ignored) { }
+    }
+
+    private void handlePortalDownload(WebView sourceWeb, String url, String userAgent, String disposition, String mime) {
         if (url == null || url.isEmpty()) return;
+        final WebView src = sourceWeb != null ? sourceWeb : web;
         final String fname = guessDownloadName(url, disposition, mime);
         final String safeMime = (mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime;
         if (url.startsWith("blob:")) {
-            captureBlobDownload(url, fname, safeMime);
+            captureBlobDownload(src, url, fname, safeMime);
             return;
         }
         if (url.startsWith("data:")) {
@@ -330,12 +356,38 @@ public class PortalLoginActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             return;
         }
-        final String cookie = portalCookieManager != null ? portalCookieManager.getCookie(url) : "";
+        Toast.makeText(PortalLoginActivity.this, "⬇️ Download ho raha hai: " + fname, Toast.LENGTH_SHORT).show();
+        // First try in-WebView fetch() so Chromium's real TLS/Akamai session & cookies are used (avoids HTTP 403 WAF block!)
+        if (src != null) {
+            String js = "(function(){try{fetch(" + JSONObject.quote(url) + ",{credentials:'include'}).then(function(r){"
+                    + "if(!r.ok)throw new Error('HTTP '+r.status);"
+                    + "var cd=r.headers.get('content-disposition')||'';var ct=r.headers.get('content-type')||" + JSONObject.quote(safeMime) + ";"
+                    + "var m=cd.match(/filename\\*?=(?:UTF-8'')?\"?([^\";\\r\\n]+)\"?/i);"
+                    + "var fn=(m&&m[1])?decodeURIComponent(m[1].trim()):" + JSONObject.quote(fname) + ";"
+                    + "return r.blob().then(function(b){return {b:b,fn:fn,ct:ct};});"
+                    + "}).then(function(res){"
+                    + "var fr=new FileReader();fr.onload=function(){var s=String(fr.result||'');var i=s.indexOf(',');"
+                    + "if(window.CloudGSTPortalDl)window.CloudGSTPortalDl.saveBlob(res.fn,i>=0?s.slice(i+1):'',res.ct);};"
+                    + "fr.readAsDataURL(res.b);"
+                    + "}).catch(function(){"
+                    + "if(window.CloudGSTPortalDl)window.CloudGSTPortalDl.fallbackHttp(" + JSONObject.quote(url) + "," + JSONObject.quote(fname) + "," + JSONObject.quote(safeMime) + ");"
+                    + "});}catch(e){"
+                    + "if(window.CloudGSTPortalDl)window.CloudGSTPortalDl.fallbackHttp(" + JSONObject.quote(url) + "," + JSONObject.quote(fname) + "," + JSONObject.quote(safeMime) + ");"
+                    + "}})()";
+            try {
+                src.evaluateJavascript(js, null);
+                return;
+            } catch (Throwable ignored) { }
+        }
+        startHttpFallbackDownload(url, userAgent, fname, safeMime);
+    }
+
+    private void startHttpFallbackDownload(String url, String userAgent, String fname, String safeMime) {
+        try { if (portalCookieManager != null) portalCookieManager.flush(); } catch (Throwable ignored) { }
         final String referer = web != null ? web.getUrl() : LOGIN_URL;
         final String ua = (userAgent == null || userAgent.isEmpty())
                 ? (web != null ? web.getSettings().getUserAgentString() : "") : userAgent;
-        Toast.makeText(PortalLoginActivity.this, "⬇️ Download ho raha hai: " + fname, Toast.LENGTH_SHORT).show();
-        new Thread(() -> downloadAuthenticatedUrl(url, ua, cookie, referer, fname, safeMime)).start();
+        new Thread(() -> downloadAuthenticatedUrl(url, ua, referer, fname, safeMime)).start();
     }
 
     private class PortalDownloadBridge {
@@ -355,16 +407,25 @@ public class PortalLoginActivity extends Activity {
                 }
             }).start();
         }
+
+        @JavascriptInterface
+        public void fallbackHttp(final String url, final String fname, final String mime) {
+            runOnUiThread(() -> startHttpFallbackDownload(url, null, fname, mime));
+        }
     }
 
-    private void captureBlobDownload(String blobUrl, String fname, String mime) {
-        if (web == null) return;
+    private void captureBlobDownload(WebView src, String blobUrl, String fname, String mime) {
+        if (src == null) return;
         Toast.makeText(this, "⬇️ Download ho raha hai: " + fname, Toast.LENGTH_SHORT).show();
-        String js = "(function(){try{fetch(" + JSONObject.quote(blobUrl) + ").then(function(r){return r.blob();}).then(function(b){"
-                + "var fr=new FileReader();fr.onload=function(){var s=String(fr.result||'');var i=s.indexOf(',');"
+        String js = "(function(){try{"
+                + "var b=(window.__cgBlobs&&window.__cgBlobs[" + JSONObject.quote(blobUrl) + "])||null;"
+                + "var go=function(bl){var fr=new FileReader();fr.onload=function(){var s=String(fr.result||'');var i=s.indexOf(',');"
                 + "if(window.CloudGSTPortalDl)window.CloudGSTPortalDl.saveBlob(" + JSONObject.quote(fname)
-                + ",i>=0?s.slice(i+1):''," + JSONObject.quote(mime) + ");};fr.readAsDataURL(b);});}catch(e){}})()";
-        web.evaluateJavascript(js, null);
+                + ",i>=0?s.slice(i+1):'',String((bl&&bl.type)||" + JSONObject.quote(mime) + "));};fr.readAsDataURL(bl);};"
+                + "if(b){go(b);return;}"
+                + "fetch(" + JSONObject.quote(blobUrl) + ").then(function(r){return r.blob();}).then(go);"
+                + "}catch(e){}})()";
+        src.evaluateJavascript(js, null);
     }
 
     private void saveDataUriDownload(String dataUrl, String fname, String mime) {
@@ -385,19 +446,32 @@ public class PortalLoginActivity extends Activity {
         }).start();
     }
 
-    private void downloadAuthenticatedUrl(String urlStr, String ua, String cookie, String referer,
+    private void downloadAuthenticatedUrl(String urlStr, String ua, String referer,
                                           String fallbackName, String fallbackMime) {
         HttpURLConnection conn = null;
         try {
-            URL u = new URL(urlStr);
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(25000);
-            conn.setReadTimeout(45000);
-            if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
-            if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
-            if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
-            int code = conn.getResponseCode();
+            String curUrl = urlStr;
+            int code = 0;
+            for (int hop = 0; hop < 6; hop++) {
+                if (conn != null) { conn.disconnect(); conn = null; }
+                URL u = new URL(curUrl);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(25000);
+                conn.setReadTimeout(45000);
+                if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
+                String hopCookie = portalCookieManager != null ? portalCookieManager.getCookie(curUrl) : "";
+                if (hopCookie != null && !hopCookie.isEmpty()) conn.setRequestProperty("Cookie", hopCookie);
+                if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+                code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.isEmpty()) break;
+                    curUrl = new URL(u, loc).toString();
+                    continue;
+                }
+                break;
+            }
             if (code < 200 || code >= 300) {
                 throw new Exception("HTTP " + code);
             }
@@ -405,7 +479,7 @@ public class PortalLoginActivity extends Activity {
             String ctype = conn.getContentType();
             String finalMime = (ctype != null && !ctype.isEmpty()) ? ctype.split(";")[0].trim() : fallbackMime;
             String finalName = (disp != null && !disp.isEmpty())
-                    ? guessDownloadName(urlStr, disp, finalMime) : fallbackName;
+                    ? guessDownloadName(curUrl, disp, finalMime) : fallbackName;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[16384];
@@ -425,10 +499,20 @@ public class PortalLoginActivity extends Activity {
     }
 
     private void saveBytesToDownloads(byte[] data, String fileName, String mime) throws Exception {
-        if (isPortalErrorJson(data)) {
-            runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
-                    "⚠️ Portal ne file nahi bheji (error response) — page refresh karke dobara download karein",
-                    Toast.LENGTH_LONG).show());
+        final String portalErr = portalErrorJsonMessage(data);
+        if (portalErr != null) {
+            runOnUiThread(() -> {
+                try {
+                    new AlertDialog.Builder(PortalLoginActivity.this)
+                            .setTitle("GST Portal ne PDF nahi bheja")
+                            .setMessage("Portal ka jawab:\n" + portalErr
+                                    + "\n\nTip: Certificate PDF ke liye upar menu se Services → User Services → View/Download Certificates khol kar Download icon dabayein.")
+                            .setPositiveButton("OK", null)
+                            .show();
+                } catch (Throwable ignored) {
+                    Toast.makeText(PortalLoginActivity.this, "⚠️ " + portalErr, Toast.LENGTH_LONG).show();
+                }
+            });
             return;
         }
         String safeMime = (mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime;
@@ -478,20 +562,44 @@ public class PortalLoginActivity extends Activity {
                 "✅ Downloads/CloudGST me save hua: " + savedName, Toast.LENGTH_LONG).show());
     }
 
-    private boolean isPortalErrorJson(byte[] data) {
-        if (data == null || data.length == 0 || data.length > 4096) return false;
+    private String portalErrorJsonMessage(byte[] data) {
+        if (data == null || data.length == 0 || data.length > 8192) return null;
         try {
             String txt = new String(data, "UTF-8").trim();
-            if (!txt.startsWith("{") || !txt.endsWith("}")) return false;
+            if (!txt.startsWith("{") || !txt.endsWith("}")) return null;
             String low = txt.toLowerCase(Locale.US);
-            if (low.contains("\"gstin\"") || low.contains("\"b2b\"") || low.contains("\"docdata\"") || low.contains("\"fp\"")) {
-                return false;
+            if (low.contains("\"gstin\"") || low.contains("\"b2b\"") || low.contains("\"b2cs\"")
+                    || low.contains("\"exp\"") || low.contains("\"docdata\"") || low.contains("\"fp\"")
+                    || low.contains("\"sup_details\"") || low.contains("\"itc_elg\"")
+                    || low.contains("\"hsn\"") || low.contains("\"ctin\"")) {
+                return null;
             }
-            return low.contains("\"error\"") || low.contains("\"errorcode\"")
-                    || low.contains("\"status_cd\":\"0\"") || low.contains("\"status_cd\": \"0\"");
+            try {
+                JSONObject obj = new JSONObject(txt);
+                JSONObject err = obj.optJSONObject("error");
+                if (err != null) {
+                    String m = err.optString("message", err.optString("desc", ""));
+                    if (!m.isEmpty()) return m;
+                }
+                for (String k : new String[]{"message", "msg", "error", "errorMessage", "desc", "status"}) {
+                    String v = obj.optString(k, "");
+                    if (!v.isEmpty() && !v.startsWith("{")) return v;
+                }
+            } catch (Throwable ignored) { }
+            return txt.length() > 160 ? txt.substring(0, 160) : txt;
         } catch (Throwable ignored) {
-            return false;
+            return null;
         }
+    }
+
+    private String sanitizeDlName(String name) {
+        String s = (name == null ? "" : name).replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        String low = s.toLowerCase(Locale.US);
+        if (s.isEmpty() || low.equals("undefined") || low.equals("null")
+                || low.startsWith("undefined.") || low.startsWith("null.")) {
+            return "GST_File_" + System.currentTimeMillis();
+        }
+        return s;
     }
 
     private String ensureExt(String name, String ext, String[] badExts) {
@@ -518,11 +626,6 @@ public class PortalLoginActivity extends Activity {
                 : (mime != null && mime.toLowerCase(Locale.US).contains("json")) ? ".json"
                 : (mime != null && mime.toLowerCase(Locale.US).contains("zip")) ? ".zip" : "";
         return "GST_File_" + System.currentTimeMillis() + ext;
-    }
-
-    private String sanitizeDlName(String name) {
-        String s = (name == null ? "" : name).replaceAll("[\\\\/:*?\"<>|]", "_").trim();
-        return s.isEmpty() ? ("GST_File_" + System.currentTimeMillis()) : s;
     }
 
     private void resolveTargetPeriod(String rawFp, String rawLabel) {
