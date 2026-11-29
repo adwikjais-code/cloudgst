@@ -1105,7 +1105,9 @@
           showToast("⚠️ Password decrypt nahi hua — ✏️ Edit me plain password save karein.");
         }
         try {
-          window.CloudGSTNative.openPortal(username, pwd.startsWith("enc:") ? "" : pwd, String(c.gstin || ""), "", "");
+          const fp = (typeof window.gpGetSelectedFp === "function") ? window.gpGetSelectedFp() : "";
+          const perLabel = (typeof window.gpGetSelectedMonthDisplay === "function") ? window.gpGetSelectedMonthDisplay() : "";
+          window.CloudGSTNative.openPortal(username, pwd.startsWith("enc:") ? "" : pwd, String(c.gstin || ""), String(fp || ""), String(perLabel || ""));
           showToast(`🚀 GST Portal khul gaya — ${username} ka ID & Password auto-fill ho raha hai!`);
           return;
         } catch (err) {

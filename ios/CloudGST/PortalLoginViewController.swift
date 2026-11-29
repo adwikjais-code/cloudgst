@@ -1,17 +1,109 @@
 import UIKit
 import WebKit
 
-/// In-app GST Portal sheet with automatic username/password pre-fill (iPad/iOS counterpart of PortalLoginActivity.java).
+/// In-app GST Portal sheet with:
+/// - Automatic username/password pre-fill on login
+/// - Auto-navigation to previous month's GSTR-1 Prepare Online right after login
+/// - Top bar shortcut buttons for BOTH GSTR-1 & GSTR-3B Prepare Online (for the selected / previous filing month)
 final class PortalLoginViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private enum PrepareTarget {
+        case gstr1
+        case gstr3b
+
+        var label: String {
+            switch self {
+            case .gstr1: return "GSTR-1"
+            case .gstr3b: return "GSTR-3B"
+            }
+        }
+    }
+
+    private struct TargetPeriod {
+        let fyLabel: String      // e.g. "2026-27"
+        let monFull: String      // e.g. "OCTOBER"
+        let monShort: String     // e.g. "OCT"
+        let monTitle: String     // e.g. "Oct"
+        let displayLabel: String // e.g. "October (2026-27)"
+        let fp: String           // e.g. "102026"
+
+        private static let monthNames = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        ]
+
+        static func resolve(fp rawFp: String, periodLabel rawLabel: String) -> TargetPeriod {
+            let trimmedFp = rawFp.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedFp.count == 6,
+               let mm = Int(trimmedFp.prefix(2)), (1...12).contains(mm),
+               let yyyy = Int(trimmedFp.suffix(4)), yyyy >= 2017 {
+                return build(month: mm, year: yyyy)
+            }
+
+            // Fallback: parse "October (2026-27)" if supplied
+            let trimmedLabel = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedLabel.isEmpty {
+                let upper = trimmedLabel.uppercased()
+                if let mIdx = monthNames.firstIndex(where: { upper.contains($0.uppercased()) }) {
+                    let mm = mIdx + 1
+                    if let fyRange = trimmedLabel.range(of: #"20\d{2}-\d{2}"#, options: .regularExpression) {
+                        let fyStr = String(trimmedLabel[fyRange])
+                        if let startYr = Int(fyStr.prefix(4)) {
+                            let yyyy = mm >= 4 ? startYr : startYr + 1
+                            return build(month: mm, year: yyyy)
+                        }
+                    }
+                }
+            }
+
+            // Default: previous calendar month (current month me pichhle month ki filing hoti hai)
+            let cal = Calendar(identifier: .gregorian)
+            let prev = cal.date(byAdding: .month, value: -1, to: Date()) ?? Date()
+            let comps = cal.dateComponents([.year, .month], from: prev)
+            return build(month: comps.month ?? 10, year: comps.year ?? 2026)
+        }
+
+        private static func build(month: Int, year: Int) -> TargetPeriod {
+            let idx = max(1, min(12, month)) - 1
+            let name = monthNames[idx]
+            let fyStart = month >= 4 ? year : year - 1
+            let fyEndShort = String(format: "%02d", (fyStart + 1) % 100)
+            let fy = "\(fyStart)-\(fyEndShort)"
+            let shortTitle = String(name.prefix(3))
+            let fp = String(format: "%02d%04d", month, year)
+            return TargetPeriod(
+                fyLabel: fy,
+                monFull: name.uppercased(),
+                monShort: shortTitle.uppercased(),
+                monTitle: shortTitle,
+                displayLabel: "\(name) (\(fy))",
+                fp: fp
+            )
+        }
+    }
+
+    private static let loginURL = URL(string: "https://services.gst.gov.in/services/login")!
+    private static let returnsDashboardURL = URL(string: "https://return.gst.gov.in/returns/auth/dashboard")!
+
     private let username: String
     private let password: String
     private let gstin: String
-    private let fp: String
-    private let periodLabel: String
+    private let targetPeriod: TargetPeriod
+
     private var webView: WKWebView!
+    private var statusBarView: UIView!
+    private var statusLabel: UILabel!
+    private var statusBarHeightConstraint: NSLayoutConstraint!
+    private var urlObservation: NSKeyValueObservation?
+
     private var didFill = false
     private var fillTries = 0
-    private var didJumpGstr1 = false
+    private var didAutoOpenGstr1 = false
+
+    private var prepTarget: PrepareTarget?
+    private var prepRunSeq = 0
+    private var prepTicks = 0
+    private var prepNoneTicks = 0
+    private var prepWork: DispatchWorkItem?
 
     override var keyCommands: [UIKeyCommand]? {
         let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(closeTapped))
@@ -23,25 +115,43 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         self.username = username
         self.password = password
         self.gstin = gstin
-        self.fp = fp
-        self.periodLabel = periodLabel
+        self.targetPeriod = TargetPeriod.resolve(fp: fp, periodLabel: periodLabel)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        prepWork?.cancel()
+        urlObservation?.invalidate()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
 
-        let titleParts = [gstin, periodLabel].filter { !$0.isEmpty }
+        let titleParts = [gstin, targetPeriod.displayLabel].filter { !$0.isEmpty }
         title = titleParts.isEmpty ? "GST Portal" : titleParts.joined(separator: " • ")
 
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Close", style: .done, target: self, action: #selector(closeTapped))
-        navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(reloadTapped)),
-            UIBarButtonItem(title: "Fill ID", style: .plain, target: self, action: #selector(fillCredentials))
-        ]
+
+        let g1Btn = makePillBarButton(
+            title: "GSTR-1 (\(targetPeriod.monTitle))",
+            bgColor: UIColor(red: 0x16 / 255.0, green: 0xA3 / 255.0, blue: 0x4A / 255.0, alpha: 1.0),
+            action: #selector(openGstr1Tapped)
+        )
+        let g3Btn = makePillBarButton(
+            title: "GSTR-3B (\(targetPeriod.monTitle))",
+            bgColor: UIColor(red: 0x02 / 255.0, green: 0x84 / 255.0, blue: 0xC7 / 255.0, alpha: 1.0),
+            action: #selector(openGstr3bTapped)
+        )
+        let fillBtn = UIBarButtonItem(title: "Fill ID", style: .plain, target: self, action: #selector(fillCredentials))
+        let refreshBtn = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(reloadTapped))
+
+        // rightBarButtonItems lays out right-to-left: [Refresh, Fill ID, GSTR-3B, GSTR-1] -> shows GSTR-1 | GSTR-3B | Fill ID | Refresh
+        navigationItem.rightBarButtonItems = [refreshBtn, fillBtn, g3Btn, g1Btn]
+
+        setupStatusBanner()
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
@@ -52,23 +162,120 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         webView.uiDelegate = self
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
         view.addSubview(webView)
+
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.topAnchor.constraint(equalTo: statusBarView.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        if let url = URL(string: "https://services.gst.gov.in/services/login") {
-            webView.load(URLRequest(url: url))
+        // Observe SPA URL transitions (GST Portal uses AngularJS routing after login)
+        urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, change in
+            guard let self = self, let newUrl = change.newValue ?? nil else { return }
+            DispatchQueue.main.async {
+                self.handlePossiblePostLoginURL(newUrl.absoluteString)
+            }
+        }
+
+        webView.load(URLRequest(url: Self.loginURL))
+    }
+
+    private func makePillBarButton(title: String, bgColor: UIColor, action: Selector) -> UIBarButtonItem {
+        let btn = UIButton(type: .system)
+        btn.setTitle(title, for: .normal)
+        btn.setTitleColor(.white, for: .normal)
+        btn.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
+        btn.backgroundColor = bgColor
+        btn.layer.cornerRadius = 8
+        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+        btn.addTarget(self, action: action, for: .touchUpInside)
+        return UIBarButtonItem(customView: btn)
+    }
+
+    private func setupStatusBanner() {
+        statusBarView = UIView()
+        statusBarView.translatesAutoresizingMaskIntoConstraints = false
+        statusBarView.backgroundColor = UIColor(red: 0x0F / 255.0, green: 0x17 / 255.0, blue: 0x2A / 255.0, alpha: 1.0)
+        statusBarView.clipsToBounds = true
+
+        statusLabel = UILabel()
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        statusLabel.textColor = .white
+        statusLabel.lineBreakMode = .byTruncatingTail
+
+        let stopBtn = UIButton(type: .system)
+        stopBtn.translatesAutoresizingMaskIntoConstraints = false
+        stopBtn.setTitle("Stop", for: .normal)
+        stopBtn.setTitleColor(UIColor(red: 0xFD / 255.0, green: 0xE0 / 255.0, blue: 0x47 / 255.0, alpha: 1.0), for: .normal)
+        stopBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
+        stopBtn.addTarget(self, action: #selector(stopPrepareTapped), for: .touchUpInside)
+
+        statusBarView.addSubview(statusLabel)
+        statusBarView.addSubview(stopBtn)
+        view.addSubview(statusBarView)
+
+        statusBarHeightConstraint = statusBarView.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            statusBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            statusBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            statusBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            statusBarHeightConstraint,
+
+            statusLabel.leadingAnchor.constraint(equalTo: statusBarView.leadingAnchor, constant: 12),
+            statusLabel.centerYAnchor.constraint(equalTo: statusBarView.centerYAnchor),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: stopBtn.leadingAnchor, constant: -8),
+
+            stopBtn.trailingAnchor.constraint(equalTo: statusBarView.trailingAnchor, constant: -12),
+            stopBtn.centerYAnchor.constraint(equalTo: statusBarView.centerYAnchor)
+        ])
+    }
+
+    private func setStatusBanner(_ text: String?, autoHideAfter: TimeInterval? = nil) {
+        if let msg = text, !msg.isEmpty {
+            statusLabel.text = msg
+            statusBarHeightConstraint.constant = 34
+        } else {
+            statusBarHeightConstraint.constant = 0
+        }
+        UIView.animate(withDuration: 0.18) {
+            self.view.layoutIfNeeded()
+        }
+        if let delay = autoHideAfter {
+            let seq = prepRunSeq
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self, self.prepRunSeq == seq, self.prepTarget == nil else { return }
+                self.setStatusBanner(nil)
+            }
         }
     }
 
-    @objc private func closeTapped() { dismiss(animated: true) }
+    // MARK: - Actions
+
+    @objc private func closeTapped() {
+        cancelPrepare()
+        dismiss(animated: true)
+    }
+
     @objc private func reloadTapped() {
+        cancelPrepare()
         didFill = false
         fillTries = 0
         webView.reload()
+    }
+
+    @objc private func stopPrepareTapped() {
+        cancelPrepare()
+        setStatusBanner(nil)
+    }
+
+    @objc private func openGstr1Tapped() {
+        startPrepare(target: .gstr1, autoTriggered: false)
+    }
+
+    @objc private func openGstr3bTapped() {
+        startPrepare(target: .gstr3b, autoTriggered: false)
     }
 
     @objc private func fillCredentials() {
@@ -105,6 +312,299 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         }
     }
 
+    // MARK: - GSTR-1 / GSTR-3B Prepare Online Auto-Navigator
+
+    private func handlePossiblePostLoginURL(_ rawUrl: String) {
+        let u = rawUrl.lowercased()
+        guard !didAutoOpenGstr1 else { return }
+        if (u.contains("/services/auth/dashboard") || u.contains("/returns/auth/dashboard")) && !u.contains("/login") {
+            didAutoOpenGstr1 = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
+                guard let self = self, self.prepTarget == nil else { return }
+                self.startPrepare(target: .gstr1, autoTriggered: true)
+            }
+        }
+    }
+
+    private func cancelPrepare() {
+        prepRunSeq += 1
+        prepTarget = nil
+        prepTicks = 0
+        prepNoneTicks = 0
+        prepWork?.cancel()
+        prepWork = nil
+    }
+
+    private func startPrepare(target: PrepareTarget, autoTriggered: Bool) {
+        let currentUrl = (webView.url?.absoluteString ?? "").lowercased()
+        if currentUrl.contains("/login") {
+            if !autoTriggered {
+                setStatusBanner("⚠️ Pehle Captcha daal kar Login dabayein — phir \(target.label) button chalega", autoHideAfter: 3.5)
+            }
+            return
+        }
+
+        cancelPrepare()
+        prepTarget = target
+        prepTicks = 0
+        prepNoneTicks = 0
+        let seq = prepRunSeq
+        setStatusBanner("⏳ \(target.label) Prepare Online (\(targetPeriod.displayLabel)) khol rahe hain...")
+        schedulePrepareStep(seq: seq, delay: 0.35)
+    }
+
+    private func schedulePrepareStep(seq: Int, delay: TimeInterval) {
+        prepWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.prepRunSeq == seq, let target = self.prepTarget else { return }
+            self.runPrepareStep(target: target, seq: seq)
+        }
+        prepWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func runPrepareStep(target: PrepareTarget, seq: Int) {
+        guard prepRunSeq == seq, prepTarget == target else { return }
+        prepTicks += 1
+        let js = buildPrepareStepScript(target: target)
+        webView.evaluateJavaScript(js) { [weak self] value, _ in
+            guard let self = self, self.prepRunSeq == seq, self.prepTarget == target else { return }
+            let token = ((value as? String) ?? "NONE").trimmingCharacters(in: .whitespacesAndNewlines)
+
+            switch token {
+            case "LOGIN":
+                self.cancelPrepare()
+                self.setStatusBanner("⚠️ Pehle Captcha daal kar Login karein", autoHideAfter: 3.5)
+                return
+
+            case "DONE":
+                self.cancelPrepare()
+                self.setStatusBanner("✅ \(target.label) Prepare Online khul gaya • \(self.targetPeriod.displayLabel)", autoHideAfter: 3.2)
+                return
+
+            case "ALREADY_FILED":
+                self.cancelPrepare()
+                self.setStatusBanner("ℹ️ \(self.targetPeriod.displayLabel) ka \(target.label) pehle se Filed hai (View option available)", autoHideAfter: 4.5)
+                return
+
+            case "CLICKED_PREPARE":
+                self.prepNoneTicks = 0
+                self.setStatusBanner("⏳ \(target.label) Prepare Online load ho raha hai...")
+                self.schedulePrepareStep(seq: seq, delay: 1.4)
+                return
+
+            case "SETTING":
+                self.prepNoneTicks = 0
+                self.setStatusBanner("⏳ Month select ho raha hai: \(self.targetPeriod.displayLabel)...")
+                self.schedulePrepareStep(seq: seq, delay: 1.0)
+                return
+
+            case "SEARCHED":
+                self.prepNoneTicks = 0
+                self.setStatusBanner("⏳ \(self.targetPeriod.displayLabel) ke returns load ho rahe hain...")
+                self.schedulePrepareStep(seq: seq, delay: 1.3)
+                return
+
+            case "GOTO_DASH":
+                self.prepNoneTicks = 0
+                self.setStatusBanner("⏳ Returns Dashboard khol rahe hain...")
+                self.schedulePrepareStep(seq: seq, delay: 1.5)
+                return
+
+            case "WAIT_TILES":
+                self.prepNoneTicks = 0
+                break
+
+            default:
+                self.prepNoneTicks += 1
+                if self.prepNoneTicks == 2 {
+                    self.setStatusBanner("⏳ Returns Dashboard par ja rahe hain...")
+                    self.webView.load(URLRequest(url: Self.returnsDashboardURL))
+                    self.schedulePrepareStep(seq: seq, delay: 1.6)
+                    return
+                }
+            }
+
+            if self.prepTicks >= 24 {
+                self.cancelPrepare()
+                self.setStatusBanner("⚠️ \(target.label) page auto-open nahi hua — Returns Dashboard par \(self.targetPeriod.monTitle) select karein", autoHideAfter: 4.5)
+                return
+            }
+            self.schedulePrepareStep(seq: seq, delay: 1.25)
+        }
+    }
+
+    private func buildPrepareStepScript(target: PrepareTarget) -> String {
+        let is3b = (target == .gstr3b)
+        let targetKey = "\(target.label)|\(targetPeriod.fyLabel)|\(targetPeriod.monFull)"
+        return """
+        (function(){
+          try {
+            var IS3B = \(is3b ? "true" : "false");
+            var FY = \(jsQuote(targetPeriod.fyLabel));
+            var MONF = \(jsQuote(targetPeriod.monFull));
+            var MONS = \(jsQuote(targetPeriod.monShort));
+            var TKEY = \(jsQuote(targetKey));
+            var D = document, W = window;
+            var Q = function(s, r){ return Array.prototype.slice.call((r || D).querySelectorAll(s)); };
+            var vis = function(e){ try { return !!(e && e.offsetParent !== null); } catch (_) { return false; } };
+            var flat = function(e){ return String((e && (e.innerText || e.textContent)) || '').replace(/\\s+/g, ' ').trim(); };
+
+            var href = String(location.href || '').toLowerCase();
+            if (href.indexOf('gst.gov.in') < 0) return 'NONE';
+            if (href.indexOf('/login') >= 0 || D.querySelector('input[type="password"]')) return 'LOGIN';
+
+            var bodyU = flat(D.body).toUpperCase();
+            var isDash = href.indexOf('/dashboard') >= 0;
+
+            // 1) Check if already on TARGET Prepare Online page
+            if (IS3B) {
+              var on3bUrl = (href.indexOf('gstr3b') >= 0 || href.indexOf('return3b') >= 0) && !isDash;
+              var on3bDom = /DO YOU WANT TO FILE NIL RETURN|3\\.1\\s*\\(?[A-Z]?\\)?\\s*DETAILS OF OUTWARD|SAVE GSTR-?3B|SYSTEM GENERATED SUMMARY FOR GSTR-?3B/i.test(bodyU);
+              if (on3bUrl || on3bDom) return 'DONE';
+            } else {
+              var on1Url = href.indexOf('gstr1') >= 0 && href.indexOf('gstr1a') < 0 && href.indexOf('offline') < 0 && !isDash;
+              var on1Dom = /B2B,\\s*SEZ,\\s*DE|ADD RECORD DETAILS|GENERATE SUMMARY|SAVE GSTR-?1/i.test(bodyU) && !/GSTR-?3B/i.test(bodyU);
+              if (on1Url || on1Dom) return 'DONE';
+            }
+
+            // 2) If currently on the OTHER return page (e.g. switching GSTR-1 <-> GSTR-3B) or offline upload page -> jump to Returns Dashboard
+            var onOtherReturn = !isDash && (
+              href.indexOf('/returns/auth/gstr') >= 0 ||
+              href.indexOf('/return3b') >= 0 ||
+              href.indexOf('offline') >= 0
+            );
+            if (onOtherReturn) {
+              W.__cgPrepSearchedKey = '';
+              location.href = 'https://return.gst.gov.in/returns/auth/dashboard';
+              return 'GOTO_DASH';
+            }
+
+            // 3) Dismiss post-login advisory / reminder popups (never touch GSTR-3B Nil Return Yes/No)
+            Q('.modal button, .modal a').forEach(function(b){
+              if (!vis(b)) return;
+              var bt = flat(b).toUpperCase();
+              if (/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(bt)) {
+                try { b.click(); } catch (_) {}
+              }
+            });
+
+            var bs = Q('button, a');
+
+            // 4) On Returns Dashboard -> set Financial Year, Quarter, Period -> Search -> Click target card's PREPARE ONLINE
+            if (href.indexOf('/returns') >= 0) {
+              var sels = Q('select').filter(vis);
+              if (sels.length) {
+                var changed = false;
+                var qn = (Math.floor('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS) / 9)) + 1;
+                var qR = [0, /APR/, /JUL/, /OCT/, /JAN/];
+                var mR = MONS.length >= 3 ? new RegExp('(^|[^A-Z])' + MONS + '([^A-Z]|$)') : null;
+
+                sels.forEach(function(sl){
+                  var ops = sl.options || [];
+                  var allTxt = flat(sl).toUpperCase();
+                  var isFY = /20\\d{2}/.test(allTxt);
+                  var isQ = /QUARTER|APR.*JUN/.test(allTxt);
+                  for (var o = 0; o < ops.length; o++) {
+                    var ot = String(ops[o].text || '').toUpperCase().trim();
+                    if (!ot || /^SELECT/.test(ot)) continue;
+                    var hit = (isFY && ot.indexOf(FY) >= 0)
+                      || (isQ && qn > 0 && (ot.indexOf('QUARTER ' + qn) >= 0 || (qR[qn] && qR[qn].test(ot))))
+                      || (!isFY && !isQ && (ot.indexOf(MONF) >= 0 || (mR && mR.test(ot))));
+                    if (hit) {
+                      if (sl.selectedIndex !== o) {
+                        sl.selectedIndex = o;
+                        sl.dispatchEvent(new Event('change', { bubbles: true }));
+                        try {
+                          if (W.angular && W.angular.element) {
+                            W.angular.element(sl).triggerHandler('change');
+                          }
+                        } catch (_) {}
+                        changed = true;
+                      }
+                      break;
+                    }
+                  }
+                });
+
+                if (changed) {
+                  W.__cgPrepSearchedKey = '';
+                  return 'SETTING';
+                }
+
+                // Trigger Search once for the selected target month so tiles definitely reflect previous month
+                if (W.__cgPrepSearchedKey !== TKEY) {
+                  var searchBtn = bs.find(function(b){ return vis(b) && /^SEARCH$/i.test(flat(b)); });
+                  if (searchBtn) {
+                    W.__cgPrepSearchedKey = TKEY;
+                    searchBtn.click();
+                    return 'SEARCHED';
+                  }
+                }
+
+                // Find PREPARE ONLINE inside the exact target tile (GSTR-1 excluding GSTR-1A, or GSTR-3B)
+                for (var i = 0; i < bs.length; i++) {
+                  var b = bs[i];
+                  if (!vis(b)) continue;
+                  var bt = flat(b);
+                  if (!/PREPARE\\s+ONLINE/i.test(bt)) continue;
+                  for (var p = b.parentNode, h = 0; p && h < 6; p = p.parentNode, h++) {
+                    var pt = flat(p);
+                    if (pt.length > 1500) break;
+                    var matchCard = IS3B
+                      ? /GSTR-?3B\\b/i.test(pt)
+                      : (/GSTR-?1(?!A)\\b/i.test(pt) && !/GSTR-?1A/i.test(pt) && !/GSTR-?3B/i.test(pt));
+                    if (matchCard) {
+                      try { b.scrollIntoView({ block: 'center' }); } catch (_) {}
+                      b.click();
+                      return 'CLICKED_PREPARE';
+                    }
+                  }
+                }
+
+                // Check if target tile is already Filed (shows VIEW instead of PREPARE ONLINE)
+                for (var j = 0; j < bs.length; j++) {
+                  var vb = bs[j];
+                  if (!vis(vb)) continue;
+                  if (!/^VIEW$/i.test(flat(vb))) continue;
+                  for (var vp = vb.parentNode, vh = 0; vp && vh < 6; vp = vp.parentNode, vh++) {
+                    var vpt = flat(vp);
+                    if (vpt.length > 1500) break;
+                    var matchFiled = IS3B
+                      ? (/GSTR-?3B\\b/i.test(vpt) && /FILED/i.test(vpt))
+                      : (/GSTR-?1(?!A)\\b/i.test(vpt) && !/GSTR-?1A/i.test(vpt) && !/GSTR-?3B/i.test(vpt) && /FILED/i.test(vpt));
+                    if (matchFiled) return 'ALREADY_FILED';
+                  }
+                }
+
+                return 'WAIT_TILES';
+              }
+            }
+
+            // 5) On main post-login dashboard -> click Return Dashboard
+            var retLink = D.querySelector('a[href*="/returns/auth/dash"]');
+            if (retLink && vis(retLink)) {
+              retLink.click();
+              return 'GOTO_DASH';
+            }
+            var retBtn = Q('a, button, span, li').find(function(e){
+              return vis(e) && /^RETURNS?\\s+DASHBOARD$/i.test(flat(e));
+            });
+            if (retBtn) {
+              retBtn.click();
+              return 'GOTO_DASH';
+            }
+
+            return 'NONE';
+          } catch (e) {
+            return 'NONE';
+          }
+        })()
+        """
+    }
+
+    // MARK: - WKNavigationDelegate & WKUIDelegate
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let urlStr = (webView.url?.absoluteString ?? "").lowercased()
         if urlStr.contains("/login") && !didFill {
@@ -112,11 +612,8 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                 self?.fillCredentials()
             }
-        } else if !fp.isEmpty && !didJumpGstr1 && urlStr.contains("/auth/dashboard") {
-            didJumpGstr1 = true
-            if let g1 = URL(string: "https://return.gst.gov.in/returns/auth/gstr1?fp=\(fp)") {
-                webView.load(URLRequest(url: g1))
-            }
+        } else {
+            handlePossiblePostLoginURL(urlStr)
         }
     }
 
