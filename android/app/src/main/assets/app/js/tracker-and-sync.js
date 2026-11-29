@@ -1028,12 +1028,20 @@
     }
 
     function copyText(text) {
+      const str = String(text || "");
+      let nativeOk = false;
       try {
-        if (navigator.clipboard && window.isSecureContext) {
-          return navigator.clipboard.writeText(text).then(() => true).catch(() => legacyCopy(text));
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cloudgst) {
+          window.webkit.messageHandlers.cloudgst.postMessage({ cmd: "copyText", text: str });
+          nativeOk = true;
         }
       } catch (e) {}
-      return Promise.resolve(legacyCopy(text));
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          return navigator.clipboard.writeText(str).then(() => true).catch(() => legacyCopy(str) || nativeOk);
+        }
+      } catch (e) {}
+      return Promise.resolve(legacyCopy(str) || nativeOk);
     }
     function legacyCopy(text) {
       try {
@@ -1686,6 +1694,7 @@
         try {
           const res = await fetch(scriptUrl, {
             method: "POST",
+            keepalive: true,
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(withSyncSecret({
               action: "updateNoticeStatus",
@@ -1698,6 +1707,10 @@
           const data = await res.json().catch(() => ({}));
           if (data && data.status === "ok") {
             showToast(isClosed ? "✅ Notice Closed mark ho gaya aur Sheet update ho gayi!" : "✅ Notice Clear ho gaya!");
+            return;
+          }
+          if (data && data.status === "error") {
+            showToast(`⚠️ Local saved, par Sheet update fail: ${data.message || "Apps Script update karein"}`);
             return;
           }
         } catch (e) {}
@@ -1744,14 +1757,11 @@
       renderApp();
       if (isNoticeCenterOpen()) renderNoticeCenterModal();
 
-      if (options.notifyWhatsApp) {
-        sendNoticeClosedWhatsApp(target, prevNoticeLabel || (logHit && logHit.noticeType) || "GST Notice", prevNoticeDate || (logHit && logHit.noticeDate) || "");
-      }
-
-      if (scriptUrl) {
-        try {
-          const res = await fetch(scriptUrl, {
+      // Fire Sheet POST with keepalive BEFORE switching to WhatsApp so iOS/Android never suspends it
+      const syncPromise = scriptUrl
+        ? fetch(scriptUrl, {
             method: "POST",
+            keepalive: true,
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify(withSyncSecret({
               action: "updateNoticeStatus",
@@ -1763,15 +1773,23 @@
               messageId: msgId,
               logRow: logRow
             }))
-          });
-          const data = await res.json().catch(() => ({}));
-          if (data && data.status === "ok") {
-            if (!options.notifyWhatsApp) {
-              showToast(isClosed ? `✅ ${target.client} ka Notice Closed mark ho gaya (Sheet synced)!` : `✅ ${target.client} ka Notice clear ho gaya!`);
-            }
-            return;
-          }
-        } catch (e) {}
+          }).then(r => r.json().catch(() => ({}))).catch(() => null)
+        : Promise.resolve(null);
+
+      if (options.notifyWhatsApp) {
+        sendNoticeClosedWhatsApp(target, prevNoticeLabel || (logHit && logHit.noticeType) || "GST Notice", prevNoticeDate || (logHit && logHit.noticeDate) || "");
+      }
+
+      const data = await syncPromise;
+      if (data && data.status === "ok") {
+        if (!options.notifyWhatsApp) {
+          showToast(isClosed ? `✅ ${target.client} ka Notice Closed mark ho gaya (Sheet synced)!` : `✅ ${target.client} ka Notice clear ho gaya!`);
+        }
+        return;
+      }
+      if (data && data.status === "error") {
+        showToast(`⚠️ Local saved, par Sheet sync fail: ${data.message || "Apps Script check karein"}`);
+        return;
       }
       if (!options.notifyWhatsApp) {
         showToast(isClosed ? `✅ ${target.client} Notice Closed (local saved)` : `✅ ${target.client} Notice cleared`);

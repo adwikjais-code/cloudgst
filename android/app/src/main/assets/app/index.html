@@ -5,9 +5,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GST Client &amp; Filing Tracker</title>
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.21" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.3.21" />
-  <script src="vendor/pdf.min.js?v=6.3.21"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.22" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.3.22" />
+  <script src="vendor/pdf.min.js?v=6.3.22"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -4390,6 +4390,8 @@ function isAppsScriptAuthorized_(e, data) {
   var provided = '';
   if (data &amp;&amp; data.syncSecret !== undefined &amp;&amp; data.syncSecret !== null) {
     provided = String(data.syncSecret).trim();
+  } else if (data &amp;&amp; data.secret !== undefined &amp;&amp; data.secret !== null) {
+    provided = String(data.secret).trim();
   } else if (e &amp;&amp; e.parameter) {
     provided = String(e.parameter.syncSecret || e.parameter.secret || '').trim();
   }
@@ -5151,7 +5153,7 @@ function handleSyncAction(ss, data) {
             caCell.setNumberFormat('@');
             caCell.setValue(closedStamp);
             logUpdated++;
-            if (wantMsgId || wantLogRow &gt;= 2) break;
+            if (data.logOnly &amp;&amp; (wantMsgId || wantLogRow &gt;= 2)) break;
           }
         }
       }
@@ -6222,7 +6224,7 @@ function scanGmailForGstNotices() {
     action: 'reportGstNotices',
     notices: payloadNotices
   };
-  if (CLOUDGST_SYNC_SECRET) payload.secret = CLOUDGST_SYNC_SECRET;
+  if (CLOUDGST_SYNC_SECRET) payload.syncSecret = CLOUDGST_SYNC_SECRET;
 
   var resp = UrlFetchApp.fetch(CLOUDGST_WEBAPP_URL, {
     method: 'post',
@@ -6523,15 +6525,15 @@ function removeNoticeTrigger() {
   </div>
 
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/jna-pdf.js?v=6.3.21"></script>
-  <script src="js/initial-data.js?v=6.3.21"></script>
-  <script src="js/tracker-and-sync.js?v=6.3.21"></script>
-  <script src="js/etsy-parser.js?v=6.3.21"></script>
-  <script src="js/fee-module.js?v=6.3.21"></script>
-  <script src="js/json-generator.js?v=6.3.21"></script>
-  <script src="js/master-etsy.js?v=6.3.21"></script>
-  <script src="js/ui-helpers.js?v=6.3.21"></script>
-  <script src="js/gstr2b-parser.js?v=6.3.21"></script>
-  <script src="js/portal-module.js?v=6.3.21"></script>
+  <script src="js/jna-pdf.js?v=6.3.22"></script>
+  <script src="js/initial-data.js?v=6.3.22"></script>
+  <script src="js/tracker-and-sync.js?v=6.3.22"></script>
+  <script src="js/etsy-parser.js?v=6.3.22"></script>
+  <script src="js/fee-module.js?v=6.3.22"></script>
+  <script src="js/json-generator.js?v=6.3.22"></script>
+  <script src="js/master-etsy.js?v=6.3.22"></script>
+  <script src="js/ui-helpers.js?v=6.3.22"></script>
+  <script src="js/gstr2b-parser.js?v=6.3.22"></script>
+  <script src="js/portal-module.js?v=6.3.22"></script>
 </body>
 </html>
