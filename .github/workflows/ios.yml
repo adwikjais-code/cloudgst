@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.13
+  RELEASE_TAG: ios-v6.3.14
 
 jobs:
   build:
@@ -122,21 +122,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.13)
+          ## CloudGST iPad / iPhone IPA (v6.3.14)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Update (v6.3.13):
-          - 🛡️ **No More `undefined.json` Popups:** Agar GST Portal ka `My Profile → My Registration Certificate` 51-byte error JSON bhejta hai, to ab galat `undefined.json` share sheet nahi khulega — portal ka exact message + **`Services → User Services → View/Download Certificates`** guide dikhega!
-          - 📄 **Live Blob Cache (`URL.createObjectURL`):** Sabhi real PDF / JSON / ZIP blob downloads bina revoke-race ke direct download hote hain.
+          ### Naya Update (v6.3.14):
+          - ⬇️ **New `⬇ Download ▾` Dropdown (GSTR-1 & GSTR-3B ke bagal me):** Ek tap par dropdown khulega jisme current month ke **pichhle month** ka **GSTR-1 PDF**, **GSTR-3B PDF**, aur **GST Registration Certificate (PDF)** (seedha `Services → User Services → View/Download Certificates` se!) 1-click me download hoga!
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.13 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.14 (IPA)" \
             --notes-file notes_ios.md

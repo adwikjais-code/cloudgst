@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.provider.MediaStore;
+import android.text.TextUtils;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -31,6 +32,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -80,6 +82,13 @@ public class PortalLoginActivity extends Activity {
     private String targetMonTitle = ""; // e.g. "Oct"
     private String periodLabel = "";    // e.g. "October (2026-27)"
 
+    // Always previous calendar month from today (for Download dropdown)
+    private String prevFy = "";         // e.g. "2026-27"
+    private String prevMonFull = "";    // e.g. "OCTOBER"
+    private String prevMonShort = "";   // e.g. "OCT"
+    private String prevMonTitle = "";   // e.g. "Oct"
+    private String prevMonthYear = "";  // e.g. "Oct 2026"
+
     private static final int FILE_CHOOSER_REQ = 4109;
     private String prepTarget = "";
     private int prepRunSeq = 0;
@@ -108,53 +117,47 @@ public class PortalLoginActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(10), dp(10), dp(8), dp(10));
+        bar.setPadding(dp(8), dp(8), dp(6), dp(8));
         bar.setBackgroundColor(Color.parseColor("#0f172a"));
 
         TextView title = new TextView(this);
-        title.setText("GST Portal • " + periodLabel);
+        title.setText("Portal • " + targetMonTitle);
         title.setTextColor(Color.parseColor("#e2e8f0"));
-        title.setTextSize(11.5f);
+        title.setTextSize(11f);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = dp(4);
         bar.addView(title, lp);
 
-        // ---- GSTR-1 / GSTR-3B Prepare Online shortcuts ----
-        Button g1 = new Button(this);
-        g1.setText("📄 GSTR-1 (" + targetMonTitle + ")");
-        g1.setTextColor(Color.parseColor("#052e1b"));
-        g1.setTextSize(10f);
-        g1.setAllCaps(false);
-        g1.setBackgroundColor(Color.parseColor("#22c55e"));
-        g1.setPadding(dp(8), 0, dp(8), 0);
+        // ---- GSTR-1 / GSTR-3B Prepare Online + Download dropdown ----
+        Button g1 = makeBarBtn("GSTR-1", "#052e1b", "#22c55e");
         g1.setOnClickListener(v -> openPrepare("GSTR-1", false));
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
         lp1.rightMargin = dp(4);
         bar.addView(g1, lp1);
 
-        Button g3 = new Button(this);
-        g3.setText("📄 GSTR-3B (" + targetMonTitle + ")");
-        g3.setTextColor(Color.parseColor("#052236"));
-        g3.setTextSize(10f);
-        g3.setAllCaps(false);
-        g3.setBackgroundColor(Color.parseColor("#38bdf8"));
-        g3.setPadding(dp(8), 0, dp(8), 0);
+        Button g3 = makeBarBtn("GSTR-3B", "#052236", "#38bdf8");
         g3.setOnClickListener(v -> openPrepare("GSTR-3B", false));
         LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp3.rightMargin = dp(6);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        lp3.rightMargin = dp(4);
         bar.addView(g3, lp3);
 
-        Button close = new Button(this);
-        close.setText("✕");
-        close.setTextColor(Color.WHITE);
-        close.setTextSize(14f);
-        close.setBackgroundColor(Color.parseColor("#334155"));
-        close.setPadding(dp(10), 0, dp(10), 0);
+        Button dlBtn = makeBarBtn("⬇ DL ▾", "#ffffff", "#7c3aed");
+        dlBtn.setOnClickListener(v -> showDownloadMenu(v));
+        LinearLayout.LayoutParams lpd = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        lpd.rightMargin = dp(4);
+        bar.addView(dlBtn, lpd);
+
+        Button close = makeBarBtn("✕", "#ffffff", "#334155");
+        close.setTextSize(13f);
         close.setOnClickListener(v -> finish());
         bar.addView(close, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
 
         root.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -657,6 +660,49 @@ public class PortalLoginActivity extends Activity {
         periodLabel = (rawLabel != null && !rawLabel.trim().isEmpty())
                 ? rawLabel.trim()
                 : (name + " (" + targetFy + ")");
+
+        // Always previous calendar month from today for Download dropdown
+        Calendar prevCal = Calendar.getInstance();
+        prevCal.add(Calendar.MONTH, -1);
+        int pm = prevCal.get(Calendar.MONTH) + 1;
+        int py = prevCal.get(Calendar.YEAR);
+        String pName = MONTH_NAMES[Math.max(0, Math.min(11, pm - 1))];
+        int pFyStart = pm >= 4 ? py : py - 1;
+        prevFy = String.format(Locale.US, "%d-%02d", pFyStart, (pFyStart + 1) % 100);
+        prevMonFull = pName.toUpperCase(Locale.US);
+        prevMonShort = prevMonFull.substring(0, 3);
+        prevMonTitle = pName.substring(0, 3);
+        prevMonthYear = prevMonTitle + " " + py;
+    }
+
+    private Button makeBarBtn(String text, String fgHex, String bgHex) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(Color.parseColor(fgHex));
+        b.setTextSize(10.5f);
+        b.setAllCaps(false);
+        b.setBackgroundColor(Color.parseColor(bgHex));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(8), 0, dp(8), 0);
+        return b;
+    }
+
+    private void showDownloadMenu(View anchor) {
+        PopupMenu pm = new PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, "📄 GSTR-1 PDF (" + prevMonthYear + ")");
+        pm.getMenu().add(0, 2, 1, "📄 GSTR-3B PDF (" + prevMonthYear + ")");
+        pm.getMenu().add(0, 3, 2, "📜 GST Registration Certificate (PDF)");
+        pm.setOnMenuItemClickListener(item -> {
+            int id = item.getItemId();
+            if (id == 1) openPrepare("DL_GSTR1", false);
+            else if (id == 2) openPrepare("DL_GSTR3B", false);
+            else if (id == 3) openPrepare("DL_CERT", false);
+            return true;
+        });
+        pm.show();
     }
 
     /** Login page ke fields dhoondh kar ID/password bharta hai; har 1.2s me 10 baar tak retry. */
@@ -678,7 +724,7 @@ public class PortalLoginActivity extends Activity {
         });
     }
 
-    // ================= GSTR-1 / GSTR-3B "Prepare Online" shortcut =================
+    // ================= GSTR-1 / GSTR-3B Prepare & Download shortcuts =================
 
     private void openPrepare(final String type, final boolean autoTriggered) {
         if (web == null) return;
@@ -695,8 +741,17 @@ public class PortalLoginActivity extends Activity {
         prepTarget = (type == null || type.isEmpty()) ? "GSTR-1" : type;
         prepTries = 0;
         prepNoneTicks = 0;
-        Toast.makeText(this, prepTarget + " Prepare Online (" + periodLabel + ") khol rahe hain…",
-                Toast.LENGTH_SHORT).show();
+        String startMsg;
+        if ("DL_GSTR1".equals(prepTarget)) {
+            startMsg = "⬇️ GSTR-1 PDF (" + prevMonthYear + ") download kar rahe hain…";
+        } else if ("DL_GSTR3B".equals(prepTarget)) {
+            startMsg = "⬇️ GSTR-3B PDF (" + prevMonthYear + ") download kar rahe hain…";
+        } else if ("DL_CERT".equals(prepTarget)) {
+            startMsg = "⬇️ GST Registration Certificate (PDF) khol rahe hain…";
+        } else {
+            startMsg = prepTarget + " Prepare Online (" + periodLabel + ") khol rahe hain…";
+        }
+        Toast.makeText(this, startMsg, Toast.LENGTH_SHORT).show();
         handler.postDelayed(() -> stepPrepare(seq), 350);
     }
 
@@ -704,7 +759,17 @@ public class PortalLoginActivity extends Activity {
         if (web == null || seq != prepRunSeq) return;
         final String type = prepTarget;
         prepTries++;
-        web.evaluateJavascript(buildPrepareScript(type), value -> {
+        final String js;
+        if ("DL_GSTR1".equals(type)) {
+            js = buildDownloadReturnScript(false, seq);
+        } else if ("DL_GSTR3B".equals(type)) {
+            js = buildDownloadReturnScript(true, seq);
+        } else if ("DL_CERT".equals(type)) {
+            js = buildDownloadCertScript(seq);
+        } else {
+            js = buildPrepareScript(type);
+        }
+        web.evaluateJavascript(js, value -> {
             if (web == null || seq != prepRunSeq) return;
             String tok = value == null ? "NONE" : value.replace("\"", "").trim();
 
@@ -728,15 +793,36 @@ public class PortalLoginActivity extends Activity {
                         Toast.LENGTH_LONG).show();
                 return;
             }
+            if ("CLICKED_DOWNLOAD".equals(tok)) {
+                prepRunSeq++;
+                String lbl = "DL_CERT".equals(type) ? "GST Certificate"
+                        : ("DL_GSTR3B".equals(type) ? "GSTR-3B PDF (" + prevMonthYear + ")" : "GSTR-1 PDF (" + prevMonthYear + ")");
+                Toast.makeText(PortalLoginActivity.this,
+                        "✅ " + lbl + " download start ho gaya!", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if ("NOT_FILED".equals(tok)) {
+                prepRunSeq++;
+                String lbl = "DL_GSTR3B".equals(type) ? "GSTR-3B" : "GSTR-1";
+                Toast.makeText(PortalLoginActivity.this,
+                        "ℹ️ " + prevMonthYear + " ka " + lbl + " abhi Filed nahi hai", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if ("NO_CERT".equals(tok)) {
+                prepRunSeq++;
+                Toast.makeText(PortalLoginActivity.this,
+                        "ℹ️ Portal par abhi koi Certificate record nahi mila", Toast.LENGTH_LONG).show();
+                return;
+            }
 
             long delay = 1250;
-            if ("GOTO_DASH".equals(tok)) {
+            if ("GOTO_DASH".equals(tok) || "GOTO_CERT".equals(tok) || "OPENED_VIEW".equals(tok) || "OPENED_SUMMARY".equals(tok)) {
                 prepNoneTicks = 0;
-                delay = 1450;
+                delay = 1550;
             } else if ("SETTING".equals(tok)) {
                 prepNoneTicks = 0;
                 delay = 1000;
-            } else if ("SEARCHED".equals(tok) || "WAIT_TILES".equals(tok)) {
+            } else if ("SEARCHED".equals(tok) || "WAIT_TILES".equals(tok) || "WAIT_CERT".equals(tok)) {
                 prepNoneTicks = 0;
                 delay = 1300;
             } else {
@@ -748,11 +834,12 @@ public class PortalLoginActivity extends Activity {
                 }
             }
 
-            if (prepTries >= 24) {
+            if (prepTries >= 26) {
                 prepRunSeq++;
-                Toast.makeText(PortalLoginActivity.this,
-                        "⚠️ Portal ne " + type + " khud nahi khola — Returns Dashboard par " + targetMonTitle + " select karein",
-                        Toast.LENGTH_LONG).show();
+                String tip = "DL_CERT".equals(type)
+                        ? "⚠️ Certificate auto-download nahi hua — Services → User Services → View/Download Certificates kholein"
+                        : "⚠️ Portal ne auto-open nahi kiya — Returns Dashboard par month select karein";
+                Toast.makeText(PortalLoginActivity.this, tip, Toast.LENGTH_LONG).show();
                 return;
             }
             handler.postDelayed(() -> stepPrepare(seq), delay);
@@ -810,6 +897,92 @@ public class PortalLoginActivity extends Activity {
                 + "return 'WAIT_TILES';}}"
                 + "var rl=D.querySelector('a[href*=\"/returns/auth/dash\"]');if(rl&&vis(rl)){rl.click();return 'GOTO_DASH';}"
                 + "var rb=Q('a,button,span,li').find(function(e){return vis(e)&&/^RETURNS?\\s+DASHBOARD$/i.test(flat(e));});if(rb){rb.click();return 'GOTO_DASH';}"
+                + "return 'NONE';}catch(e){return 'NONE';}})()";
+    }
+
+    private String buildDownloadReturnScript(boolean is3b, int seq) {
+        String targetKey = "DL|" + seq + "|" + (is3b ? "GSTR-3B" : "GSTR-1") + "|" + prevFy + "|" + prevMonFull;
+        return "(function(){try{"
+                + "var IS3B=" + (is3b ? "true" : "false") + ";"
+                + "var FY=" + JSONObject.quote(prevFy) + ";"
+                + "var MONF=" + JSONObject.quote(prevMonFull) + ";"
+                + "var MONS=" + JSONObject.quote(prevMonShort) + ";"
+                + "var TKEY=" + JSONObject.quote(targetKey) + ";"
+                + "var D=document,W=window;"
+                + "var Q=function(s,r){return Array.prototype.slice.call((r||D).querySelectorAll(s));};"
+                + "var vis=function(e){try{return !!(e&&e.offsetParent!==null);}catch(_){return false;}};"
+                + "var flat=function(e){return String((e&&(e.innerText||e.textContent))||'').replace(/\\s+/g,' ').trim();};"
+                + "var href=String(location.href||'').toLowerCase();"
+                + "if(href.indexOf('gst.gov.in')<0)return 'NONE';"
+                + "if(href.indexOf('/login')>=0||D.querySelector('input[type=\"password\"]'))return 'LOGIN';"
+                + "var bodyU=flat(D.body).toUpperCase(),isDash=href.indexOf('/dashboard')>=0;"
+                + "if(/ACCESS\\s+DENIED/i.test(bodyU)){W.__cgDlSearchedKey='';var dn=D.querySelector('a[href*=\"/services/auth/dashboard\"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(dn){dn.click();return 'GOTO_DASH';}location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';}"
+                + "Q('.modal button,.modal a').forEach(function(b){if(!vis(b))return;if(/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(flat(b).toUpperCase())){try{b.click();}catch(_){}}});"
+                + "var bs=Q('button,a');"
+                + "var onTargetView=!isDash&&(W.__cgDlOpenedViewKey===TKEY)&&(IS3B?(href.indexOf('gstr3b')>=0||href.indexOf('return3b')>=0||/GSTR-?3B/i.test(bodyU)):(href.indexOf('gstr1')>=0||href.indexOf('returns2')>=0||/GSTR-?1/i.test(bodyU)));"
+                + "if(onTargetView){"
+                + "var dlPdf=bs.find(function(b){if(!vis(b))return false;var bt=flat(b).toUpperCase();if(/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|NIL/.test(bt))return false;return /DOWNLOAD.*PDF|DOWNLOAD\\s+SUMMARY|DOWNLOAD\\s+FILED|PREVIEW.*PDF|SYSTEM\\s+GENERATED.*PDF/.test(bt);})"
+                + "||bs.find(function(b){if(!vis(b))return false;var bt=flat(b).toUpperCase();if(/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|CHALLAN/.test(bt))return false;return /^DOWNLOAD(\\s+GSTR-?(1|3B))?$/.test(bt);});"
+                + "if(dlPdf){try{dlPdf.scrollIntoView({block:'center'});}catch(_){}dlPdf.click();return 'CLICKED_DOWNLOAD';}"
+                + "if(W.__cgDlSummaryKey!==TKEY){var sb=bs.find(function(b){return vis(b)&&/^(VIEW\\s+SUMMARY|SUMMARY|PREVIEW)$/i.test(flat(b));});if(sb){W.__cgDlSummaryKey=TKEY;try{sb.scrollIntoView({block:'center'});}catch(_){}sb.click();return 'OPENED_SUMMARY';}}"
+                + "return 'OPENED_VIEW';}"
+                + "if(!isDash&&(href.indexOf('/returns/auth/gstr')>=0||href.indexOf('/returns2/')>=0||href.indexOf('/return3b')>=0||href.indexOf('offline')>=0||href.indexOf('cert')>=0||href.indexOf('profile')>=0)){"
+                + "W.__cgDlSearchedKey='';var rdl=D.querySelector('a[href*=\"/returns/auth/dash\"]');if(rdl&&vis(rdl)){rdl.click();return 'GOTO_DASH';}"
+                + "var md=D.querySelector('a[href*=\"/services/auth/dashboard\"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(md){md.click();return 'GOTO_DASH';}"
+                + "location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';}"
+                + "if(href.indexOf('/returns')>=0){"
+                + "var sels=Q('select').filter(vis);"
+                + "if(sels.length){"
+                + "var changed=false,qn=(Math.floor('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9))+1;"
+                + "var qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>=3?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):null;"
+                + "sels.forEach(function(sl){var ops=sl.options||[],allTxt=flat(sl).toUpperCase(),isFY=/20\\d{2}/.test(allTxt),isQ=/QUARTER|APR.*JUN/.test(allTxt);"
+                + "for(var o=0;o<ops.length;o++){var ot=String(ops[o].text||'').toUpperCase().trim();if(!ot||/^SELECT/.test(ot))continue;"
+                + "var hit=(isFY&&ot.indexOf(FY)>=0)||(isQ&&qn>0&&(ot.indexOf('QUARTER '+qn)>=0||(qR[qn]&&qR[qn].test(ot))))||(!isFY&&!isQ&&(ot.indexOf(MONF)>=0||(mR&&mR.test(ot))));"
+                + "if(hit){if(sl.selectedIndex!==o){sl.selectedIndex=o;sl.dispatchEvent(new Event('change',{bubbles:true}));try{if(W.angular&&W.angular.element)W.angular.element(sl).triggerHandler('change');}catch(_){}changed=true;}break;}}});"
+                + "if(changed){W.__cgDlSearchedKey='';return 'SETTING';}"
+                + "if(W.__cgDlSearchedKey!==TKEY){var sb2=bs.find(function(b){return vis(b)&&/^SEARCH$/i.test(flat(b));});if(sb2){W.__cgDlSearchedKey=TKEY;sb2.click();return 'SEARCHED';}}"
+                + "var mcFn=function(pt){return IS3B?/GSTR-?3B\\b/i.test(pt):(/GSTR-?1(?!A)\\b/i.test(pt)&&!/GSTR-?1A/i.test(pt)&&!/GSTR-?3B/i.test(pt));};"
+                + "for(var i=0;i<bs.length;i++){var b=bs[i];if(!vis(b))continue;var bt=flat(b).toUpperCase();if(/OFFLINE|JSON|EXCEL|CSV/.test(bt))continue;if(!/^DOWNLOAD(\\s*\\(PDF\\)|\\s+FILED|\\s+GSTR-?(1|3B))?$/.test(bt))continue;"
+                + "for(var p=b.parentNode,h=0;p&&h<6;p=p.parentNode,h++){var pt=flat(p);if(pt.length>1500)break;if(mcFn(pt)){try{b.scrollIntoView({block:'center'});}catch(_){}b.click();return 'CLICKED_DOWNLOAD';}}}"
+                + "for(var j=0;j<bs.length;j++){var vb=bs[j];if(!vis(vb)||!/^VIEW$/i.test(flat(vb)))continue;"
+                + "for(var vp=vb.parentNode,vh=0;vp&&vh<6;vp=vp.parentNode,vh++){var vpt=flat(vp);if(vpt.length>1500)break;if(mcFn(vpt)){W.__cgDlOpenedViewKey=TKEY;W.__cgDlSummaryKey='';try{vb.scrollIntoView({block:'center'});}catch(_){}vb.click();return 'OPENED_VIEW';}}}"
+                + "for(var k=0;k<bs.length;k++){var pb=bs[k];if(!vis(pb)||!/PREPARE\\s+ONLINE/i.test(flat(pb)))continue;"
+                + "for(var pp=pb.parentNode,ph=0;pp&&ph<6;pp=pp.parentNode,ph++){var ppt=flat(pp);if(ppt.length>1500)break;if(mcFn(ppt))return 'NOT_FILED';}}"
+                + "return 'WAIT_TILES';}}"
+                + "var rl=D.querySelector('a[href*=\"/returns/auth/dash\"]');if(rl&&vis(rl)){rl.click();return 'GOTO_DASH';}"
+                + "var rb=Q('a,button,span,li').find(function(e){return vis(e)&&/^RETURNS?\\s+DASHBOARD$/i.test(flat(e));});if(rb){rb.click();return 'GOTO_DASH';}"
+                + "return 'NONE';}catch(e){return 'NONE';}})()";
+    }
+
+    private String buildDownloadCertScript(int seq) {
+        String targetKey = "CERT|" + seq;
+        return "(function(){try{"
+                + "var TKEY=" + JSONObject.quote(targetKey) + ";"
+                + "var D=document,W=window;"
+                + "var Q=function(s,r){return Array.prototype.slice.call((r||D).querySelectorAll(s));};"
+                + "var vis=function(e){try{return !!(e&&e.offsetParent!==null);}catch(_){return false;}};"
+                + "var flat=function(e){return String((e&&(e.innerText||e.textContent))||'').replace(/\\s+/g,' ').trim();};"
+                + "var href=String(location.href||'').toLowerCase();"
+                + "if(href.indexOf('gst.gov.in')<0)return 'NONE';"
+                + "if(href.indexOf('/login')>=0||D.querySelector('input[type=\"password\"]'))return 'LOGIN';"
+                + "var bodyU=flat(D.body).toUpperCase();"
+                + "if(/ACCESS\\s+DENIED/i.test(bodyU)){var dn=D.querySelector('a[href*=\"/services/auth/dashboard\"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(dn){dn.click();return 'GOTO_DASH';}location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';}"
+                + "Q('.modal button,.modal a').forEach(function(b){if(!vis(b))return;if(/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(flat(b).toUpperCase())){try{b.click();}catch(_){}}});"
+                + "var onCert=(href.indexOf('cert')>=0&&href.indexOf('dsc')<0)||(/VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?/i.test(bodyU)&&/FORM\\s+DESCRIPTION|DATE\\s+OF\\s+ISSUE|REG-?06|REGISTRATION\\s+CERTIFICATE|NO\\s+RECORDS/i.test(bodyU));"
+                + "if(onCert){"
+                + "var rows=Q('table tr').filter(function(tr){return tr.querySelectorAll('td').length>0;});"
+                + "var findDl=function(tr){var cs=Q('a,button,i.fa-download,span.fa-download,.glyphicon-download,.glyphicon-download-alt,[title*=\"Download\" i],[ng-click*=\"down\" i],[ng-click*=\"cert\" i]',tr);for(var i=0;i<cs.length;i++){var el=cs[i];if(!vis(el))continue;return el.closest?(el.closest('a,button')||el):el;}return null;};"
+                + "for(var r=0;r<rows.length;r++){if(/REG-?06|REGISTRATION\\s+CERTIFICATE/.test(flat(rows[r]).toUpperCase())){var btn=findDl(rows[r]);if(btn){try{btn.scrollIntoView({block:'center'});}catch(_){}btn.click();return 'CLICKED_DOWNLOAD';}}}"
+                + "for(var r2=0;r2<rows.length;r2++){var btn2=findDl(rows[r2]);if(btn2){try{btn2.scrollIntoView({block:'center'});}catch(_){}btn2.click();return 'CLICKED_DOWNLOAD';}}"
+                + "if(/NO\\s+RECORDS?\\s+FOUND|NO\\s+CERTIFICATES?\\s+AVAILABLE/i.test(bodyU))return 'NO_CERT';"
+                + "return 'WAIT_CERT';}"
+                + "var links=Q('a');"
+                + "var cl=links.find(function(a){return /^VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?$/i.test(flat(a));})"
+                + "||links.find(function(a){var h=String(a.getAttribute('href')||'').toLowerCase();return h.indexOf('/services/auth/')>=0&&h.indexOf('cert')>=0&&h.indexOf('dsc')<0;});"
+                + "if(cl){W.__cgCertNavKey=TKEY;cl.click();return 'GOTO_CERT';}"
+                + "if(W.__cgCertSvcKey!==TKEY){var svc=Q('a,button,li').find(function(e){return vis(e)&&/^SERVICES$/i.test(flat(e));});if(svc){W.__cgCertSvcKey=TKEY;svc.click();return 'GOTO_CERT';}}"
+                + "var md=D.querySelector('a[href*=\"/services/auth/dashboard\"]')||Q('a,button').find(function(e){return vis(e)&&/^DASHBOARD$/i.test(flat(e));});if(md){md.click();return 'GOTO_DASH';}"
+                + "if(href.indexOf('services.gst.gov.in')<0){location.href='https://services.gst.gov.in/services/auth/dashboard';return 'GOTO_DASH';}"
                 + "return 'NONE';}catch(e){return 'NONE';}})()";
     }
 
