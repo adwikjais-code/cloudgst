@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.12
+  RELEASE_TAG: android-v6.3.13
 
 jobs:
   build:
@@ -111,7 +111,7 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.12)
+          ## CloudGST Android APK (v6.3.13)
 
           Install kaise karein:
           1. Neeche **CloudGST.apk** download karein.
@@ -119,16 +119,16 @@ jobs:
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya Update (v6.3.12):
-          - 📄 **GST Certificate / Challan / Filed Return PDF Fix:** `target="_blank"` POST popups (`onCreateWindow`) + magic-bytes check (`%PDF-` → `.pdf`, `PK` → `.zip`, real JSON → `.json`) — ab GST Certificate hamesha `.pdf` me save hoga, kabhi galat `.json` nahi!
-          - 📁 **Generic File Chooser Label** + Sabhi CSV/PDF exports native Downloads me.
+          Naya Update (v6.3.13):
+          - ⬇️ **Android Portal Download Failed Fix (Akamai WAF + Blob Revoke Fix):** Ab Android `🌐 Portal Login` me downloads pehle WebView ke andar `fetch(..., {credentials:'include'})` + live `URL.createObjectURL` blob cache se chalte hain (Akamai WAF HTTP 403 aur revoked blob errors khatam!), aur per-hop cookie redirect fallback bhi hai!
+          - 🛡️ **Exact Portal Error Alert:** `undefined.json` save hone ke bajaye portal ka exact message + `Services → User Services → View/Download Certificates` tip dikhega.
           EOF
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_12.zip" app)
-          ls -lh "CloudGST_web_v6_3_12.zip"
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_13.zip" app)
+          ls -lh "CloudGST_web_v6_3_13.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_12.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_13.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.12 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.13 (APK + Web Bundle)" \
             --notes-file notes.md

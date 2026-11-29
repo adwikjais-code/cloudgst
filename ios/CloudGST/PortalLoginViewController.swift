@@ -286,25 +286,60 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         (function(){
           if (window.__cgPortalBlobHook) return;
           window.__cgPortalBlobHook = 1;
+          var blobs = window.__cgBlobs = window.__cgBlobs || Object.create(null);
+          var origCreate = URL.createObjectURL;
+          var origRevoke = URL.revokeObjectURL;
+          if (typeof origCreate === 'function') {
+            URL.createObjectURL = function(obj) {
+              var u = origCreate.apply(this, arguments);
+              try { if (u && obj instanceof Blob) blobs[u] = obj; } catch (_) {}
+              return u;
+            };
+          }
+          if (typeof origRevoke === 'function') {
+            URL.revokeObjectURL = function(u) {
+              if (u && blobs[u]) {
+                setTimeout(function(){
+                  try { delete blobs[u]; } catch (_) {}
+                  try { origRevoke.call(URL, u); } catch (_) {}
+                }, 15000);
+                return;
+              }
+              return origRevoke.apply(this, arguments);
+            };
+          }
+          function sendBlobToNative(blob, rawName) {
+            try {
+              var fname = String(rawName || '').trim();
+              if (!fname || fname === 'undefined' || fname === 'null') fname = 'GST_Download';
+              var fr = new FileReader();
+              fr.onload = function(){
+                var res = String(fr.result || '');
+                var cut = res.indexOf(',');
+                var b64 = cut >= 0 ? res.slice(cut + 1) : '';
+                if (b64 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.portalDownload) {
+                  window.webkit.messageHandlers.portalDownload.postMessage({ name: fname, mime: String((blob && blob.type) || ''), b64: b64 });
+                }
+              };
+              fr.readAsDataURL(blob);
+            } catch (_) {}
+          }
           var origClick = HTMLAnchorElement.prototype.click;
           HTMLAnchorElement.prototype.click = function() {
             try {
               var href = String(this.href || '');
-              if (href.indexOf('blob:') === 0 && (this.hasAttribute('download') || this.download)) {
-                var fname = this.download || 'GST_Download';
-                fetch(href).then(function(r){ return r.blob(); }).then(function(b){
-                  var fr = new FileReader();
-                  fr.onload = function(){
-                    var res = String(fr.result || '');
-                    var cut = res.indexOf(',');
-                    var b64 = cut >= 0 ? res.slice(cut + 1) : '';
-                    if (b64 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.portalDownload) {
-                      window.webkit.messageHandlers.portalDownload.postMessage({ name: fname, mime: String((b && b.type) || ''), b64: b64 });
-                    }
-                  };
-                  fr.readAsDataURL(b);
-                }).catch(function(){});
-                return;
+              if (href.indexOf('blob:') === 0) {
+                var fname = this.getAttribute('download') || this.download || '';
+                if (blobs[href]) {
+                  sendBlobToNative(blobs[href], fname);
+                  return;
+                }
+                if (this.hasAttribute('download') || this.download) {
+                  fetch(href).then(function(r){ return r.blob(); }).then(function(b){
+                    sendBlobToNative(b, fname);
+                  }).catch(function(){});
+                  return;
+                }
               }
             } catch (_) {}
             return origClick.apply(this, arguments);
@@ -924,10 +959,17 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
     private func finalizeAndPresentDownloadedFile(at fileURL: URL, mime: String) {
         let data = (try? Data(contentsOf: fileURL)) ?? Data()
-        // Detect accidental portal API error JSON (e.g. {"status_cd":"0","error":...}) — never offer broken .json on PDF click
-        if isPortalErrorJson(data) {
+        // Detect portal API JSON error/status response (e.g. 51-byte JSON on My Registration Certificate)
+        if let errMsg = portalErrorJsonMessage(data) {
             try? FileManager.default.removeItem(at: fileURL)
-            setStatusBanner("⚠️ Portal ne file nahi bheji (error response) — page refresh karke dobara download karein", autoHideAfter: 5.0)
+            setStatusBanner("⚠️ Portal ne PDF nahi bheja: \(errMsg)", autoHideAfter: 6.0)
+            let ac = UIAlertController(
+                title: "GST Portal ne PDF nahi bheja",
+                message: "Portal ka jawab:\n\(errMsg)\n\nTip: Certificate PDF ke liye upar menu se Services → User Services → View/Download Certificates khol kar Download icon dabayein.",
+                preferredStyle: .alert
+            )
+            ac.addAction(UIAlertAction(title: "OK", style: .default))
+            present(ac, animated: true)
             return
         }
         // Fix extension based on real magic bytes (%PDF- -> .pdf, PK -> .zip, real JSON -> .json)
@@ -945,14 +987,32 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         presentDownloadedFile(finalURL)
     }
 
-    private func isPortalErrorJson(_ data: Data) -> Bool {
-        guard !data.isEmpty, data.count < 4096,
+    private func portalErrorJsonMessage(_ data: Data) -> String? {
+        guard !data.isEmpty, data.count < 8192,
               let txt = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              txt.hasPrefix("{"), txt.hasSuffix("}") else { return false }
+              txt.hasPrefix("{"), txt.hasSuffix("}") else { return nil }
         let lower = txt.lowercased()
-        let looksLikeReturn = lower.contains("\"gstin\"") || lower.contains("\"b2b\"") || lower.contains("\"docdata\"") || lower.contains("\"fp\"")
-        if looksLikeReturn { return false }
-        return lower.contains("\"error\"") || lower.contains("\"errorcode\"") || lower.contains("\"status_cd\":\"0\"") || lower.contains("\"status_cd\": \"0\"")
+        let looksLikeReturn = lower.contains("\"gstin\"")
+            || lower.contains("\"b2b\"")
+            || lower.contains("\"b2cs\"")
+            || lower.contains("\"exp\"")
+            || lower.contains("\"docdata\"")
+            || lower.contains("\"fp\"")
+            || lower.contains("\"sup_details\"")
+            || lower.contains("\"itc_elg\"")
+            || lower.contains("\"hsn\"")
+            || lower.contains("\"ctin\"")
+        if looksLikeReturn { return nil }
+        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            if let err = obj["error"] as? [String: Any] {
+                if let m = err["message"] as? String, !m.isEmpty { return m }
+                if let m = err["desc"] as? String, !m.isEmpty { return m }
+            }
+            for key in ["message", "msg", "error", "errorMessage", "desc", "status"] {
+                if let s = obj[key] as? String, !s.isEmpty { return s }
+            }
+        }
+        return String(txt.prefix(160))
     }
 
     private func normalizeFileExtension(name: String, mime: String, data: Data?) -> String {
@@ -1017,7 +1077,11 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private func sanitizeFileName(_ name: String) -> String {
         let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>")
         let cleaned = name.components(separatedBy: bad).joined(separator: "_").trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? "GST_File" : cleaned
+        let low = cleaned.lowercased()
+        if cleaned.isEmpty || low == "undefined" || low == "null" || low.hasPrefix("undefined.") || low.hasPrefix("null.") {
+            return "GST_File"
+        }
+        return cleaned
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
