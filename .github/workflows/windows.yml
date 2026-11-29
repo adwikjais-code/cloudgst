@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.19
+  RELEASE_TAG: windows-v6.3.20
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.19)
+          ## CloudGST Windows PC App (v6.3.20)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,8 +113,8 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naya Update (v6.3.19):
-          - 🔔 **Auto Gmail GST Notice Alert (2-Email Support):** Separate Gmail ID se har 15 minute me GST Notices auto-scan hokar Sheet + CloudGST App me **`🔔 Notice`** dikhayenge, with 1-tap Notice Action Popup (Portal Login / Mark Closed / Clear) and 1-click Scanner Copy in Sync Setup!
+          ### Naya Update (v6.3.20):
+          - 🔔 **Client Page Bell Icon → Full GST Notice Center:** Click **`🔔 Notices`** to see all Active & Closed notices with notice type, Hinglish explanation, Gmail subject, received date/time, and 1-tap **`✓ Mark Closed`** + **`💬 Closed + Notify`** (WhatsApp)!
           EOF
           {
             echo '```'
@@ -128,5 +128,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.19 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.20 (Setup + Portable .exe)" \
             --notes-file notes_win.md

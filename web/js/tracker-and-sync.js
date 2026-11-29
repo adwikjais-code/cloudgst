@@ -3,8 +3,20 @@
     const PIN_STORAGE_KEY = "gst_tracker_pin_code_permanent";
     const SYNC_SECRET_KEY = "gst_apps_script_sync_secret_v1";
     const FEE_REV_KEY = "gst_fee_revision_v1";
+    const NOTICE_LOG_STORAGE_KEY = "gst_notice_log_v1";
 
     let clients = [];
+    let noticeLog = [];
+    try {
+      const savedNl = localStorage.getItem(NOTICE_LOG_STORAGE_KEY);
+      if (savedNl) {
+        const parsedNl = JSON.parse(savedNl);
+        if (Array.isArray(parsedNl)) noticeLog = parsedNl;
+      }
+    } catch (e) {}
+    function saveNoticeLog() {
+      try { localStorage.setItem(NOTICE_LOG_STORAGE_KEY, JSON.stringify((noticeLog || []).slice(0, 150))); } catch (e) {}
+    }
     let scriptUrl = "";
     let appPin = "";
     function getSyncSecret() {
@@ -897,6 +909,11 @@
             saveClients();
           }
 
+          if (Array.isArray(data.noticeLog)) {
+            noticeLog = data.noticeLog;
+            saveNoticeLog();
+          }
+
           if (data.feeData) {
             mergeFeeDataFromSheet(data.feeData);
           }
@@ -906,6 +923,9 @@
           }
 
           renderApp();
+          if (typeof isNoticeCenterOpen === "function" && isNoticeCenterOpen()) {
+            renderNoticeCenterModal();
+          }
           if (typeof populateJsonClientDropdown === "function") populateJsonClientDropdown();
           if (currentAppPage === "fees") renderFeePage();
           if (currentAppPage === "json") {
@@ -1192,10 +1212,110 @@
       return true;
     }
 
+    function escapeNoticeHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     function hasActiveNotice(c) {
       const s = String((c && c.noticeStatus) || "").trim();
       if (!s) return false;
       return !/^(closed|resolved|cleared|none|nil|no|-)$/i.test(s);
+    }
+
+    function isClosedNotice(c) {
+      const s = String((c && c.noticeStatus) || "").trim();
+      return /^(closed|resolved)$/i.test(s);
+    }
+
+    function describeNoticeType(rawStatus) {
+      const txt = String(rawStatus || "").replace(/^active\s*:\s*/i, "").trim();
+      if (!txt) return "GST Department se aaya notice — portal par jaakar check karein.";
+      if (/\bREG[-\s]?17\b/i.test(txt)) return "Registration cancel karne ka Show Cause Notice — samay par reply dena zaroori hai.";
+      if (/\bREG[-\s]?31\b/i.test(txt)) return "GST Registration suspend hone ka notice — turant clarification/reply file karein.";
+      if (/\bREG[-\s]?03\b/i.test(txt)) return "Registration application par clarification maangi gayi hai (7 working days me reply karein).";
+      if (/\bREG[-\s]?19\b/i.test(txt)) return "GST Registration cancellation ka final order jaari hua hai.";
+      if (/\bGSTR[-\s]?3A\b/i.test(txt)) return "Pending GST Return (GSTR-1/3B) file na karne par Non-Filer Notice aaya hai.";
+      if (/\bASMT[-\s]?10\b/i.test(txt)) return "Return scrutiny me discrepancy/mismatch paaya gaya hai — explanation file karein.";
+      if (/\bDRC[-\s]?01A\b/i.test(txt)) return "Tax liability ki pre-SCN intimation aayi hai (payment ya reply karein).";
+      if (/\bDRC[-\s]?01B\b/i.test(txt)) return "GSTR-1 aur GSTR-3B ke tax figures me antar (mismatch) ka notice hai.";
+      if (/\bDRC[-\s]?01C\b/i.test(txt)) return "GSTR-2B aur GSTR-3B ke ITC claim me antar (excess ITC) ka notice hai.";
+      if (/\bDRC[-\s]?01\b/i.test(txt)) return "Tax/Interest/Penalty demand ka Show Cause Notice (SCN) jaari hua hai.";
+      if (/\bDRC[-\s]?07\b/i.test(txt)) return "Demand Order summary jaari hui hai — amount aur appeal deadline check karein.";
+      if (/\bRFD[-\s]?08\b/i.test(txt)) return "GST Refund claim par Show Cause Notice aaya hai.";
+      if (/\bADT[-\s]?01\b/i.test(txt)) return "GST Audit ke liye notice aaya hai — books/records taiyar rakhein.";
+      if (/\bCMP[-\s]?05\b/i.test(txt)) return "Composition scheme eligibility par Show Cause Notice aaya hai.";
+      if (/show\s*cause|\bSCN\b/i.test(txt)) return "Show Cause Notice (SCN) aaya hai — GST Portal ke 'Notices and Orders' me reply file karein.";
+      if (/clarification/i.test(txt)) return "Department ne clarification/documents maange hain — portal par reply upload karein.";
+      if (/discrepanc/i.test(txt)) return "Return data me discrepancy mili hai — portal par details dekh kar reply karein.";
+      if (/cancellation/i.test(txt)) return "Registration cancellation se juda notice hai — turant portal check karein.";
+      if (/suspension/i.test(txt)) return "Registration suspension se juda notice hai — turant action lein.";
+      if (/hearing/i.test(txt)) return "Personal Hearing ki tareekh/notice aaya hai — date check kar ke attend karein.";
+      if (/demand/i.test(txt)) return "Tax/Penalty demand notice aaya hai — GST Portal par order/notice check karein.";
+      if (/^(closed|resolved)$/i.test(txt)) return "Yeh GST Notice Closed mark ho chuka hai.";
+      return "GST Department se notice aaya hai — GST Portal ke 'Services → User Services → View Notices and Orders' me dekhein.";
+    }
+
+    function parseNoticeDateToMs(dateStr) {
+      const s = String(dateStr || "").trim();
+      if (!s) return NaN;
+      const monMap = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+      const m1 = s.match(/^(\d{1,2})[-\/\s]([A-Za-z]{3,})[-\/\s](\d{2,4})/);
+      if (m1) {
+        const mo = monMap[m1[2].slice(0, 3).toLowerCase()];
+        if (mo !== undefined) {
+          let yr = Number(m1[3]);
+          if (yr < 100) yr += 2000;
+          return new Date(yr, mo, Number(m1[1])).getTime();
+        }
+      }
+      const m2 = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})/);
+      if (m2) {
+        let yr = Number(m2[3]);
+        if (yr < 100) yr += 2000;
+        return new Date(yr, Number(m2[2]) - 1, Number(m2[1])).getTime();
+      }
+      const t = Date.parse(s);
+      return Number.isFinite(t) ? t : NaN;
+    }
+
+    function formatNoticeAge(dateStr) {
+      const ms = parseNoticeDateToMs(dateStr);
+      if (!Number.isFinite(ms)) return "";
+      const today = new Date();
+      const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+      const diffDays = Math.round((todayStart - ms) / 86400000);
+      if (diffDays <= 0) return "Aaj aaya";
+      if (diffDays === 1) return "Kal aaya (1 din pehle)";
+      return `${diffDays} din pehle aaya`;
+    }
+
+    function normNoticeGstin(g) {
+      return String(g || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    }
+
+    function normNoticeName(n) {
+      return String(n || "").replace(/\*/g, "").trim().toUpperCase();
+    }
+
+    function findLatestNoticeLogForClient(c) {
+      if (!c || !Array.isArray(noticeLog) || !noticeLog.length) return null;
+      const cg = normNoticeGstin(c.gstin);
+      const cn = normNoticeName(c.client);
+      const cf = normNoticeName(c.firm);
+      return noticeLog.find(entry => {
+        if (!entry) return false;
+        const eg = normNoticeGstin(entry.gstin);
+        const ec = normNoticeName(entry.client);
+        if (cg.length === 15 && eg === cg) return true;
+        if (cn && ec && ec === cn) return true;
+        if (cf && cf.length >= 4 && ec && ec === cf) return true;
+        return false;
+      }) || null;
     }
 
     function formatShortNoticeBadge(c) {
@@ -1206,6 +1326,120 @@
       return d ? `${label} • ${d}` : label;
     }
 
+    function isLogEntryClosed(entry) {
+      const st = String((entry && entry.matchStatus) || "").trim().toLowerCase();
+      return st === "closed" || st === "cleared";
+    }
+
+    function getNoticeCenterItems() {
+      const active = [];
+      const closed = [];
+      const representedLogKeys = new Set();
+
+      const activeClientsList = clients.filter(c => !isInactive(c));
+      activeClientsList.forEach(c => {
+        const logHit = findLatestNoticeLogForClient(c);
+        const cleanType = String(c.noticeStatus || "").replace(/^active\s*:\s*/i, "").trim();
+        if (hasActiveNotice(c)) {
+          if (logHit) representedLogKeys.add(logHit.messageId || `row:${logHit.logRow}`);
+          active.push({
+            kind: "client",
+            sr: c.sr,
+            client: c.client,
+            firm: c.firm || "",
+            gstin: c.gstin || "",
+            mobile: c.mobile || "",
+            category: c.category || "",
+            noticeType: cleanType || (logHit && logHit.noticeType) || "GST Notice",
+            noticeDate: c.noticeDate || (logHit && logHit.noticeDate) || "-",
+            timestamp: (logHit && logHit.timestamp) || "",
+            subject: (logHit && logHit.subject) || "",
+            fromEmail: (logHit && logHit.fromEmail) || "",
+            messageId: (logHit && logHit.messageId) || "",
+            logRow: (logHit && logHit.logRow) || 0,
+            closedAt: ""
+          });
+        } else if (isClosedNotice(c)) {
+          if (logHit) representedLogKeys.add(logHit.messageId || `row:${logHit.logRow}`);
+          closed.push({
+            kind: "client",
+            sr: c.sr,
+            client: c.client,
+            firm: c.firm || "",
+            gstin: c.gstin || "",
+            mobile: c.mobile || "",
+            category: c.category || "",
+            noticeType: (logHit && logHit.noticeType) || "GST Notice",
+            noticeDate: c.noticeDate || (logHit && logHit.noticeDate) || "-",
+            timestamp: (logHit && logHit.timestamp) || "",
+            subject: (logHit && logHit.subject) || "",
+            fromEmail: (logHit && logHit.fromEmail) || "",
+            messageId: (logHit && logHit.messageId) || "",
+            logRow: (logHit && logHit.logRow) || 0,
+            closedAt: (logHit && logHit.closedAt) || ""
+          });
+        }
+      });
+
+      // Also include Notice_Log entries (e.g. Unmatched Gmail notices or historical closed logs)
+      (noticeLog || []).forEach(entry => {
+        if (!entry) return;
+        const key = entry.messageId || `row:${entry.logRow}`;
+        if (representedLogKeys.has(key)) return;
+        const stLower = String(entry.matchStatus || "").trim().toLowerCase();
+        if (stLower === "cleared") return;
+        const item = {
+          kind: "log",
+          sr: null,
+          client: entry.client || "Unmatched Gmail Notice",
+          firm: stLower === "unmatched" ? "Sheet me GSTIN match nahi hua" : (entry.tab || ""),
+          gstin: entry.gstin || "-",
+          mobile: "",
+          category: entry.tab || "",
+          noticeType: entry.noticeType || "GST Notice",
+          noticeDate: entry.noticeDate || "-",
+          timestamp: entry.timestamp || "",
+          subject: entry.subject || "",
+          fromEmail: entry.fromEmail || "",
+          messageId: entry.messageId || "",
+          logRow: entry.logRow || 0,
+          matchStatus: entry.matchStatus || "",
+          closedAt: entry.closedAt || ""
+        };
+        if (isLogEntryClosed(entry)) {
+          closed.push(item);
+        } else {
+          // Only show unmatched/pending log entries in Active (matched ones already handled via client row)
+          if (stLower === "unmatched" || !entry.client) {
+            active.push(item);
+          }
+        }
+      });
+
+      return { active, closed };
+    }
+
+    function sendNoticeClosedWhatsApp(c, noticeLabel, noticeDate) {
+      if (!c) return;
+      const raw = String(c.mobile || "").replace(/\D/g, "");
+      if (!raw || raw.length < 10) {
+        showToast(`⚠️ ${c.client} ka mobile number valid nahi hai — Notice Closed mark ho gaya!`);
+        return;
+      }
+      const ph = raw.length === 10 ? "91" + raw : raw;
+      const cleanType = String(noticeLabel || "GST Notice").replace(/^active\s*:\s*/i, "").trim();
+      const datePart = noticeDate && noticeDate !== "-" ? ` (दिनांक: ${noticeDate})` : "";
+      const firmPart = c.firm ? `\nफर्म: ${c.firm}` : "";
+      const gstPart = c.gstin ? `\nGSTIN: ${c.gstin}` : "";
+      const msg =
+        `नमस्ते ${c.client} जी,\n\n` +
+        `आपको सूचित किया जाता है कि आपका *GST Notice* (${cleanType})${datePart} का समाधान कर दिया गया है और अब यह *Closed* हो चुका है। ✅` +
+        `${firmPart}${gstPart}\n\n` +
+        `किसी भी जानकारी के लिए संपर्क करें।\nधन्यवाद!`;
+      window.open("https://wa.me/" + ph + "?text=" + encodeURIComponent(msg), "_blank", "noopener,noreferrer");
+      showToast(`💬 ${c.client} ko Closed notification bhejne ke liye WhatsApp khul gaya!`);
+    }
+
     let activeNoticeModalSr = null;
     function openNoticeModal(sr) {
       const target = clients.find(c => Number(c.sr) === Number(sr));
@@ -1213,10 +1447,66 @@
       activeNoticeModalSr = target.sr;
       const ov = document.getElementById("noticeModalOverlay");
       if (!ov) return;
-      document.getElementById("noticeModalClient").textContent = `${target.client} — ${target.firm || ""}`;
+      const logHit = findLatestNoticeLogForClient(target);
+      const activeFlag = hasActiveNotice(target);
+      const cleanStatus = String(target.noticeStatus || "").replace(/^active\s*:\s*/i, "").trim();
+      const displayType = activeFlag
+        ? (cleanStatus || (logHit && logHit.noticeType) || "Active GST Notice")
+        : ((logHit && logHit.noticeType) ? `${logHit.noticeType} (Closed)` : (target.noticeStatus || "Closed"));
+      const displayDate = target.noticeDate || (logHit && logHit.noticeDate) || "-";
+      const dateWithTime = (logHit && logHit.timestamp && displayDate !== "-" && logHit.timestamp.indexOf(displayDate) === 0)
+        ? logHit.timestamp
+        : (logHit && logHit.timestamp && displayDate === "-" ? logHit.timestamp : displayDate);
+
+      const pill = document.getElementById("noticeModalStatePill");
+      if (pill) {
+        pill.textContent = activeFlag ? "🔴 Active" : "✅ Closed";
+        pill.className = "px-2 py-0.5 rounded-full text-[10px] font-bold " +
+          (activeFlag ? "bg-rose-500 text-white" : "bg-emerald-500 text-white");
+      }
+      document.getElementById("noticeModalClient").textContent = `${target.client}${target.firm ? " — " + target.firm : ""}`;
       document.getElementById("noticeModalGstin").textContent = target.gstin || "-";
-      document.getElementById("noticeModalDate").textContent = target.noticeDate || "-";
-      document.getElementById("noticeModalStatus").textContent = target.noticeStatus || "Active Notice";
+      document.getElementById("noticeModalDate").textContent = dateWithTime;
+      const ageEl = document.getElementById("noticeModalAge");
+      if (ageEl) ageEl.textContent = formatNoticeAge(displayDate);
+      document.getElementById("noticeModalStatus").textContent = displayType;
+      const descEl = document.getElementById("noticeModalDesc");
+      if (descEl) descEl.textContent = describeNoticeType(activeFlag ? displayType : ((logHit && logHit.noticeType) || target.noticeStatus));
+
+      const subjWrap = document.getElementById("noticeModalSubjectWrap");
+      const subjEl = document.getElementById("noticeModalSubject");
+      const fromEl = document.getElementById("noticeModalFrom");
+      if (subjWrap && subjEl) {
+        if (logHit && logHit.subject) {
+          subjEl.textContent = logHit.subject;
+          if (fromEl) fromEl.textContent = logHit.fromEmail ? `From: ${logHit.fromEmail}` : "";
+          subjWrap.classList.remove("hidden");
+        } else {
+          subjWrap.classList.add("hidden");
+        }
+      }
+      const closedInfoEl = document.getElementById("noticeModalClosedInfo");
+      if (closedInfoEl) {
+        if (!activeFlag) {
+          closedInfoEl.textContent = (logHit && logHit.closedAt)
+            ? `✅ Closed on: ${logHit.closedAt}`
+            : "✅ Yeh notice Closed mark hai";
+          closedInfoEl.classList.remove("hidden");
+        } else {
+          closedInfoEl.classList.add("hidden");
+        }
+      }
+
+      const closeNoticeBtn = document.getElementById("noticeModalCloseNoticeBtn");
+      const closeNotifyBtn = document.getElementById("noticeModalCloseNotifyBtn");
+      if (closeNoticeBtn) {
+        closeNoticeBtn.textContent = activeFlag ? "✓ Mark Closed" : "✓ Already Closed";
+        closeNoticeBtn.disabled = !activeFlag;
+        closeNoticeBtn.classList.toggle("opacity-60", !activeFlag);
+      }
+      if (closeNotifyBtn) {
+        closeNotifyBtn.textContent = activeFlag ? "💬 Closed + Notify" : "💬 WhatsApp Notify";
+      }
       ov.classList.remove("hidden");
     }
 
@@ -1226,14 +1516,235 @@
       activeNoticeModalSr = null;
     }
 
-    async function setClientNoticeStatus(sr, nextStatus, nextDate) {
+    let noticeCenterActiveTab = "active";
+    function isNoticeCenterOpen() {
+      const ov = document.getElementById("noticeCenterModalOverlay");
+      return Boolean(ov && !ov.classList.contains("hidden"));
+    }
+
+    function openNoticeCenterModal(tabName) {
+      if (tabName === "active" || tabName === "closed") noticeCenterActiveTab = tabName;
+      const ov = document.getElementById("noticeCenterModalOverlay");
+      if (!ov) return;
+      renderNoticeCenterModal();
+      ov.classList.remove("hidden");
+    }
+
+    function closeNoticeCenterModal() {
+      const ov = document.getElementById("noticeCenterModalOverlay");
+      if (ov) ov.classList.add("hidden");
+    }
+
+    function renderNoticeCenterModal() {
+      const listEl = document.getElementById("noticeCenterList");
+      if (!listEl) return;
+      const { active, closed } = getNoticeCenterItems();
+
+      const acEl = document.getElementById("ncActiveCount");
+      const ccEl = document.getElementById("ncClosedCount");
+      if (acEl) acEl.textContent = active.length;
+      if (ccEl) ccEl.textContent = closed.length;
+
+      const tabA = document.getElementById("noticeCenterTabActive");
+      const tabC = document.getElementById("noticeCenterTabClosed");
+      if (tabA) {
+        tabA.className = noticeCenterActiveTab === "active"
+          ? "px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-700 text-white shadow-2xs transition"
+          : "px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition";
+      }
+      if (tabC) {
+        tabC.className = noticeCenterActiveTab === "closed"
+          ? "px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 text-white shadow-2xs transition"
+          : "px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition";
+      }
+
+      const items = noticeCenterActiveTab === "closed" ? closed : active;
+      if (!items.length) {
+        listEl.innerHTML = noticeCenterActiveTab === "active"
+          ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
+               <div class="text-3xl">🎉</div>
+               <div class="font-bold text-slate-800 text-sm">Abhi koi Active GST Notice nahi hai!</div>
+               <div class="text-[11px] text-slate-500">Naya notice aate hi yahan dikhega. Fresh check karne ke liye upar <b>🔄 Sync</b> dabayein.</div>
+             </div>`
+          : `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
+               <div class="text-3xl">📋</div>
+               <div class="font-bold text-slate-800 text-sm">Abhi koi Closed Notice record nahi hai.</div>
+             </div>`;
+        return;
+      }
+
+      listEl.innerHTML = items.map((it, idx) => {
+        const isClosedTab = noticeCenterActiveTab === "closed";
+        const isLogOnly = it.kind === "log";
+        const ageTxt = formatNoticeAge(it.noticeDate);
+        const dateDisplay = (it.timestamp && it.noticeDate !== "-" && it.timestamp.indexOf(it.noticeDate) === 0)
+          ? it.timestamp
+          : (it.noticeDate !== "-" ? it.noticeDate : (it.timestamp || "-"));
+        const desc = describeNoticeType(it.noticeType);
+        const badgeHtml = isClosedTab
+          ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">✅ Closed</span>`
+          : (isLogOnly
+            ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">⚠️ Unmatched Email</span>`
+            : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">🔴 Active Notice</span>`);
+
+        return `
+          <div class="bg-white rounded-xl border ${isClosedTab ? "border-emerald-200/80" : "border-purple-200"} shadow-2xs p-3.5 space-y-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-extrabold text-slate-900 text-xs sm:text-sm">${escapeNoticeHtml(it.client)}</span>
+                  ${badgeHtml}
+                </div>
+                <div class="text-[11px] text-indigo-700 font-medium mt-0.5">${escapeNoticeHtml(it.firm || "-")}</div>
+                <div class="text-[10.5px] font-mono text-slate-500 mt-0.5">GSTIN: <b class="text-slate-700">${escapeNoticeHtml(it.gstin || "-")}</b></div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="text-[10px] font-semibold text-slate-400 uppercase">📅 Kab Aaya</div>
+                <div class="font-mono font-bold text-purple-800 text-[11px]">${escapeNoticeHtml(dateDisplay)}</div>
+                ${ageTxt ? `<div class="text-[10px] text-slate-500">${escapeNoticeHtml(ageTxt)}</div>` : ""}
+              </div>
+            </div>
+
+            <div class="bg-purple-50/80 rounded-lg p-2.5 border border-purple-100 space-y-1">
+              <div class="text-[10px] font-bold text-purple-700 uppercase">📌 Kis Chij Ki Notice Hai</div>
+              <div class="font-bold text-purple-950 text-xs">${escapeNoticeHtml(it.noticeType)}</div>
+              <div class="text-[11px] text-slate-700 leading-snug">${escapeNoticeHtml(desc)}</div>
+              ${it.subject ? `<div class="text-[10.5px] text-slate-600 pt-1 border-t border-purple-200/60 break-words"><b>Subject:</b> ${escapeNoticeHtml(it.subject)}</div>` : ""}
+              ${it.closedAt ? `<div class="text-[10.5px] font-semibold text-emerald-700 pt-0.5">✅ Closed: ${escapeNoticeHtml(it.closedAt)}</div>` : ""}
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${!isClosedTab ? `
+                  <button type="button" data-nc-action="close" data-nc-idx="${idx}" class="nc-action-btn px-3 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-2xs">✓ Mark Closed</button>
+                  ${!isLogOnly ? `<button type="button" data-nc-action="closeNotify" data-nc-idx="${idx}" class="nc-action-btn px-3 py-1.5 rounded-lg text-[11px] font-bold bg-teal-600 text-white hover:bg-teal-700 transition shadow-2xs">💬 Closed + Notify</button>` : ""}
+                ` : `
+                  ${!isLogOnly ? `<button type="button" data-nc-action="notifyOnly" data-nc-idx="${idx}" class="nc-action-btn px-3 py-1.5 rounded-lg text-[11px] font-bold bg-teal-600 text-white hover:bg-teal-700 transition shadow-2xs">💬 WhatsApp Notify</button>` : ""}
+                `}
+              </div>
+              <div class="flex items-center gap-1.5">
+                ${!isLogOnly ? `<button type="button" data-nc-action="portal" data-nc-idx="${idx}" class="nc-action-btn px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition">🌐 Portal</button>` : ""}
+                ${!isClosedTab ? `<button type="button" data-nc-action="clear" data-nc-idx="${idx}" class="nc-action-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">✕ Clear</button>` : ""}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      listEl.querySelectorAll(".nc-action-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const action = btn.getAttribute("data-nc-action");
+          const idx = parseInt(btn.getAttribute("data-nc-idx"), 10);
+          const item = items[idx];
+          if (!item) return;
+          if (action === "portal" && item.sr != null) {
+            closeNoticeCenterModal();
+            triggerGstLogin(item.sr);
+            return;
+          }
+          if (action === "notifyOnly" && item.sr != null) {
+            const c = clients.find(x => Number(x.sr) === Number(item.sr));
+            sendNoticeClosedWhatsApp(c, item.noticeType, item.noticeDate);
+            return;
+          }
+          if (item.kind === "log") {
+            closeNoticeLogEntry(item, action === "clear" ? "" : "Closed");
+            return;
+          }
+          if (action === "close") {
+            setClientNoticeStatus(item.sr, "Closed", undefined, { messageId: item.messageId, logRow: item.logRow, noticeType: item.noticeType });
+          } else if (action === "closeNotify") {
+            setClientNoticeStatus(item.sr, "Closed", undefined, { notifyWhatsApp: true, messageId: item.messageId, logRow: item.logRow, noticeType: item.noticeType });
+          } else if (action === "clear") {
+            setClientNoticeStatus(item.sr, "", "", { messageId: item.messageId, logRow: item.logRow });
+          }
+        });
+      });
+    }
+
+    async function closeNoticeLogEntry(entry, nextStatus) {
+      if (!entry) return;
+      const isClosed = /^closed$/i.test(String(nextStatus || ""));
+      const label = isClosed ? "Closed" : "Cleared";
+      const nowStamp = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-") +
+        " " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+      const idx = (noticeLog || []).findIndex(x =>
+        (entry.messageId && x.messageId === entry.messageId) ||
+        (entry.logRow && Number(x.logRow) === Number(entry.logRow))
+      );
+      if (idx > -1) {
+        noticeLog[idx].matchStatus = label;
+        noticeLog[idx].closedAt = nowStamp;
+        saveNoticeLog();
+      }
+      renderApp();
+      if (isNoticeCenterOpen()) renderNoticeCenterModal();
+      if (scriptUrl) {
+        try {
+          const res = await fetch(scriptUrl, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(withSyncSecret({
+              action: "updateNoticeStatus",
+              logOnly: true,
+              messageId: entry.messageId || "",
+              logRow: entry.logRow || 0,
+              noticeStatus: isClosed ? "Closed" : ""
+            }))
+          });
+          const data = await res.json().catch(() => ({}));
+          if (data && data.status === "ok") {
+            showToast(isClosed ? "✅ Notice Closed mark ho gaya aur Sheet update ho gayi!" : "✅ Notice Clear ho gaya!");
+            return;
+          }
+        } catch (e) {}
+      }
+      showToast(isClosed ? "✅ Notice Closed (local saved)" : "✅ Notice cleared");
+    }
+
+    async function setClientNoticeStatus(sr, nextStatus, nextDate, opts) {
       const target = clients.find(c => Number(c.sr) === Number(sr));
       if (!target) return;
+      const options = opts || {};
+      const prevNoticeLabel = options.noticeType || String(target.noticeStatus || "").replace(/^active\s*:\s*/i, "").trim();
+      const prevNoticeDate = target.noticeDate || "";
+      const logHit = findLatestNoticeLogForClient(target);
+      const msgId = options.messageId || (logHit && logHit.messageId) || "";
+      const logRow = options.logRow || (logHit && logHit.logRow) || 0;
+
       target.noticeStatus = String(nextStatus || "");
       if (nextDate !== undefined) target.noticeDate = String(nextDate || "");
       saveClients();
+
+      // Update local noticeLog copy optimistically so Notice Center reflects Closed right away
+      const isClosed = /^closed$/i.test(String(nextStatus || ""));
+      const logLabel = isClosed ? "Closed" : (nextStatus ? String(nextStatus) : "Cleared");
+      const nowStamp = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-") +
+        " " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+      const cg = normNoticeGstin(target.gstin);
+      const cn = normNoticeName(target.client);
+      let logTouched = false;
+      (noticeLog || []).forEach(entry => {
+        if (!entry) return;
+        const hit = (msgId && entry.messageId === msgId) ||
+          (logRow && Number(entry.logRow) === Number(logRow)) ||
+          (!isLogEntryClosed(entry) && ((cg.length === 15 && normNoticeGstin(entry.gstin) === cg) || (cn && normNoticeName(entry.client) === cn)));
+        if (hit) {
+          entry.matchStatus = logLabel;
+          entry.closedAt = nowStamp;
+          logTouched = true;
+        }
+      });
+      if (logTouched) saveNoticeLog();
+
       closeNoticeModal();
       renderApp();
+      if (isNoticeCenterOpen()) renderNoticeCenterModal();
+
+      if (options.notifyWhatsApp) {
+        sendNoticeClosedWhatsApp(target, prevNoticeLabel || (logHit && logHit.noticeType) || "GST Notice", prevNoticeDate || (logHit && logHit.noticeDate) || "");
+      }
+
       if (scriptUrl) {
         try {
           const res = await fetch(scriptUrl, {
@@ -1245,17 +1756,23 @@
               client: target.client,
               gstin: target.gstin,
               noticeStatus: target.noticeStatus,
-              noticeDate: target.noticeDate
+              noticeDate: target.noticeDate,
+              messageId: msgId,
+              logRow: logRow
             }))
           });
           const data = await res.json().catch(() => ({}));
           if (data && data.status === "ok") {
-            showToast(nextStatus === "Closed" ? `✅ ${target.client} ka Notice Closed mark ho gaya!` : `✅ ${target.client} ka Notice clear ho gaya!`);
+            if (!options.notifyWhatsApp) {
+              showToast(isClosed ? `✅ ${target.client} ka Notice Closed mark ho gaya (Sheet synced)!` : `✅ ${target.client} ka Notice clear ho gaya!`);
+            }
             return;
           }
         } catch (e) {}
       }
-      showToast(nextStatus === "Closed" ? `✅ ${target.client} Notice Closed (local saved)` : `✅ ${target.client} Notice cleared`);
+      if (!options.notifyWhatsApp) {
+        showToast(isClosed ? `✅ ${target.client} Notice Closed (local saved)` : `✅ ${target.client} Notice cleared`);
+      }
     }
 
     (function wireNoticeModal() {
@@ -1264,6 +1781,7 @@
       const portalBtn = document.getElementById("noticeModalPortalBtn");
       const clearBtn = document.getElementById("noticeModalClearBtn");
       const closedBtn = document.getElementById("noticeModalCloseNoticeBtn");
+      const closeNotifyBtn = document.getElementById("noticeModalCloseNotifyBtn");
       if (closeBtn) closeBtn.addEventListener("click", closeNoticeModal);
       if (ov) ov.addEventListener("click", ev => { if (ev.target === ov) closeNoticeModal(); });
       if (portalBtn) portalBtn.addEventListener("click", () => {
@@ -1276,6 +1794,43 @@
       });
       if (closedBtn) closedBtn.addEventListener("click", () => {
         if (activeNoticeModalSr != null) setClientNoticeStatus(activeNoticeModalSr, "Closed");
+      });
+      if (closeNotifyBtn) closeNotifyBtn.addEventListener("click", () => {
+        if (activeNoticeModalSr == null) return;
+        const target = clients.find(c => Number(c.sr) === Number(activeNoticeModalSr));
+        if (!target) return;
+        if (hasActiveNotice(target)) {
+          setClientNoticeStatus(activeNoticeModalSr, "Closed", undefined, { notifyWhatsApp: true });
+        } else {
+          const logHit = findLatestNoticeLogForClient(target);
+          closeNoticeModal();
+          sendNoticeClosedWhatsApp(target, (logHit && logHit.noticeType) || "GST Notice", target.noticeDate || (logHit && logHit.noticeDate) || "");
+        }
+      });
+
+      // Notice Center Modal wiring (Client Page Bell Icon popup)
+      const ncOv = document.getElementById("noticeCenterModalOverlay");
+      const ncClose = document.getElementById("closeNoticeCenterBtn");
+      const ncTabA = document.getElementById("noticeCenterTabActive");
+      const ncTabC = document.getElementById("noticeCenterTabClosed");
+      const ncSync = document.getElementById("noticeCenterSyncBtn");
+      const ncFilter = document.getElementById("noticeCenterFilterTableBtn");
+      if (ncClose) ncClose.addEventListener("click", closeNoticeCenterModal);
+      if (ncOv) ncOv.addEventListener("click", ev => { if (ev.target === ncOv) closeNoticeCenterModal(); });
+      if (ncTabA) ncTabA.addEventListener("click", () => { noticeCenterActiveTab = "active"; renderNoticeCenterModal(); });
+      if (ncTabC) ncTabC.addEventListener("click", () => { noticeCenterActiveTab = "closed"; renderNoticeCenterModal(); });
+      if (ncSync) ncSync.addEventListener("click", async () => {
+        showToast("🔄 Sheet se fresh notices sync ho rahe hain...");
+        await syncFromGoogleSheet(false, true);
+        renderNoticeCenterModal();
+        showToast("✅ Notices update ho gaye!");
+      });
+      if (ncFilter) ncFilter.addEventListener("click", () => {
+        showInactive = false;
+        activeStatusFilter = activeStatusFilter === "NOTICE" ? "ALL" : "NOTICE";
+        closeNoticeCenterModal();
+        renderApp();
+        showToast(activeStatusFilter === "NOTICE" ? "🔔 Table me sirf Active Notices wale clients" : "📋 Sabhi clients");
       });
     })();
 
@@ -1353,10 +1908,16 @@
       document.getElementById("dueYellowCount").textContent = tabFiltered.filter(c => !isApneFreeClient(c) && c.dueMon === 1).length;
       document.getElementById("dueGreenCount").textContent = tabFiltered.filter(c => isApneFreeClient(c) || c.dueMon === 0).length;
 
-      // Quick filter counts (Has Notices / ROV Balance)
+      // Quick filter counts (Notices Center active count / ROV Balance)
       const noticeCountEl = document.getElementById("quickNoticeCount");
       const rovCountEl = document.getElementById("quickRovCount");
-      if (noticeCountEl) noticeCountEl.textContent = tabFiltered.filter(c => hasActiveNotice(c)).length;
+      const totalActiveNotices = getNoticeCenterItems().active.length;
+      if (noticeCountEl) {
+        noticeCountEl.textContent = totalActiveNotices;
+        noticeCountEl.className = totalActiveNotices > 0
+          ? "inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold bg-rose-600 text-white animate-pulse"
+          : "inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold bg-purple-600 text-white";
+      }
       if (rovCountEl) rovCountEl.textContent = tabFiltered.filter(c => Number(c.rov || 0) > 0).length;
 
       document.querySelectorAll(".status-quick-btn").forEach(b => {
@@ -1393,8 +1954,10 @@
         }
 
         const noticeBadge = hasActiveNotice(c)
-          ? `<div class="mt-1"><button type="button" data-notice-sr="${c.sr}" title="${String(c.noticeStatus || '').replace(/"/g, '&quot;')} (${String(c.noticeDate || '')})" class="notice-badge-btn inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300 hover:bg-purple-200 cursor-pointer transition">🔔 ${formatShortNoticeBadge(c).replace(/</g, '&lt;')}</button></div>`
-          : "";
+          ? `<div class="mt-1"><button type="button" data-notice-sr="${c.sr}" title="${escapeNoticeHtml(c.noticeStatus || '')} (${escapeNoticeHtml(c.noticeDate || '')}) — click karke details dekhein ya Closed karein" class="notice-badge-btn inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300 hover:bg-purple-200 cursor-pointer transition">🔔 ${escapeNoticeHtml(formatShortNoticeBadge(c))}</button></div>`
+          : (isClosedNotice(c)
+            ? `<div class="mt-1"><button type="button" data-notice-sr="${c.sr}" title="Notice Closed (${escapeNoticeHtml(c.noticeDate || '')}) — click karke details dekhein ya client ko WhatsApp notify karein" class="notice-badge-btn inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer transition">✅ Notice Closed${c.noticeDate ? " • " + escapeNoticeHtml(String(c.noticeDate).replace(/-20\d\d$/, "")) : ""}</button></div>`
+            : "");
 
         const statusBtn = c.filed
           ? `<button type="button" data-sr="${c.sr}" class="toggle-status-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition"><span>✓ Filed</span></button>`
@@ -2343,15 +2906,18 @@
       activeRefFilter = e.target.value;
       renderApp();
     });
-    // Quick status filter buttons (Has Notices / ROV Balance)
+    // Quick status filter buttons (Bell Notice Center / ROV Balance)
     document.querySelectorAll(".status-quick-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         showInactive = false;
         const v = btn.getAttribute("data-quick");
+        if (v === "NOTICE") {
+          openNoticeCenterModal("active");
+          return;
+        }
         activeStatusFilter = activeStatusFilter === v ? "ALL" : v;
         renderApp();
-        if (activeStatusFilter === "NOTICE") showToast("🔔 Sirf Has Notices clients");
-        else if (activeStatusFilter === "ROV") showToast("💵 Sirf ROV Balance wale clients");
+        if (activeStatusFilter === "ROV") showToast("💵 Sirf ROV Balance wale clients");
         else showToast("📋 Sabhi clients");
       });
     });
@@ -2442,24 +3008,49 @@
       }
     });
 
-    document.getElementById("copyAppsScriptBtn").addEventListener("click", () => {
-      const code = document.getElementById("appsScriptCodeBlock").textContent;
+    async function copyTextSafe(text) {
+      const str = String(text || "");
+      let nativeCopied = false;
+      try {
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cloudgst) {
+          window.webkit.messageHandlers.cloudgst.postMessage({ cmd: "copyText", text: str });
+          nativeCopied = true;
+        }
+      } catch (e) {}
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(str);
+          return true;
+        }
+      } catch (e) {}
       try {
         const ta = document.createElement("textarea");
-        ta.value = code;
+        ta.value = str;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        ta.style.left = "-9999px";
         document.body.appendChild(ta);
+        ta.focus();
         ta.select();
-        document.execCommand("copy");
+        try { ta.setSelectionRange(0, str.length); } catch (e) {}
+        const ok = document.execCommand("copy");
         document.body.removeChild(ta);
-        showToast("AppSync.gs code copy ho gaya!");
+        return Boolean(ok || nativeCopied);
       } catch (e) {
-        showToast("Code copy fail hua");
+        return nativeCopied;
       }
+    }
+
+    document.getElementById("copyAppsScriptBtn").addEventListener("click", async () => {
+      const code = document.getElementById("appsScriptCodeBlock").textContent;
+      const ok = await copyTextSafe(code);
+      showToast(ok ? "✅ AppSync.gs code copy ho gaya!" : "Code copy fail hua");
     });
 
     const copyGmailBtn = document.getElementById("copyGmailNoticeScriptBtn");
     if (copyGmailBtn) {
-      copyGmailBtn.addEventListener("click", () => {
+      copyGmailBtn.addEventListener("click", async () => {
         const block = document.getElementById("gmailNoticeScriptCodeBlock");
         let code = block ? block.textContent : "";
         if (!code || code.includes("__GMAIL_NOTICE_SCANNER_CODE_BLOCK__")) {
@@ -2467,22 +3058,17 @@
           return;
         }
         const curUrl = (document.getElementById("scriptUrlInput") ? document.getElementById("scriptUrlInput").value.trim() : "") || scriptUrl || "";
-        const curSec = (typeof syncSecret === "string" ? syncSecret : "") || (document.getElementById("syncSecretInput") ? document.getElementById("syncSecretInput").value.trim() : "");
+        const curSec = getSyncSecret() || (document.getElementById("syncSecretInput") ? document.getElementById("syncSecretInput").value.trim() : "");
         if (curUrl) {
           code = code.replace(/var CLOUDGST_WEBAPP_URL = '[^']*';/, `var CLOUDGST_WEBAPP_URL = '${curUrl.replace(/'/g, "\\'")}';`);
         }
         if (curSec) {
           code = code.replace(/var CLOUDGST_SYNC_SECRET = '[^']*';/, `var CLOUDGST_SYNC_SECRET = '${curSec.replace(/'/g, "\\'")}';`);
         }
-        try {
-          const ta = document.createElement("textarea");
-          ta.value = code;
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand("copy");
-          document.body.removeChild(ta);
+        const ok = await copyTextSafe(code);
+        if (ok) {
           showToast(curUrl ? "✅ Gmail Notice Scanner code (URL pre-filled!) copy ho gaya!" : "✅ Gmail Notice Scanner code copy ho gaya (URL paste kar lein)");
-        } catch (e) {
+        } else {
           showToast("Code copy fail hua");
         }
       });

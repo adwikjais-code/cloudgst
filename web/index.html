@@ -219,8 +219,9 @@
           <option value="OTHER">Other References</option>
         </select>
 
-        <button id="filterNoticesBtn" type="button" data-quick="NOTICE" class="status-quick-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200/80 hover:bg-purple-100 transition">
-          🔔 Has Notices (<span id="quickNoticeCount">0</span>)
+        <button id="filterNoticesBtn" type="button" data-quick="NOTICE" title="Bell click karein — sabhi GST Notices dekhein, kab aayi thi aur turant Closed mark karein" class="status-quick-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100 transition">
+          <span>🔔 Notices</span>
+          <span id="quickNoticeCount" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold bg-purple-600 text-white">0</span>
         </button>
         <button id="filterRovBtn" type="button" data-quick="ROV" class="status-quick-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 hover:bg-emerald-100 transition">
           💵 ROV Balance (<span id="quickRovCount">0</span>)
@@ -2998,38 +2999,79 @@
     </div>
   </div>
 
-  <!-- GST Notice Detail & Quick Action Modal -->
+  <!-- GST Notice Detail & Quick Action Modal (Single Client) -->
   <div id="noticeModalOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl border border-purple-200 w-full max-w-md overflow-hidden">
-      <div class="px-5 py-3.5 bg-purple-900 text-white flex items-center justify-between">
-        <div>
-          <h3 class="text-sm font-bold">🔔 GST Notice Alert</h3>
-          <p id="noticeModalClient" class="text-xs text-purple-200 mt-0.5"></p>
+      <div class="px-5 py-3.5 bg-purple-900 text-white flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h3 class="text-sm font-bold">🔔 GST Notice Details</h3>
+            <span id="noticeModalStatePill" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">Active</span>
+          </div>
+          <p id="noticeModalClient" class="text-xs text-purple-200 mt-0.5 truncate"></p>
         </div>
         <button id="closeNoticeModalBtn" type="button" class="text-purple-200 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
       </div>
-      <div class="p-5 space-y-3 text-xs">
+      <div class="p-5 space-y-3 text-xs max-h-[80vh] overflow-y-auto">
         <div class="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-3 border border-slate-200">
           <div>
             <div class="text-[10px] font-semibold text-slate-400 uppercase">GSTIN</div>
-            <div id="noticeModalGstin" class="font-mono font-bold text-slate-800 mt-0.5">-</div>
+            <div id="noticeModalGstin" class="font-mono font-bold text-slate-800 mt-0.5 break-all">-</div>
           </div>
           <div>
-            <div class="text-[10px] font-semibold text-slate-400 uppercase">Notice Date</div>
+            <div class="text-[10px] font-semibold text-slate-400 uppercase">📅 Kab Aaya Tha</div>
             <div id="noticeModalDate" class="font-mono font-bold text-purple-700 mt-0.5">-</div>
+            <div id="noticeModalAge" class="text-[10px] text-slate-500 mt-0.5"></div>
           </div>
         </div>
-        <div class="bg-purple-50 rounded-xl p-3 border border-purple-200">
-          <div class="text-[10px] font-semibold text-purple-600 uppercase">Notice Details</div>
-          <div id="noticeModalStatus" class="font-bold text-purple-950 text-sm mt-1 break-words">-</div>
+        <div class="bg-purple-50 rounded-xl p-3.5 border border-purple-200 space-y-1.5">
+          <div class="text-[10px] font-bold text-purple-700 uppercase">📌 Kis Chij Ki Notice Hai</div>
+          <div id="noticeModalStatus" class="font-extrabold text-purple-950 text-sm break-words">-</div>
+          <div id="noticeModalDesc" class="text-[11px] text-purple-900/90 leading-relaxed"></div>
+          <div id="noticeModalSubjectWrap" class="hidden pt-2 mt-1.5 border-t border-purple-200/80">
+            <div class="text-[10px] font-semibold text-slate-500 uppercase">Email Subject</div>
+            <div id="noticeModalSubject" class="text-[11px] font-medium text-slate-800 mt-0.5 break-words"></div>
+            <div id="noticeModalFrom" class="text-[10px] text-slate-400 mt-0.5 break-all"></div>
+          </div>
+          <div id="noticeModalClosedInfo" class="hidden pt-1.5 text-[11px] font-semibold text-emerald-700"></div>
         </div>
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
-          <button id="noticeModalPortalBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">🌐 Portal Login</button>
-          <div class="flex items-center gap-2">
+        <div class="space-y-2 pt-2 border-t border-slate-200">
+          <div class="grid grid-cols-2 gap-2">
+            <button id="noticeModalCloseNoticeBtn" type="button" class="px-3 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-xs">✓ Mark Closed</button>
+            <button id="noticeModalCloseNotifyBtn" type="button" class="px-3 py-2.5 rounded-xl text-xs font-bold bg-teal-600 text-white hover:bg-teal-700 transition shadow-xs">💬 Closed + Notify</button>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <button id="noticeModalPortalBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">🌐 Portal Login</button>
             <button id="noticeModalClearBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">✕ Clear</button>
-            <button id="noticeModalCloseNoticeBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition">✓ Mark Closed</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GST Notice Center Modal (Client Page Bell Icon Popup) -->
+  <div id="noticeCenterModalOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-purple-200 w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 bg-purple-900 text-white flex items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <h3 class="text-sm sm:text-base font-bold">🔔 GST Notice Center</h3>
+          <p id="noticeCenterSubtitle" class="text-[11px] text-purple-200 mt-0.5">Kis chij ki notice hai, kab aayi thi &amp; 1-tap Closed / Notify</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="noticeCenterSyncBtn" type="button" title="Google Sheet se fresh notices layein" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-purple-800 hover:bg-purple-700 text-purple-100 border border-purple-700 transition">🔄 Sync</button>
+          <button id="noticeCenterFilterTableBtn" type="button" title="Main table me sirf notice wale clients dikhayein" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-purple-800 hover:bg-purple-700 text-purple-100 border border-purple-700 transition">🔍 Table Filter</button>
+          <button id="closeNoticeCenterBtn" type="button" class="text-purple-200 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
+        </div>
+      </div>
+      <div class="px-5 py-2.5 bg-purple-50/70 border-b border-purple-100 flex items-center gap-2 shrink-0">
+        <button id="noticeCenterTabActive" type="button" data-nc-tab="active" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-700 text-white shadow-2xs transition">
+          🔴 Active (<span id="ncActiveCount">0</span>)
+        </button>
+        <button id="noticeCenterTabClosed" type="button" data-nc-tab="closed" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition">
+          ✅ Closed (<span id="ncClosedCount">0</span>)
+        </button>
+      </div>
+      <div id="noticeCenterList" class="p-4 space-y-3 overflow-y-auto flex-1 bg-slate-50/60 text-xs">
       </div>
     </div>
   </div>

@@ -306,8 +306,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 108, "versionCode must be >= 108 to upgrade cleanly over v6.3.18 (107)");
-  assert.match(gradle, /versionName\s+'6\.3\.19'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 109, "versionCode must be >= 109 to upgrade cleanly over v6.3.19 (108)");
+  assert.match(gradle, /versionName\s+'6\.3\.20'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -558,4 +558,36 @@ test("Gmail Notice Scanner (v6.3.19): classifies real GST notices, extracts GSTI
   assert.match(appSyncSrc, /Notice_Log/, "APPS_SCRIPT_AppSync.gs must keep Notice_Log for deduplication");
   const builtIndex = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
   assert.match(builtIndex, /scanGmailForGstNotices/, "Built index.html must embed APPS_SCRIPT_GmailNoticeScanner.gs");
+});
+
+test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, Notice_Log sync, 1-tap Closed + WhatsApp Notify & iPad clipboard", () => {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const trackerJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+  const appSyncSrc = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_AppSync.gs"), "utf8");
+  const iosMain = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "MainViewController.swift"), "utf8");
+  const builtIndex = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
+
+  for (const id of [
+    "filterNoticesBtn", "noticeCenterModalOverlay", "noticeCenterList",
+    "noticeCenterTabActive", "noticeCenterTabClosed", "noticeCenterSyncBtn",
+    "noticeModalStatePill", "noticeModalDesc", "noticeModalAge",
+    "noticeModalSubjectWrap", "noticeModalCloseNoticeBtn", "noticeModalCloseNotifyBtn"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
+    assert.ok(builtIndex.includes(`id="${id}"`), `built index.html must include #${id}`);
+  }
+
+  for (const sym of [
+    "describeNoticeType", "formatNoticeAge", "findLatestNoticeLogForClient",
+    "getNoticeCenterItems", "openNoticeCenterModal", "renderNoticeCenterModal",
+    "closeNoticeLogEntry", "sendNoticeClosedWhatsApp", "copyTextSafe"
+  ]) {
+    assert.ok(trackerJs.includes(sym), `tracker-and-sync.js must define ${sym}`);
+  }
+
+  assert.match(appSyncSrc, /function readNoticeLog_\(/, "APPS_SCRIPT_AppSync.gs must read Notice_Log in doGet");
+  assert.match(appSyncSrc, /noticeLog:\s*noticeLog/, "doGet must return noticeLog array");
+  assert.match(appSyncSrc, /Closed_At/, "Notice_Log must track Closed_At timestamp");
+  assert.match(appSyncSrc, /data\.logOnly/, "updateNoticeStatus must support closing unmatched Notice_Log entries");
+  assert.match(iosMain, /case "copyText":[\s\S]*UIPasteboard\.general\.string/, "iOS MainViewController must bridge copyText to UIPasteboard");
 });
