@@ -157,6 +157,7 @@
         if (val.startsWith("enc:")) return { ok: false, reason: "encrypted", pw: "" };
         return { ok: !!val, reason: val ? "ok" : "empty", pw: val };
       }
+      window.gpResolvePassword = gpResolvePassword;
 
       // ===== Bridge health / auto-retry (v5.9.14) =====
       // Net error par (Load failed / Failed to fetch) hi retry — HTTP error/CORS par nahi, warna bekar spam hoga.
