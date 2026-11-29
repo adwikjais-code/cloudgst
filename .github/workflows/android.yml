@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.22
+  RELEASE_TAG: android-v6.3.23
 
 jobs:
   build:
@@ -111,25 +111,25 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.22)
+          ## CloudGST Android APK (v6.3.23)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.22.apk** download karein.
+          1. Neeche **CloudGST-v6.3.23.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Full-App Audit Fixes (v6.3.22):
-          - ✅ **`💬 Closed + Notify` Sheet Sync Reliability:** WhatsApp khulne se pehle hi `keepalive: true` ke saath Sheet update fire hota hai.
-          - ✅ **Multi-Notice Close & `SYNC_SECRET` Compatibility:** Sabhi open `Notice_Log` entries clean close + Gmail Scanner `syncSecret` support.
+          Second-Pass Deep Audit Fixes (v6.3.23):
+          - ✅ **Android Master Etsy Open Fix:** `openEtsyMasterCurrentMonth` ab native WebView me blank window nahi kholta — app screen kabhi blank nahi hogi aur Google Sheet seedha khulegi!
+          - ✅ **Active Notice Protection + Gmail 9 KB Quota Guard:** Stale Filed/Fee updates Active GST Notice ko overwrite nahi karenge.
           EOF
-          cp CloudGST.apk CloudGST-v6.3.22.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_22.zip" app)
-          ls -lh "CloudGST-v6.3.22.apk" "CloudGST_web_v6_3_22.zip"
+          cp CloudGST.apk CloudGST-v6.3.23.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_23.zip" app)
+          ls -lh "CloudGST-v6.3.23.apk" "CloudGST_web_v6_3_23.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.22.apk" "CloudGST.apk" "CloudGST_web_v6_3_22.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.23.apk" "CloudGST.apk" "CloudGST_web_v6_3_23.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.22 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.23 (APK + Web Bundle)" \
             --notes-file notes.md

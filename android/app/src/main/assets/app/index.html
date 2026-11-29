@@ -5,9 +5,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GST Client &amp; Filing Tracker</title>
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.22" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.3.22" />
-  <script src="vendor/pdf.min.js?v=6.3.22"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.23" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.3.23" />
+  <script src="vendor/pdf.min.js?v=6.3.23"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -5448,8 +5448,15 @@ function handleSyncAction(ss, data) {
 
         ensureDueMonFormula(sheet, rowNum, cols);
 
-        sheet.getRange(rowNum, cols.noticeStatus).setValue(data.noticeStatus || '');
-        sheet.getRange(rowNum, cols.noticeDate).setValue(data.noticeDate || '');
+        var curSheetNotice = String(sheet.getRange(rowNum, cols.noticeStatus).getDisplayValue() || '').trim();
+        var incomingNotice = String(data.noticeStatus || '').trim();
+        var curIsActive = Boolean(curSheetNotice) &amp;&amp; !/^(closed|resolved|done|nil|none|no|-|cleared)$/i.test(curSheetNotice);
+        if (incomingNotice || data.explicitNoticeEdit === true || !curIsActive) {
+          sheet.getRange(rowNum, cols.noticeStatus).setValue(incomingNotice);
+          var uNDateCell = sheet.getRange(rowNum, cols.noticeDate);
+          uNDateCell.setNumberFormat('@');
+          uNDateCell.setValue(data.noticeDate || '');
+        }
 
         ensureRovColumn(sheet, cols);
         if (cols.rov &gt; 0) {
@@ -6140,7 +6147,8 @@ function getProcessedIds_() {
 }
 
 function saveProcessedIds_(arr) {
-  var trimmed = arr.slice(-500);
+  // Keep &lt;= 350 IDs (~6.6 KB JSON) so PropertiesService never hits its 9 KB per-property limit
+  var trimmed = arr.slice(-350);
   PropertiesService.getScriptProperties().setProperty('CG_PROCESSED_MSG_IDS', JSON.stringify(trimmed));
 }
 
@@ -6525,15 +6533,15 @@ function removeNoticeTrigger() {
   </div>
 
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/jna-pdf.js?v=6.3.22"></script>
-  <script src="js/initial-data.js?v=6.3.22"></script>
-  <script src="js/tracker-and-sync.js?v=6.3.22"></script>
-  <script src="js/etsy-parser.js?v=6.3.22"></script>
-  <script src="js/fee-module.js?v=6.3.22"></script>
-  <script src="js/json-generator.js?v=6.3.22"></script>
-  <script src="js/master-etsy.js?v=6.3.22"></script>
-  <script src="js/ui-helpers.js?v=6.3.22"></script>
-  <script src="js/gstr2b-parser.js?v=6.3.22"></script>
-  <script src="js/portal-module.js?v=6.3.22"></script>
+  <script src="js/jna-pdf.js?v=6.3.23"></script>
+  <script src="js/initial-data.js?v=6.3.23"></script>
+  <script src="js/tracker-and-sync.js?v=6.3.23"></script>
+  <script src="js/etsy-parser.js?v=6.3.23"></script>
+  <script src="js/fee-module.js?v=6.3.23"></script>
+  <script src="js/json-generator.js?v=6.3.23"></script>
+  <script src="js/master-etsy.js?v=6.3.23"></script>
+  <script src="js/ui-helpers.js?v=6.3.23"></script>
+  <script src="js/gstr2b-parser.js?v=6.3.23"></script>
+  <script src="js/portal-module.js?v=6.3.23"></script>
 </body>
 </html>

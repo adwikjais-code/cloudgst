@@ -2267,7 +2267,7 @@
             saveMasterWorkbooks();
           }
           pendingPushAction = "update";
-          pendingPushObj = target;
+          pendingPushObj = Object.assign({}, target, { explicitNoticeEdit: true });
           okMsg = `${clientName} Sheet me update ho gaya!`;
         }
       } else {

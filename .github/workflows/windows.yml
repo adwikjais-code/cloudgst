@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.22
+  RELEASE_TAG: windows-v6.3.23
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.22)
+          ## CloudGST Windows PC App (v6.3.23)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,8 +113,8 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Full-App Audit Fixes (v6.3.22):
-          - ✅ `keepalive: true` Sheet sync before WhatsApp Notify, multi-notice `Notice_Log` closing, and `syncSecret` compatibility across Email A & Email B scripts.
+          ### Second-Pass Deep Audit Fixes (v6.3.23):
+          - ✅ Native Master Etsy open guard, Active GST Notice protection on stale Filed/Fee updates, and Gmail scanner 9 KB PropertiesService quota guard.
           EOF
           {
             echo '```'
@@ -128,5 +128,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.22 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.23 (Setup + Portable .exe)" \
             --notes-file notes_win.md

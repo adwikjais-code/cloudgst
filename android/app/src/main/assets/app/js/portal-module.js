@@ -82,15 +82,23 @@
       }
       function gpCopyText(txt, label) {
         if (!txt) return;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(txt).catch(() => {});
+        const str = String(txt);
+        try {
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cloudgst) {
+            window.webkit.messageHandlers.cloudgst.postMessage({ cmd: "copyText", text: str });
+          }
+        } catch (_) {}
+        if (typeof copyText === "function") {
+          copyText(str).catch(() => {});
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(str).catch(() => {});
         } else {
           const ta = document.createElement("textarea");
-          ta.value = txt; document.body.appendChild(ta); ta.select();
+          ta.value = str; document.body.appendChild(ta); ta.select();
           try { document.execCommand("copy"); } catch (_) {}
           document.body.removeChild(ta);
         }
-        gpToast(`📋 ${label || "Copied"}: ${txt}`);
+        gpToast(`📋 ${label || "Copied"}: ${str}`);
       }
 
       function gpGetState(key) {

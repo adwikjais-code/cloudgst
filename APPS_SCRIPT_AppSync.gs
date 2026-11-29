@@ -2471,8 +2471,15 @@ function handleSyncAction(ss, data) {
 
         ensureDueMonFormula(sheet, rowNum, cols);
 
-        sheet.getRange(rowNum, cols.noticeStatus).setValue(data.noticeStatus || '');
-        sheet.getRange(rowNum, cols.noticeDate).setValue(data.noticeDate || '');
+        var curSheetNotice = String(sheet.getRange(rowNum, cols.noticeStatus).getDisplayValue() || '').trim();
+        var incomingNotice = String(data.noticeStatus || '').trim();
+        var curIsActive = Boolean(curSheetNotice) && !/^(closed|resolved|done|nil|none|no|-|cleared)$/i.test(curSheetNotice);
+        if (incomingNotice || data.explicitNoticeEdit === true || !curIsActive) {
+          sheet.getRange(rowNum, cols.noticeStatus).setValue(incomingNotice);
+          var uNDateCell = sheet.getRange(rowNum, cols.noticeDate);
+          uNDateCell.setNumberFormat('@');
+          uNDateCell.setValue(data.noticeDate || '');
+        }
 
         ensureRovColumn(sheet, cols);
         if (cols.rov > 0) {
