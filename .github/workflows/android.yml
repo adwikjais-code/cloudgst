@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.16
+  RELEASE_TAG: android-v6.3.17
 
 jobs:
   build:
@@ -111,24 +111,24 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.16)
+          ## CloudGST Android APK (v6.3.17)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.16.apk** download karein.
+          1. Neeche **CloudGST-v6.3.17.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya Update (v6.3.16):
-          - 🛡️ **Fixed "Access Denied ↔ Dashboard" Loop:** `VIEW → VIEW SUMMARY → DOWNLOAD (PDF)` ka state ab native Android me persist rehta hai (full page navigation par reset nahi hota!), aur `Access Denied` circuit-breaker + Dashboard `Return Dashboard` button priority add ho gayi hai.
+          Naya Update (v6.3.17):
+          - 🛡️ **Fixed 2nd-Report "Dashboard ↔ Access Denied" Loop:** Ek report download karne ke baad dusri report (GSTR-1 / GSTR-3B / GST Certificate) par click karne par ab `pageLoading` guard + one-shot `RETURN DASHBOARD` click + same-subdomain `Returns` breadcrumb + visible `Services → User Services → View/Download Certificates` menu follow hota hai!
           EOF
-          cp CloudGST.apk CloudGST-v6.3.16.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_16.zip" app)
-          ls -lh "CloudGST-v6.3.16.apk" "CloudGST_web_v6_3_16.zip"
+          cp CloudGST.apk CloudGST-v6.3.17.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_17.zip" app)
+          ls -lh "CloudGST-v6.3.17.apk" "CloudGST_web_v6_3_17.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.16.apk" "CloudGST.apk" "CloudGST_web_v6_3_16.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.17.apk" "CloudGST.apk" "CloudGST_web_v6_3_17.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.16 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.17 (APK + Web Bundle)" \
             --notes-file notes.md

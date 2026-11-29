@@ -627,6 +627,10 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
     private func runPrepareStep(target: PortalAction, seq: Int) {
         guard prepRunSeq == seq, prepTarget == target else { return }
+        if webView.isLoading {
+            schedulePrepareStep(seq: seq, delay: 0.7)
+            return
+        }
         prepTicks += 1
         let js: String
         switch target {
@@ -736,10 +740,15 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                 self.schedulePrepareStep(seq: seq, delay: 1.3)
                 return
 
+            case "WAIT_NAV":
+                self.prepNoneTicks = 0
+                self.schedulePrepareStep(seq: seq, delay: 1.0)
+                return
+
             case "GOTO_DASH":
                 self.prepNoneTicks = 0
                 self.setStatusBanner("⏳ Dashboard se aage ja rahe hain...")
-                self.schedulePrepareStep(seq: seq, delay: 1.5)
+                self.schedulePrepareStep(seq: seq, delay: 2.0)
                 return
 
             case "WAIT_TILES":
@@ -772,7 +781,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     }
 
     private func buildPrepareStepScript(is3b: Bool) -> String {
-        let targetKey = "\(is3b ? "GSTR-3B" : "GSTR-1")|\(targetPeriod.fyLabel)|\(targetPeriod.monFull)"
+        let targetKey = "PREP|\(prepRunSeq)|\(is3b ? "GSTR-3B" : "GSTR-1")|\(targetPeriod.fyLabel)|\(targetPeriod.monFull)"
         return """
         (function(){
           try {
@@ -796,8 +805,8 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             // 1) If GST WAF showed Access Denied (while user is still logged in) -> safely recover ONCE via Dashboard
             if (/ACCESS\\s+DENIED/i.test(bodyU)) {
               W.__cgPrepSearchedKey = '';
-              var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-              if (dashNav) { dashNav.click(); return 'ACCESS_DENIED'; }
+              if (W.__cgNavDashKey === TKEY) return 'WAIT_NAV';
+              W.__cgNavDashKey = TKEY;
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
               return 'ACCESS_DENIED';
             }
@@ -822,8 +831,15 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             );
             if (onOtherReturn) {
               W.__cgPrepSearchedKey = '';
-              var mainDash = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-              if (mainDash) { mainDash.click(); return 'GOTO_DASH'; }
+              if (W.__cgNavDashKey === TKEY) return 'WAIT_NAV';
+              W.__cgNavDashKey = TKEY;
+              if (String(location.hostname || '').toLowerCase() === 'return.gst.gov.in') {
+                var br = Q('.breadcrumb a, ol a, a').find(function(a){
+                  var ah = String(a.getAttribute('href') || '').toLowerCase();
+                  return vis(a) && (/^RETURNS?$/i.test(flat(a)) || ah.indexOf('/returns/auth/dashboard') >= 0);
+                });
+                if (br) { br.click(); return 'GOTO_DASH'; }
+              }
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
               return 'GOTO_DASH';
             }
@@ -927,17 +943,22 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               }
             }
 
-            // 5) On main post-login dashboard -> prefer the Dashboard RETURN DASHBOARD button (proper SSO handoff to return.gst.gov.in!)
-            if (D.readyState !== 'complete') return 'NONE';
+            // 5) On main post-login dashboard -> click VISIBLE RETURN DASHBOARD button ONCE (never double-click!)
+            if (D.readyState !== 'complete') return 'WAIT_NAV';
+            if (W.__cgRetDashKey === TKEY) return 'WAIT_NAV';
             var retBtn = Q('button, a').find(function(e){
               return vis(e) && /^RETURNS?\\s+DASHBOARD$/i.test(flat(e));
             });
             if (retBtn) {
+              W.__cgRetDashKey = TKEY;
               retBtn.click();
               return 'GOTO_DASH';
             }
-            var retLink = D.querySelector('a[href*="/returns/auth/dash"]');
-            if (retLink && vis(retLink)) {
+            var retLink = Q('a').find(function(a){
+              return vis(a) && String(a.getAttribute('href') || '').indexOf('/returns/auth/dash') >= 0;
+            });
+            if (retLink) {
+              W.__cgRetDashKey = TKEY;
               retLink.click();
               return 'GOTO_DASH';
             }
@@ -978,8 +999,8 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
             if (/ACCESS\\s+DENIED/i.test(bodyU)) {
               W.__cgDlSearchedKey = '';
-              var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-              if (dashNav) { dashNav.click(); return 'ACCESS_DENIED'; }
+              if (W.__cgNavDashKey === TKEY) return 'WAIT_NAV';
+              W.__cgNavDashKey = TKEY;
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
               return 'ACCESS_DENIED';
             }
@@ -1076,8 +1097,15 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             );
             if (onOtherSubPage) {
               W.__cgDlSearchedKey = '';
-              var md = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-              if (md) { md.click(); return 'GOTO_DASH'; }
+              if (W.__cgNavDashKey === TKEY) return 'WAIT_NAV';
+              W.__cgNavDashKey = TKEY;
+              if (String(location.hostname || '').toLowerCase() === 'return.gst.gov.in') {
+                var br = Q('.breadcrumb a, ol a, a').find(function(a){
+                  var ah = String(a.getAttribute('href') || '').toLowerCase();
+                  return vis(a) && (/^RETURNS?$/i.test(flat(a)) || ah.indexOf('/returns/auth/dashboard') >= 0);
+                });
+                if (br) { br.click(); return 'GOTO_DASH'; }
+              }
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
               return 'GOTO_DASH';
             }
@@ -1189,12 +1217,13 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               }
             }
 
-            // 4) Main Dashboard -> prefer the Dashboard RETURN DASHBOARD button (proper SSO handoff!)
-            if (D.readyState !== 'complete') return 'NONE';
+            // 4) Main Dashboard -> click VISIBLE RETURN DASHBOARD button ONCE (never double-click!)
+            if (D.readyState !== 'complete') return 'WAIT_NAV';
+            if (W.__cgRetDashKey === TKEY) return 'WAIT_NAV';
             var retBtn = Q('button, a').find(function(e){ return vis(e) && /^RETURNS?\\s+DASHBOARD$/i.test(flat(e)); });
-            if (retBtn) { retBtn.click(); return 'GOTO_DASH'; }
-            var retLink = D.querySelector('a[href*="/returns/auth/dash"]');
-            if (retLink && vis(retLink)) { retLink.click(); return 'GOTO_DASH'; }
+            if (retBtn) { W.__cgRetDashKey = TKEY; retBtn.click(); return 'GOTO_DASH'; }
+            var retLink = Q('a').find(function(a){ return vis(a) && String(a.getAttribute('href') || '').indexOf('/returns/auth/dash') >= 0; });
+            if (retLink) { W.__cgRetDashKey = TKEY; retLink.click(); return 'GOTO_DASH'; }
 
             return 'NONE';
           } catch (e) {
@@ -1221,8 +1250,8 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
             var bodyU = flat(D.body).toUpperCase();
             if (/ACCESS\\s+DENIED/i.test(bodyU)) {
-              var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-              if (dashNav) { dashNav.click(); return 'ACCESS_DENIED'; }
+              if (W.__cgNavDashKey === TKEY) return 'WAIT_NAV';
+              W.__cgNavDashKey = TKEY;
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
               return 'ACCESS_DENIED';
             }
@@ -1275,36 +1304,68 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               return 'WAIT_CERT';
             }
 
-            // 2) Click "View/Download Certificates" link directly in Services -> User Services navbar
+            // 2) Must be on services.gst.gov.in BEFORE clicking Services -> User Services -> View/Download Certificates (avoid cross-subdomain /services/ relative link WAF Access Denied!)
+            if (String(location.hostname || '').toLowerCase() !== 'services.gst.gov.in') {
+              if (W.__cgNavDashKey === TKEY) return 'WAIT_NAV';
+              W.__cgNavDashKey = TKEY;
+              location.href = 'https://services.gst.gov.in/services/auth/dashboard';
+              return 'GOTO_DASH';
+            }
+            if (D.readyState !== 'complete') return 'WAIT_NAV';
+            if (W.__cgCertNavKey === TKEY) return 'WAIT_NAV';
+
+            // 3) Click VISIBLE "View/Download Certificates" link first (human navbar flow -> zero WAF bypass!)
             var allLinks = Q('a');
-            var certLink = allLinks.find(function(a){
-              return /^VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?$/i.test(flat(a));
-            }) || allLinks.find(function(a){
-              var h = String(a.getAttribute('href') || '').toLowerCase();
-              return h.indexOf('/services/auth/') >= 0 && h.indexOf('cert') >= 0 && h.indexOf('dsc') < 0;
+            var visCertLink = allLinks.find(function(a){
+              return vis(a) && /^VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?$/i.test(flat(a));
             });
-            if (certLink) {
+            if (visCertLink) {
               W.__cgCertNavKey = TKEY;
-              certLink.click();
+              visCertLink.click();
               return 'GOTO_CERT';
             }
 
-            // 3) Expand Services -> User Services if navbar links render on click
+            // 4) Open visible Services -> User Services menu step-by-step
+            if (W.__cgCertUserKey !== TKEY) {
+              var usvc = Q('a, button, span, li').find(function(e){ return vis(e) && /^USER\\s+SERVICES$/i.test(flat(e)); });
+              if (usvc) {
+                W.__cgCertUserKey = TKEY;
+                try { var uli = usvc.closest('li'); if (uli) uli.classList.add('open'); } catch (_) {}
+                try { usvc.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); } catch (_) {}
+                try { usvc.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); } catch (_) {}
+                usvc.click();
+                return 'GOTO_CERT';
+              }
+            }
             if (W.__cgCertSvcKey !== TKEY) {
-              var svc = Q('a, button, li').find(function(e){ return vis(e) && /^SERVICES$/i.test(flat(e)); });
+              var svc = Q('a, button, span, li').find(function(e){ return vis(e) && /^SERVICES$/i.test(flat(e)); });
               if (svc) {
                 W.__cgCertSvcKey = TKEY;
+                try { var sli = svc.closest('li'); if (sli) sli.classList.add('open'); } catch (_) {}
+                try { svc.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); } catch (_) {}
+                try { svc.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); } catch (_) {}
                 svc.click();
                 return 'GOTO_CERT';
               }
             }
+            if (W.__cgCertMenuKey !== TKEY) {
+              var mb = Q('button.navbar-toggle, .navbar-toggler').find(function(e){ return vis(e); });
+              if (mb) {
+                W.__cgCertMenuKey = TKEY;
+                mb.click();
+                return 'GOTO_CERT';
+              }
+            }
 
-            // 4) Fallback to Services Auth Dashboard where top navbar is guaranteed
-            var mainDash = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-            if (mainDash) { mainDash.click(); return 'GOTO_DASH'; }
-            if (href.indexOf('services.gst.gov.in') < 0) {
-              location.href = 'https://services.gst.gov.in/services/auth/dashboard';
-              return 'GOTO_DASH';
+            // 5) Fallback after menu clicks: services.gst.gov.in cert anchor
+            var safeCertLink = allLinks.find(function(a){
+              var rh = String(a.href || '').toLowerCase();
+              return rh.indexOf('https://services.gst.gov.in/services/auth/') === 0 && (/^VIEW\\s*\\/?\\s*DOWNLOAD\\s+CERTIFICATES?$/i.test(flat(a)) || (rh.indexOf('cert') >= 0 && rh.indexOf('dsc') < 0));
+            });
+            if (safeCertLink) {
+              W.__cgCertNavKey = TKEY;
+              safeCertLink.click();
+              return 'GOTO_CERT';
             }
             return 'NONE';
           } catch (e) {

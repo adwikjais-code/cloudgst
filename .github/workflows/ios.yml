@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.16
+  RELEASE_TAG: ios-v6.3.17
 
 jobs:
   build:
@@ -122,21 +122,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.16)
+          ## CloudGST iPad / iPhone IPA (v6.3.17)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Update (v6.3.16):
-          - 🛡️ **Fixed "Access Denied ↔ Dashboard" Infinite Loop:** `VIEW` click hone ke baad full page navigation par state ab native app me safe rehta hai (pehle `window` flag reset hone ki wajah se GSTR-1 View page se wapas Dashboard bounce hokar `Access Denied` loop ban raha tha!).
-          - 📄 **Clean `VIEW → VIEW SUMMARY → DOWNLOAD (PDF)` Flow:** Ab seedha GSTR-1 View Summary par jaakar neeche **`DOWNLOAD (PDF)`** click karta hai, aur `Access Denied` par kabhi loop nahi karta!
+          ### Naya Update (v6.3.17):
+          - 🛡️ **Fixed 2nd-Report "Dashboard ↔ Access Denied" Loop:** Ek report download karne ke baad dusri report (GSTR-1 / GSTR-3B / GST Certificate) par click karne par ab page load complete hone tak wait karta hai (`isLoading` + one-shot `RETURN DASHBOARD` click), same-subdomain `Returns` breadcrumb use karta hai, aur Certificate ke liye visible `Services → User Services → View/Download Certificates` menu follow karta hai!
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.16 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.17 (IPA)" \
             --notes-file notes_ios.md

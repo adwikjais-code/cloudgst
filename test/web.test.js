@@ -299,8 +299,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 105, "versionCode must be >= 105 to upgrade cleanly over v6.3.15 (104)");
-  assert.match(gradle, /versionName\s+'6\.3\.16'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 106, "versionCode must be >= 106 to upgrade cleanly over v6.3.16 (105)");
+  assert.match(gradle, /versionName\s+'6\.3\.17'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -481,4 +481,18 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(portalJsV63, /PC Native/, "portal-module must show PC Native badge when running on Windows Desktop App");
   assert.match(portalJsV63, /CloudGSTNative\.phoneCancelSlot/, "Portal cancel buttons must cancel active native Phone slots");
   assert.match(portalJsV63, /CloudGSTNative\.clearPhonePayload\(String\(id\)\)/, "gpNativePoll must clear native payload after reading to avoid RAM leaks");
+
+  // v6.3.17: Second-report Dashboard <-> Access Denied loop fix across iOS, Android, and Windows
+  const iosPortalVc = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PortalLoginViewController.swift"), "utf8");
+  const andPortalAct = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PortalLoginActivity.java"), "utf8");
+  const deskPortalWin = fs.readFileSync(path.join(ROOT, "desktop", "portal-window.js"), "utf8");
+  for (const [label, src] of [["iOS", iosPortalVc], ["Android", andPortalAct], ["Desktop", deskPortalWin]]) {
+    assert.match(src, /WAIT_NAV/, `${label} portal automation must support WAIT_NAV while page is navigating`);
+    assert.match(src, /__cgRetDashKey/, `${label} portal automation must guard RETURN DASHBOARD against double-clicks`);
+    assert.match(src, /__cgNavDashKey/, `${label} portal automation must guard Dashboard navigation against double-fires`);
+    assert.match(src, /USER\\\\s\+SERVICES/, `${label} cert download must use visible Services -> User Services -> View/Download Certificates flow`);
+  }
+  assert.match(iosPortalVc, /webView\.isLoading/, "iOS portal automation must wait while WKWebView isLoading");
+  assert.match(andPortalAct, /pageLoading/, "Android portal automation must track pageLoading via onPageStarted/onPageFinished");
+  assert.match(deskPortalWin, /webContents\.isLoading\(\)/, "Desktop portal automation must wait while webContents.isLoading()");
 });
