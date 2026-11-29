@@ -299,8 +299,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 106, "versionCode must be >= 106 to upgrade cleanly over v6.3.16 (105)");
-  assert.match(gradle, /versionName\s+'6\.3\.17'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 107, "versionCode must be >= 107 to upgrade cleanly over v6.3.17 (106)");
+  assert.match(gradle, /versionName\s+'6\.3\.18'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -491,6 +491,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
     assert.match(src, /__cgRetDashKey/, `${label} portal automation must guard RETURN DASHBOARD against double-clicks`);
     assert.match(src, /__cgNavDashKey/, `${label} portal automation must guard Dashboard navigation against double-fires`);
     assert.match(src, /USER\\\\s\+SERVICES/, `${label} cert download must use visible Services -> User Services -> View/Download Certificates flow`);
+    assert.doesNotMatch(src, /\.breadcrumb a,\s*ol a,\s*a/, `${label} breadcrumb lookup must not include bare 'a' (would match navbar dropdown # links)`);
+    assert.match(src, /!sli\.classList\.contains\('open'\)/, `${label} cert menu must add .open AFTER click so Bootstrap does not toggle closed`);
   }
   assert.match(iosPortalVc, /webView\.isLoading/, "iOS portal automation must wait while WKWebView isLoading");
   assert.match(andPortalAct, /pageLoading/, "Android portal automation must track pageLoading via onPageStarted/onPageFinished");
