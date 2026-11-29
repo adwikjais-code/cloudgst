@@ -827,16 +827,19 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               href.indexOf('/returns/auth/gstr') >= 0 ||
               href.indexOf('/returns2/') >= 0 ||
               href.indexOf('/return3b') >= 0 ||
-              href.indexOf('offline') >= 0
+              href.indexOf('offline') >= 0 ||
+              href.indexOf('cert') >= 0 ||
+              href.indexOf('profile') >= 0
             );
             if (onOtherReturn) {
               W.__cgPrepSearchedKey = '';
               if (W.__cgNavDashKey === TKEY) return 'WAIT_NAV';
               W.__cgNavDashKey = TKEY;
               if (String(location.hostname || '').toLowerCase() === 'return.gst.gov.in') {
-                var br = Q('.breadcrumb a, ol a, a').find(function(a){
-                  var ah = String(a.getAttribute('href') || '').toLowerCase();
-                  return vis(a) && (/^RETURNS?$/i.test(flat(a)) || ah.indexOf('/returns/auth/dashboard') >= 0);
+                var br = Q('.breadcrumb a, ol.breadcrumb a').find(function(a){
+                  var ah = String(a.getAttribute('href') || '').trim().toLowerCase();
+                  if (!vis(a) || !ah || ah === '#' || ah.indexOf('javascript:') === 0) return false;
+                  return /^RETURNS?$/i.test(flat(a)) || ah.indexOf('/returns/auth/dashboard') >= 0;
                 });
                 if (br) { br.click(); return 'GOTO_DASH'; }
               }
@@ -1100,9 +1103,10 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               if (W.__cgNavDashKey === TKEY) return 'WAIT_NAV';
               W.__cgNavDashKey = TKEY;
               if (String(location.hostname || '').toLowerCase() === 'return.gst.gov.in') {
-                var br = Q('.breadcrumb a, ol a, a').find(function(a){
-                  var ah = String(a.getAttribute('href') || '').toLowerCase();
-                  return vis(a) && (/^RETURNS?$/i.test(flat(a)) || ah.indexOf('/returns/auth/dashboard') >= 0);
+                var br = Q('.breadcrumb a, ol.breadcrumb a').find(function(a){
+                  var ah = String(a.getAttribute('href') || '').trim().toLowerCase();
+                  if (!vis(a) || !ah || ah === '#' || ah.indexOf('javascript:') === 0) return false;
+                  return /^RETURNS?$/i.test(flat(a)) || ah.indexOf('/returns/auth/dashboard') >= 0;
                 });
                 if (br) { br.click(); return 'GOTO_DASH'; }
               }
@@ -1330,10 +1334,10 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               var usvc = Q('a, button, span, li').find(function(e){ return vis(e) && /^USER\\s+SERVICES$/i.test(flat(e)); });
               if (usvc) {
                 W.__cgCertUserKey = TKEY;
-                try { var uli = usvc.closest('li'); if (uli) uli.classList.add('open'); } catch (_) {}
                 try { usvc.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); } catch (_) {}
                 try { usvc.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); } catch (_) {}
                 usvc.click();
+                try { var uli = usvc.closest('li'); if (uli && !uli.classList.contains('open')) uli.classList.add('open'); } catch (_) {}
                 return 'GOTO_CERT';
               }
             }
@@ -1341,10 +1345,10 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               var svc = Q('a, button, span, li').find(function(e){ return vis(e) && /^SERVICES$/i.test(flat(e)); });
               if (svc) {
                 W.__cgCertSvcKey = TKEY;
-                try { var sli = svc.closest('li'); if (sli) sli.classList.add('open'); } catch (_) {}
                 try { svc.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); } catch (_) {}
                 try { svc.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); } catch (_) {}
                 svc.click();
+                try { var sli = svc.closest('li'); if (sli && !sli.classList.contains('open')) sli.classList.add('open'); } catch (_) {}
                 return 'GOTO_CERT';
               }
             }
