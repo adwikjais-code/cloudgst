@@ -694,11 +694,16 @@
     async function openEtsyMasterCurrentMonth(c) {
       if (!scriptUrl) { showToast("⚠️ Sheet Sync URL nahi mila! Pehle ⚙️ Setup me 'Save & Sync' karein."); return; }
       const tab = currentEtsyMonthTab();
-      // iPad/Safari popup block se bachne ke liye window click ke waqt hi khol lete hain
-      const w = window.open("", "_blank");
-      if (w) {
-        try { w.opener = null; } catch (x) {}
-        try { writeMasterTabPage(w, "⏳ " + tab + " ka tab khol raha hoon...", ""); } catch (x) {}
+      // iPad/Safari web popup block se bachne ke liye browser me tab pehle kholte hain;
+      // Android/iOS/Windows native WebView me blank window mat kholo (Android setSupportMultipleWindows(false) me w === window ho sakta hai!)
+      let w = null;
+      if (!window.CloudGSTNative) {
+        const openedBlank = window.open("", "_blank");
+        if (openedBlank && openedBlank !== window) {
+          w = openedBlank;
+          try { w.opener = null; } catch (x) {}
+          try { writeMasterTabPage(w, "⏳ " + tab + " ka tab khol raha hoon...", ""); } catch (x) {}
+        }
       }
       showStickyToast("⏳ " + c.client + ": Master Etsy File (" + tab + ") dhoondh raha hoon...");
       try {

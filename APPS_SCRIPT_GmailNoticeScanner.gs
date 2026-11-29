@@ -128,7 +128,8 @@ function getProcessedIds_() {
 }
 
 function saveProcessedIds_(arr) {
-  var trimmed = arr.slice(-500);
+  // Keep <= 350 IDs (~6.6 KB JSON) so PropertiesService never hits its 9 KB per-property limit
+  var trimmed = arr.slice(-350);
   PropertiesService.getScriptProperties().setProperty('CG_PROCESSED_MSG_IDS', JSON.stringify(trimmed));
 }
 
