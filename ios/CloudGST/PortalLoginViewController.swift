@@ -363,6 +363,19 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             } catch (_) {}
             return origClick.apply(this, arguments);
           };
+          document.addEventListener('click', function(ev) {
+            try {
+              var a = ev.target && ev.target.closest ? ev.target.closest('a[href^="blob:"]') : null;
+              if (!a) return;
+              var href = String(a.href || '');
+              var fname = a.getAttribute('download') || a.download || '';
+              if (blobs[href]) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                sendBlobToNative(blobs[href], fname);
+              }
+            } catch (_) {}
+          }, true);
         })();
         """
         ucc.addUserScript(WKUserScript(source: blobHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -955,43 +968,75 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             });
 
             var bs = Q('button, a');
+            var isEnabled = function(el) {
+              try {
+                if (el.disabled) return false;
+                if (String(el.getAttribute('disabled') || '').toLowerCase() === 'disabled') return false;
+                if (/\\bdisabled\\b/i.test(String(el.className || ''))) return false;
+                return true;
+              } catch (_) { return true; }
+            };
 
-            // 1) If we opened the Filed Return View/Summary page in this download run -> click Download PDF / View Summary
-            var onTargetView = !isDash && (W.__cgDlOpenedViewKey === TKEY) && (
+            // 1) If we opened the Filed Return View/Summary page in this download run (or already on target month's GSTR-1 Summary page) -> click Download (PDF) / View Summary
+            var alreadyOnG1Summary = !IS3B && !isDash && bs.some(function(b){
+              return vis(b) && isEnabled(b) && /^DOWNLOAD\\s*\\(\\s*PDF\\s*\\)$/i.test(flat(b));
+            }) && (/GSTR-?1/i.test(bodyU) || /OUTWARD\\s+SUPPLIES/i.test(bodyU)) && (bodyU.indexOf(MONF) >= 0 || W.__cgDlOpenedViewKey === TKEY);
+
+            var onTargetView = alreadyOnG1Summary || (!isDash && (W.__cgDlOpenedViewKey === TKEY) && (
               IS3B
                 ? (href.indexOf('gstr3b') >= 0 || href.indexOf('return3b') >= 0 || /GSTR-?3B/i.test(bodyU))
-                : (href.indexOf('gstr1') >= 0 || href.indexOf('returns2') >= 0 || /GSTR-?1/i.test(bodyU))
-            );
+                : (href.indexOf('gstr1') >= 0 || href.indexOf('returns2') >= 0 || /GSTR-?1|OUTWARD\\s+SUPPLIES/i.test(bodyU))
+            ));
             if (onTargetView) {
-              var dlPdf = bs.find(function(b){
-                if (!vis(b)) return false;
-                var bt = flat(b).toUpperCase();
-                if (/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|NIL/.test(bt)) return false;
-                return /DOWNLOAD.*PDF|DOWNLOAD\\s+SUMMARY|DOWNLOAD\\s+FILED|PREVIEW.*PDF|SYSTEM\\s+GENERATED.*PDF/.test(bt);
-              }) || bs.find(function(b){
-                if (!vis(b)) return false;
-                var bt = flat(b).toUpperCase();
-                if (/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|CHALLAN/.test(bt)) return false;
-                return /^DOWNLOAD(\\s+GSTR-?(1|3B))?$/.test(bt);
-              });
-              if (dlPdf) {
-                try { dlPdf.scrollIntoView({ block: 'center' }); } catch (_) {}
-                dlPdf.click();
-                return 'CLICKED_DOWNLOAD';
-              }
-              if (W.__cgDlSummaryKey !== TKEY) {
-                var sumBtn = bs.find(function(b){
-                  if (!vis(b)) return false;
-                  return /^(VIEW\\s+SUMMARY|SUMMARY|PREVIEW)$/i.test(flat(b));
+              if (!IS3B) {
+                // GSTR-1 Filed flow: MUST go through VIEW SUMMARY -> then click bottom "DOWNLOAD (PDF)" button!
+                var g1PdfBtn = bs.find(function(b){
+                  if (!vis(b) || !isEnabled(b)) return false;
+                  var bt = flat(b).toUpperCase();
+                  if (/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|E-INVOICE/.test(bt)) return false;
+                  return /^DOWNLOAD\\s*\\(\\s*PDF\\s*\\)$|DOWNLOAD\\s+SUMMARY\\s*\\(\\s*PDF\\s*\\)|DOWNLOAD.*\\(\\s*PDF\\s*\\)/.test(bt);
                 });
-                if (sumBtn) {
-                  W.__cgDlSummaryKey = TKEY;
-                  try { sumBtn.scrollIntoView({ block: 'center' }); } catch (_) {}
-                  sumBtn.click();
-                  return 'OPENED_SUMMARY';
+                if (g1PdfBtn) {
+                  try { g1PdfBtn.scrollIntoView({ block: 'center' }); } catch (_) {}
+                  g1PdfBtn.click();
+                  return 'CLICKED_DOWNLOAD';
                 }
+                if (W.__cgDlSummaryKey !== TKEY) {
+                  var sumBtn = bs.find(function(b){
+                    if (!vis(b) || !isEnabled(b)) return false;
+                    return /^VIEW\\s+SUMMARY$/i.test(flat(b));
+                  }) || bs.find(function(b){
+                    if (!vis(b) || !isEnabled(b)) return false;
+                    return /VIEW\\s+SUMMARY/i.test(flat(b)) && !/DOWNLOAD/i.test(flat(b));
+                  });
+                  if (sumBtn) {
+                    W.__cgDlSummaryKey = TKEY;
+                    try { sumBtn.scrollIntoView({ block: 'center' }); } catch (_) {}
+                    sumBtn.click();
+                    return 'OPENED_SUMMARY';
+                  }
+                }
+                return 'OPENED_VIEW';
+              } else {
+                // GSTR-3B Filed View page: click DOWNLOAD FILED GSTR-3B / DOWNLOAD (PDF)
+                var dl3b = bs.find(function(b){
+                  if (!vis(b) || !isEnabled(b)) return false;
+                  var bt = flat(b).toUpperCase();
+                  if (/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|NIL|CHALLAN/.test(bt)) return false;
+                  return /DOWNLOAD\\s+FILED\\s+GSTR-?3B|DOWNLOAD.*PDF|DOWNLOAD\\s+SUMMARY|SYSTEM\\s+GENERATED.*PDF/.test(bt);
+                }) || bs.find(function(b){
+                  if (!vis(b) || !isEnabled(b)) return false;
+                  var bt = flat(b).toUpperCase();
+                  if (/JSON|EXCEL|CSV|OFFLINE|BACK|CANCEL|DRAFT|CHALLAN/.test(bt)) return false;
+                  return /^DOWNLOAD(\\s+GSTR-?3B)?$/.test(bt);
+                });
+                if (dl3b) {
+                  try { dl3b.scrollIntoView({ block: 'center' }); } catch (_) {}
+                  dl3b.click();
+                  return 'CLICKED_DOWNLOAD';
+                }
+                return 'OPENED_VIEW';
               }
-              return 'OPENED_VIEW';
             }
 
             // 2) If currently on another page (different return, certificates, profile, offline) -> go back to Returns Dashboard safely
@@ -1065,28 +1110,31 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                     : (/GSTR-?1(?!A)\\b/i.test(pt) && !/GSTR-?1A/i.test(pt) && !/GSTR-?3B/i.test(pt));
                 };
 
-                // Priority A: Direct DOWNLOAD button on the Filed tile (e.g. GSTR-3B Filed card)
-                for (var i = 0; i < bs.length; i++) {
-                  var b = bs[i];
-                  if (!vis(b)) continue;
-                  var bt = flat(b).toUpperCase();
-                  if (/OFFLINE|JSON|EXCEL|CSV/.test(bt)) continue;
-                  if (!/^DOWNLOAD(\\s*\\(PDF\\)|\\s+FILED|\\s+GSTR-?(1|3B))?$/.test(bt)) continue;
-                  for (var p = b.parentNode, h = 0; p && h < 6; p = p.parentNode, h++) {
-                    var pt = flat(p);
-                    if (pt.length > 1500) break;
-                    if (matchCardFn(pt)) {
-                      try { b.scrollIntoView({ block: 'center' }); } catch (_) {}
-                      b.click();
-                      return 'CLICKED_DOWNLOAD';
+                // Priority A (ONLY for GSTR-3B!): Direct DOWNLOAD button on GSTR-3B Filed card downloads the GSTR-3B PDF.
+                // NEVER click dashboard DOWNLOAD on GSTR-1 (that's Offline/JSON — GSTR-1 PDF is inside VIEW -> VIEW SUMMARY -> DOWNLOAD (PDF)!).
+                if (IS3B) {
+                  for (var i = 0; i < bs.length; i++) {
+                    var b = bs[i];
+                    if (!vis(b) || !isEnabled(b)) continue;
+                    var bt = flat(b).toUpperCase();
+                    if (/OFFLINE|JSON|EXCEL|CSV/.test(bt)) continue;
+                    if (!/^DOWNLOAD(\\s*\\(PDF\\)|\\s+FILED|\\s+GSTR-?3B)?$/.test(bt)) continue;
+                    for (var p = b.parentNode, h = 0; p && h < 6; p = p.parentNode, h++) {
+                      var pt = flat(p);
+                      if (pt.length > 1500) break;
+                      if (matchCardFn(pt)) {
+                        try { b.scrollIntoView({ block: 'center' }); } catch (_) {}
+                        b.click();
+                        return 'CLICKED_DOWNLOAD';
+                      }
                     }
                   }
                 }
 
-                // Priority B: VIEW button on the Filed tile (e.g. GSTR-1 Filed card -> opens View Summary -> Download PDF)
+                // Priority B: VIEW button on the Filed tile (GSTR-1 ALWAYS goes through VIEW -> VIEW SUMMARY -> DOWNLOAD (PDF))
                 for (var j = 0; j < bs.length; j++) {
                   var vb = bs[j];
-                  if (!vis(vb)) continue;
+                  if (!vis(vb) || !isEnabled(vb)) continue;
                   if (!/^VIEW$/i.test(flat(vb))) continue;
                   for (var vp = vb.parentNode, vh = 0; vp && vh < 6; vp = vp.parentNode, vh++) {
                     var vpt = flat(vp);
