@@ -1,0 +1,119 @@
+name: GST OTP Notifier iOS / iPadOS IPA
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'otp-notifier-ios/**'
+      - '.github/workflows/otp-notifier-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: otp-notifier-ios-v1.0
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate 1024x1024 opaque AppIcon
+        run: |
+          swift - <<'SWIFT'
+          import AppKit
+          import Foundation
+
+          let srcPath = "otp-notifier/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+          let dstPath = "otp-notifier-ios/GstOtpNotifier/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+          let size = NSSize(width: 1024, height: 1024)
+          guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+          ) else { fatalError("bitmap alloc failed") }
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+          NSColor(red: 0x0F/255.0, green: 0x52/255.0, blue: 0xBA/255.0, alpha: 1.0).setFill()
+          NSRect(origin: .zero, size: size).fill()
+          if let logo = NSImage(contentsOfFile: srcPath) {
+            logo.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024))
+          }
+          NSGraphicsContext.restoreGraphicsState()
+          guard let cg = rep.cgImage else { fatalError("cgImage nil") }
+          let ctx = CGContext(
+            data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+          )!
+          ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+          let opaque = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+          let png = opaque.representation(using: .png, properties: [:])!
+          try png.write(to: URL(fileURLWithPath: dstPath))
+          print("Generated AppIcon-1024.png:", png.count, "bytes")
+          SWIFT
+
+      - name: Install XcodeGen & generate Xcode project
+        run: |
+          brew install xcodegen
+          cd otp-notifier-ios
+          xcodegen generate
+
+      - name: Build unsigned Release iphoneos app
+        run: |
+          cd otp-notifier-ios
+          xcodebuild \
+            -project GSTOTPNotifier.xcodeproj \
+            -scheme GSTOTPNotifier \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package GST-OTP-Notifier-v1.0.ipa & verify
+        run: |
+          APP_PATH="otp-notifier-ios/build/Build/Products/Release-iphoneos/GSTOTPNotifier.app"
+          test -d "$APP_PATH"
+          rm -rf Payload GST-OTP-Notifier-v1.0.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/GSTOTPNotifier.app
+          zip -r9 GST-OTP-Notifier-v1.0.ipa Payload
+          ls -lh GST-OTP-Notifier-v1.0.ipa
+
+      - name: Publish GitHub Release with GST-OTP-Notifier-v1.0.ipa
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test -f GST-OTP-Notifier-v1.0.ipa
+          cat > notes_otp_ios.md <<'EOF'
+          ## GST OTP Notifier — iPad / iPhone App (v1.0 IPA)
+
+          ### iPad 10 par SideStore se install kaise karein:
+          1. iPad par Safari me **`GST-OTP-Notifier-v1.0.ipa`** download karein.
+          2. **`LocalDevVPN`** Connect karein.
+          3. **`SideStore`** → **My Apps** → **`+`** → Downloads se **`GST-OTP-Notifier-v1.0.ipa`** select karein.
+
+          ### Features:
+          - ⚡ **Instant IMAP IDLE Push (~1 sec):** Split View / Slide Over me CloudGST ke bagal me khula rakhein — mail aate hi instant OTP banner + sound + Auto-Copy to Clipboard (`Cmd+V` se seedha paste!).
+          - 🔐 **iOS Keychain Storage:** Gmail App Password securely Keychain me save hota hai.
+          - 📩 **Full GST OTP Parser:** EVC, Login, REG-01, GSTR-1/3B, HTML/Base64/Quoted-Printable aur forwarded GST emails sab support.
+          - 🔄 **Split View & Slide Over Ready + Background App Refresh.**
+          EOF
+          {
+            echo '```'
+            shasum -a 256 GST-OTP-Notifier-v1.0.ipa
+            ls -lh GST-OTP-Notifier-v1.0.ipa
+            echo '```'
+          } >> notes_otp_ios.md
+          gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
+          git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
+          gh release create "$RELEASE_TAG" \
+            "GST-OTP-Notifier-v1.0.ipa" \
+            --target "$GITHUB_SHA" \
+            --title "GST OTP Notifier iPad / iPhone v1.0 (IPA)" \
+            --notes-file notes_otp_ios.md
