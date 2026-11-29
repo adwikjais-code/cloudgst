@@ -41,6 +41,16 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".GmailNotifListenerService"
+            android:exported="true"
+            android:label="GST OTP Instant Trigger"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".OtpActionReceiver"
             android:exported="false" />
