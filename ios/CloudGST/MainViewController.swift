@@ -21,6 +21,8 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private var lockView: UIView?
     private var bioUnlocked = false
     private var pageFinished = false
+    private var lastAutoRecoverAt: TimeInterval = 0
+    private var navRetryCount = 0
 
     private let slotDataStores: [WKWebsiteDataStore] = (0..<maxSlots).map { _ in WKWebsiteDataStore.nonPersistent() }
     private var phoneLogins: [PhoneLogin?] = Array(repeating: nil, count: maxSlots)
@@ -39,8 +41,67 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         }
     }
 
+    func onAppDidEnterBackground() {
+        server?.pauseForBackground()
+    }
+
     func onAppWillEnterForeground() {
-        server?.ensureRunning()
+        guard lockView == nil else { return }
+        server?.ensureRunning(forceRestart: true) { [weak self] indexURL in
+            self?.verifyWebViewHealth(indexURL: indexURL)
+        }
+    }
+
+    func onAppDidBecomeActive() {
+        guard lockView == nil else { return }
+        server?.ensureRunning(forceRestart: false) { [weak self] indexURL in
+            self?.verifyWebViewHealth(indexURL: indexURL)
+            // Re-check shortly after activation in case WKWebView was mid-reload on foreground transition
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.verifyWebViewHealth(indexURL: indexURL)
+            }
+        }
+    }
+
+    private func verifyWebViewHealth(indexURL: URL) {
+        guard lockView == nil, webView != nil else { return }
+        if webView.url == nil {
+            if !webView.isLoading {
+                webView.load(URLRequest(url: indexURL))
+            }
+            return
+        }
+        guard !webView.isLoading else { return }
+        let healthJS = """
+        (function(){
+          try {
+            if (!document.body || !document.body.children.length) return 'empty-dom';
+            var links = document.querySelectorAll('link[rel="stylesheet"]');
+            if (!links.length) return 'no-links';
+            for (var i = 0; i < links.length; i++) {
+              if (!links[i].sheet) return 'missing-sheet';
+              try {
+                if (!links[i].sheet.cssRules || !links[i].sheet.cssRules.length) return 'empty-sheet';
+              } catch (e) {}
+            }
+            var m = document.getElementById('addClientMenu');
+            if (m && m.classList.contains('hidden') && getComputedStyle(m).display !== 'none') return 'css-unapplied';
+            return 'ok';
+          } catch (e) { return 'err'; }
+        })()
+        """
+        webView.evaluateJavaScript(healthJS) { [weak self] result, error in
+            guard let self = self, self.lockView == nil else { return }
+            let status = (result as? String) ?? "err"
+            guard error != nil || status != "ok" else { return }
+            let t = Date().timeIntervalSince1970
+            guard t - self.lastAutoRecoverAt >= 2.5 else { return }
+            self.lastAutoRecoverAt = t
+            self.server?.ensureRunning(forceRestart: true) { [weak self] freshURL in
+                guard let self = self, self.lockView == nil else { return }
+                self.webView.load(URLRequest(url: freshURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+            }
+        }
     }
 
     // MARK: - WebView Setup & Synchronous JS Bridge Shim
@@ -269,11 +330,45 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageFinished = true
+        navRetryCount = 0
         webView.evaluateJavaScript("document.documentElement.classList.add('native-app');", completionHandler: nil)
         if bioUnlocked {
             webView.evaluateJavaScript("(window.cloudGstNativeUnlocked&&window.cloudGstNativeUnlocked())", completionHandler: nil)
         }
         flushPendingSharesToWeb()
+        if let url = server?.baseURL {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.verifyWebViewHealth(indexURL: url)
+            }
+        }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        pageFinished = false
+        server?.ensureRunning(forceRestart: true) { [weak self] indexURL in
+            guard let self = self, self.lockView == nil else { return }
+            self.webView.load(URLRequest(url: indexURL))
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        recoverFromLocalLoadError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        recoverFromLocalLoadError(error)
+    }
+
+    private func recoverFromLocalLoadError(_ error: Error) {
+        let nsErr = error as NSError
+        guard nsErr.code != NSURLErrorCancelled, navRetryCount < 3 else { return }
+        navRetryCount += 1
+        server?.ensureRunning(forceRestart: true) { [weak self] indexURL in
+            guard let self = self, self.lockView == nil else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.webView.load(URLRequest(url: indexURL))
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
