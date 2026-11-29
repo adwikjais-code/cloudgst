@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.23
+  RELEASE_TAG: ios-v6.3.24
 
 jobs:
   build:
@@ -122,23 +122,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.23)
+          ## CloudGST iPad / iPhone IPA (v6.3.24)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Second-Pass Deep Audit Fixes (v6.3.23):
-          - ✅ **Master Etsy Sheet Open Guard:** Native WebView me blank tab write nahi hota (Android/iOS app screen kabhi wipe nahi hogi).
-          - ✅ **Active Notice Protection on Sheet Update:** Stale `Filed` / Fee update ab Sheet par naye aaye Active GST Notice ko kabhi overwrite nahi karega.
-          - ✅ **Gmail Scanner 9 KB Quota Guard:** Processed IDs cap `350` (~6.6 KB) par set kiya gaya hai taaki saalon baad bhi PropertiesService limit cross na ho.
-          - ✅ **GST Portal Page iPad Native Clipboard:** `gpCopyText` ab iPad `UIPasteboard` bridge use karta hai.
+          ### Naya Visual Update (v6.3.24):
+          - 🎨 **Unified Royal Navy Blue Theme (`#12265C`):** App open karte waqt jo J&A signature Navy Blue dikhta hai, ab andar ka poora header, active navigation tabs, dark buttons, modal headers, table footers, lock screen, aur Portal toolbar sab usi ek Royal Navy Blue theme me match ho gaye hain!
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.23 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.24 (IPA)" \
             --notes-file notes_ios.md

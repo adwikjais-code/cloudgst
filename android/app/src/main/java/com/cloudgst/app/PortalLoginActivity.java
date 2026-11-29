@@ -117,14 +117,14 @@ public class PortalLoginActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0f172a"));
+        root.setBackgroundColor(Color.parseColor("#12265C"));
 
         // ---- top bar ----
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(8), dp(8), dp(6), dp(8));
-        bar.setBackgroundColor(Color.parseColor("#0f172a"));
+        bar.setBackgroundColor(Color.parseColor("#12265C"));
 
         TextView title = new TextView(this);
         title.setText("Portal • " + targetMonTitle);
