@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.14
+  RELEASE_TAG: ios-v6.3.15
 
 jobs:
   build:
@@ -122,20 +122,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.14)
+          ## CloudGST iPad / iPhone IPA (v6.3.15)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Update (v6.3.14):
-          - ⬇️ **New `⬇ Download ▾` Dropdown (GSTR-1 & GSTR-3B ke bagal me):** Ek tap par dropdown khulega jisme current month ke **pichhle month** ka **GSTR-1 PDF**, **GSTR-3B PDF**, aur **GST Registration Certificate (PDF)** (seedha `Services → User Services → View/Download Certificates` se!) 1-click me download hoga!
+          ### Naya Update (v6.3.15):
+          - 📄 **GSTR-1 PDF Fix (`VIEW → VIEW SUMMARY → DOWNLOAD (PDF)`):** Ab `⬇ Download ▾ → GSTR-1 PDF` kabhi Returns Dashboard ka offline/JSON `DOWNLOAD` button nahi dabata — hamesha **`VIEW → VIEW SUMMARY`** par jaakar neeche asli **`DOWNLOAD (PDF)`** button se GSTR-1 Summary PDF download karta hai!
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.14 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.15 (IPA)" \
             --notes-file notes_ios.md
