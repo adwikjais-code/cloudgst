@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.20
+  RELEASE_TAG: android-v6.3.21
 
 jobs:
   build:
@@ -111,25 +111,24 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.20)
+          ## CloudGST Android APK (v6.3.21)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.20.apk** download karein.
+          1. Neeche **CloudGST-v6.3.21.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya Update (v6.3.20):
-          - 🔔 **Client Page Bell Icon → Full GST Notice Center:** **`🔔 Notices`** par tap karte hi sabhi Active & Closed notices dikhenge — **kis chij ki notice hai** (Form + Hinglish matlab + Email Subject) aur **kab aaya tha** (Date, Time & age)!
-          - ✅ **1-Tap `Mark Closed` & `💬 Closed + Notify`:** Wahin se turant Notice **Closed** mark karein (Google Sheet + `Notice_Log` update) aur 1 tap me client ko WhatsApp Closed notification bhejein!
+          Naya Fix (v6.3.21):
+          - ⚡ **Versioned JS/CSS Cache-Busting (`?v=6.3.21`):** Update ke baad hamesha fresh JS/CSS load hoga, aur **`🔔 Notices`** popup + **`✓ Mark Closed`** + **`💬 Closed + Notify`** turant khulenge!
           EOF
-          cp CloudGST.apk CloudGST-v6.3.20.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_20.zip" app)
-          ls -lh "CloudGST-v6.3.20.apk" "CloudGST_web_v6_3_20.zip"
+          cp CloudGST.apk CloudGST-v6.3.21.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_21.zip" app)
+          ls -lh "CloudGST-v6.3.21.apk" "CloudGST_web_v6_3_21.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.20.apk" "CloudGST.apk" "CloudGST_web_v6_3_20.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.21.apk" "CloudGST.apk" "CloudGST_web_v6_3_21.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.20 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.21 (APK + Web Bundle)" \
             --notes-file notes.md

@@ -306,8 +306,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 109, "versionCode must be >= 109 to upgrade cleanly over v6.3.19 (108)");
-  assert.match(gradle, /versionName\s+'6\.3\.20'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 110, "versionCode must be >= 110 to upgrade cleanly over v6.3.20 (109)");
+  assert.match(gradle, /versionName\s+'6\.3\.21'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -590,4 +590,11 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.match(appSyncSrc, /Closed_At/, "Notice_Log must track Closed_At timestamp");
   assert.match(appSyncSrc, /data\.logOnly/, "updateNoticeStatus must support closing unmatched Notice_Log entries");
   assert.match(iosMain, /case "copyText":[\s\S]*UIPasteboard\.general\.string/, "iOS MainViewController must bridge copyText to UIPasteboard");
+
+  // v6.3.21: Prevent stale 24h WKWebView JS/CSS cache across iPad IPA updates
+  const localSrv = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "LocalAssetServer.swift"), "utf8");
+  assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
+  assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
+  assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.21/, "index.html must cache-bust tracker-and-sync.js with current version");
 });

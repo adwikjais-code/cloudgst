@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.20
+  RELEASE_TAG: ios-v6.3.21
 
 jobs:
   build:
@@ -122,22 +122,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.20)
+          ## CloudGST iPad / iPhone IPA (v6.3.21)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Update (v6.3.20):
-          - 🔔 **Client Page Bell Icon → Full GST Notice Center:** Client page ke **`🔔 Notices`** button par click karte hi sabhi Active & Closed Notices (including unmatched Gmail notices) ek hi jagah dikhenge — **kis chij ki notice hai** (Form + Hinglish matlab + Email Subject) aur **kab aaya tha** (Date, Time & kitne din pehle)!
-          - ✅ **1-Tap `Mark Closed` & `💬 Closed + Notify`:** Wahin se 1 tap me Notice ko **Closed** mark karein (Sheet + `Notice_Log` turant update!) aur chahein to **`💬 Closed + Notify`** se seedha client ko WhatsApp par Closed notification bhej dein!
-          - 📋 **iPad Native Clipboard Fix:** Sync Setup me Copy buttons ab iPad native clipboard (`UIPasteboard`) par 100% reliable kaam karte hain!
+          ### Naya Fix (v6.3.21):
+          - ⚡ **iPad Stale JS Cache Fix:** LocalAssetServer ab `no-store, no-cache` bhejta hai + IPA update hote hi purana JS/CSS HTTP cache apne aap clear ho jata hai (aapka data/PIN/Sheet URL 100% safe rehta hai!) + `?v=6.3.21` cache-busting — ab **`🔔 Notices`** button aur client row ke **`🔔` / `✅`** badges par tap karte hi poora Notice Center / Detail popup turant khulega!
+          - 🔔 **GST Notice Center:** Kis chij ki notice hai, kab aayi thi, **`✓ Mark Closed`** & **`💬 Closed + Notify`** (WhatsApp) ek hi tap me!
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.20 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.21 (IPA)" \
             --notes-file notes_ios.md
