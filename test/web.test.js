@@ -306,8 +306,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 110, "versionCode must be >= 110 to upgrade cleanly over v6.3.20 (109)");
-  assert.match(gradle, /versionName\s+'6\.3\.21'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 111, "versionCode must be >= 111 to upgrade cleanly over v6.3.21 (110)");
+  assert.match(gradle, /versionName\s+'6\.3\.22'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -596,5 +596,12 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.21/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.22/, "index.html must cache-bust tracker-and-sync.js with current version");
+
+  // v6.3.22 full-app audit regressions
+  const scannerSrc = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_GmailNoticeScanner.gs"), "utf8");
+  assert.match(scannerSrc, /payload\.syncSecret\s*=\s*CLOUDGST_SYNC_SECRET/, "Gmail scanner must send syncSecret matching AppSync.gs");
+  assert.match(appSyncSrc, /data\.secret\s*!==\s*undefined/, "AppSync.gs must accept legacy secret field alongside syncSecret");
+  assert.match(appSyncSrc, /if\s*\(data\.logOnly\s*&&\s*\(wantMsgId\s*\|\|\s*wantLogRow\s*>=\s*2\)\)\s*break;/, "Closing a client must close all open Notice_Log rows for that client");
+  assert.match(trackerJs, /keepalive:\s*true/, "Notice status Sheet sync must use keepalive so switching to WhatsApp never aborts it");
 });

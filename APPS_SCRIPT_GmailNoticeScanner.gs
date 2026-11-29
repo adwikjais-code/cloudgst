@@ -212,7 +212,7 @@ function scanGmailForGstNotices() {
     action: 'reportGstNotices',
     notices: payloadNotices
   };
-  if (CLOUDGST_SYNC_SECRET) payload.secret = CLOUDGST_SYNC_SECRET;
+  if (CLOUDGST_SYNC_SECRET) payload.syncSecret = CLOUDGST_SYNC_SECRET;
 
   var resp = UrlFetchApp.fetch(CLOUDGST_WEBAPP_URL, {
     method: 'post',

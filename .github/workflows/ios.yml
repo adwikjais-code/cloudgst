@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.21
+  RELEASE_TAG: ios-v6.3.22
 
 jobs:
   build:
@@ -122,21 +122,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.21)
+          ## CloudGST iPad / iPhone IPA (v6.3.22)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Fix (v6.3.21):
-          - ⚡ **iPad Stale JS Cache Fix:** LocalAssetServer ab `no-store, no-cache` bhejta hai + IPA update hote hi purana JS/CSS HTTP cache apne aap clear ho jata hai (aapka data/PIN/Sheet URL 100% safe rehta hai!) + `?v=6.3.21` cache-busting — ab **`🔔 Notices`** button aur client row ke **`🔔` / `✅`** badges par tap karte hi poora Notice Center / Detail popup turant khulega!
-          - 🔔 **GST Notice Center:** Kis chij ki notice hai, kab aayi thi, **`✓ Mark Closed`** & **`💬 Closed + Notify`** (WhatsApp) ek hi tap me!
+          ### Full-App Audit Fixes (v6.3.22):
+          - ✅ **`💬 Closed + Notify` Sheet Sync Reliability:** WhatsApp khulne se pehle hi `keepalive: true` ke saath Google Sheet `updateNoticeStatus` fire hota hai — app switch hone par bhi Sheet sync kabhi rukega nahi!
+          - ✅ **Multi-Notice Close Sync:** Ek client ke multiple open `Notice_Log` entries ek hi tap me sab Closed mark ho jate hain.
+          - ✅ **`SYNC_SECRET` Compatibility:** Email B Gmail Notice Scanner ab `syncSecret` bhejta hai aur Email A `AppSync.gs` dono (`syncSecret` & `secret`) accept karta hai.
+          - ✅ **Universal iPad Native Clipboard:** Portal credentials, GSTR-1 JSON aur Apps Script copy buttons sabhi iPad native `UIPasteboard` use karte hain.
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.21 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.22 (IPA)" \
             --notes-file notes_ios.md

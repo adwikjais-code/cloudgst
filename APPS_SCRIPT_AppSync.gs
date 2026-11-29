@@ -1413,6 +1413,8 @@ function isAppsScriptAuthorized_(e, data) {
   var provided = '';
   if (data && data.syncSecret !== undefined && data.syncSecret !== null) {
     provided = String(data.syncSecret).trim();
+  } else if (data && data.secret !== undefined && data.secret !== null) {
+    provided = String(data.secret).trim();
   } else if (e && e.parameter) {
     provided = String(e.parameter.syncSecret || e.parameter.secret || '').trim();
   }
@@ -2174,7 +2176,7 @@ function handleSyncAction(ss, data) {
             caCell.setNumberFormat('@');
             caCell.setValue(closedStamp);
             logUpdated++;
-            if (wantMsgId || wantLogRow >= 2) break;
+            if (data.logOnly && (wantMsgId || wantLogRow >= 2)) break;
           }
         }
       }
