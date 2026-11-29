@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.6
+  RELEASE_TAG: ios-v6.3.7
 
 jobs:
   build:
@@ -122,17 +122,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.6)
+          ## CloudGST iPad / iPhone IPA (v6.3.7)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Update (v6.3.6):
-          - 🚀 **Login Ke Baad Direct GSTR-1 Prepare Online Auto-Open:** GST Portal par Captcha daal kar Login karte hi pichhle mahine (previous filing month) ka **GSTR-1 Prepare Online** page apne aap khul jayega!
-          - 📄 **Top Bar Quick Buttons (`GSTR-1` & `GSTR-3B`):** Portal ke upar hamesha **`GSTR-1 (Month)`** aur **`GSTR-3B (Month)`** buttons available hain — 1 tap me pichhle mahine ke GSTR-1 ya GSTR-3B Prepare Online page par seedha pahunch jayein (chahe aap kisi bhi page par hon!).
-          - 📅 **Auto Previous Month Default:** GST Portal page har mahine apne aap pichhla filing month select karega.
+          ### Naya Update (v6.3.7):
+          - 🧭 **Normal GST Dashboard on Login:** Login karne par seedha normal GST Dashboard khulega — aap aaram se koi bhi manual kaam (Ledger, Notices, Challan, Services) kar sakte hain!
+          - 📄 **On-Click Quick Buttons (`GSTR-1` & `GSTR-3B`):** Upar dono buttons (**`GSTR-1 (Month)`** aur **`GSTR-3B (Month)`**) click karne par hi pichhle mahine ke Prepare Online page par seedha pahunchayenge.
+          - ⛶ **Full Screen / Normal Screen Toggle (iPad):** Upar **`⛶ Full`** / **`❐ Normal`** button se GST Portal screen ko 1 tap me poori full-screen bada ya chhota kar sakte hain (bina page reload hue ya login khoye!).
           - 🛡️ **Includes v6.3.5 Background Resume Fix:** App minimize karke wapas aane par CSS/layout kabhi nahi tootega.
           EOF
           cat verify_ios.md >> notes_ios.md
@@ -140,5 +140,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.6 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.7 (IPA)" \
             --notes-file notes_ios.md

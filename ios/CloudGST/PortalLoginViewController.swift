@@ -1,10 +1,98 @@
 import UIKit
 import WebKit
 
-/// In-app GST Portal sheet with:
+/// Container modal controller for iPad / iPhone that allows toggling between a centered sheet
+/// and 100% edge-to-edge Full Screen WITHOUT reloading the WKWebView or losing the GST Portal session.
+final class PortalHostViewController: UIViewController {
+    private static let prefFullScreen = "cloudgst_portal_fullscreen"
+
+    private let navController: UINavigationController
+    private let portalVC: PortalLoginViewController
+    private var isFullScreen: Bool
+    private var fullConstraints: [NSLayoutConstraint] = []
+    private var sheetConstraints: [NSLayoutConstraint] = []
+
+    init(portalVC: PortalLoginViewController) {
+        self.portalVC = portalVC
+        self.navController = UINavigationController(rootViewController: portalVC)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            self.isFullScreen = true
+        } else {
+            self.isFullScreen = UserDefaults.standard.bool(forKey: Self.prefFullScreen)
+        }
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .coverVertical
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+
+        portalVC.isFullScreenProvider = { [weak self] in self?.isFullScreen ?? true }
+        portalVC.onToggleFullScreen = { [weak self] in self?.toggleFullScreen() }
+        portalVC.onRequestDismiss = { [weak self] in self?.dismiss(animated: true) }
+
+        addChild(navController)
+        let childView = navController.view!
+        childView.translatesAutoresizingMaskIntoConstraints = false
+        childView.clipsToBounds = true
+        view.addSubview(childView)
+        navController.didMove(toParent: self)
+
+        fullConstraints = [
+            childView.topAnchor.constraint(equalTo: view.topAnchor),
+            childView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            childView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            childView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ]
+
+        sheetConstraints = [
+            childView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            childView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            childView.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.86),
+            childView.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.88)
+        ]
+
+        applySizeMode(animated: false)
+    }
+
+    private func toggleFullScreen() {
+        isFullScreen.toggle()
+        UserDefaults.standard.set(isFullScreen, forKey: Self.prefFullScreen)
+        applySizeMode(animated: true)
+        portalVC.refreshFullScreenButtonTitle()
+    }
+
+    private func applySizeMode(animated: Bool) {
+        let childView = navController.view!
+        if isFullScreen {
+            NSLayoutConstraint.deactivate(sheetConstraints)
+            NSLayoutConstraint.activate(fullConstraints)
+        } else {
+            NSLayoutConstraint.deactivate(fullConstraints)
+            NSLayoutConstraint.activate(sheetConstraints)
+        }
+        let applyVisuals = {
+            childView.layer.cornerRadius = self.isFullScreen ? 0 : 16
+            self.view.backgroundColor = self.isFullScreen ? .systemBackground : UIColor.black.withAlphaComponent(0.45)
+            self.view.layoutIfNeeded()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut], animations: applyVisuals)
+        } else {
+            applyVisuals()
+        }
+    }
+}
+
+/// In-app GST Portal view with:
 /// - Automatic username/password pre-fill on login
-/// - Auto-navigation to previous month's GSTR-1 Prepare Online right after login
-/// - Top bar shortcut buttons for BOTH GSTR-1 & GSTR-3B Prepare Online (for the selected / previous filing month)
+/// - Stays on normal GST Dashboard after login so user can do any manual action freely
+/// - Top bar shortcut buttons for GSTR-1 & GSTR-3B Prepare Online (previous filing month) on click
+/// - Full Screen / Normal screen-size toggle button for iPad
 final class PortalLoginViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private enum PrepareTarget {
         case gstr1
@@ -39,7 +127,6 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                 return build(month: mm, year: yyyy)
             }
 
-            // Fallback: parse "October (2026-27)" if supplied
             let trimmedLabel = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedLabel.isEmpty {
                 let upper = trimmedLabel.uppercased()
@@ -84,6 +171,10 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private static let loginURL = URL(string: "https://services.gst.gov.in/services/login")!
     private static let returnsDashboardURL = URL(string: "https://return.gst.gov.in/returns/auth/dashboard")!
 
+    var isFullScreenProvider: (() -> Bool)?
+    var onToggleFullScreen: (() -> Void)?
+    var onRequestDismiss: (() -> Void)?
+
     private let username: String
     private let password: String
     private let gstin: String
@@ -93,11 +184,10 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private var statusBarView: UIView!
     private var statusLabel: UILabel!
     private var statusBarHeightConstraint: NSLayoutConstraint!
-    private var urlObservation: NSKeyValueObservation?
+    private var fullScreenBtn: UIButton?
 
     private var didFill = false
     private var fillTries = 0
-    private var didAutoOpenGstr1 = false
 
     private var prepTarget: PrepareTarget?
     private var prepRunSeq = 0
@@ -123,7 +213,6 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
     deinit {
         prepWork?.cancel()
-        urlObservation?.invalidate()
     }
 
     override func viewDidLoad() {
@@ -133,14 +222,26 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         let titleParts = [gstin, targetPeriod.displayLabel].filter { !$0.isEmpty }
         title = titleParts.isEmpty ? "GST Portal" : titleParts.joined(separator: " • ")
 
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Close", style: .done, target: self, action: #selector(closeTapped))
+        let closeItem = UIBarButtonItem(title: "Close", style: .done, target: self, action: #selector(closeTapped))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let fsBtn = makePillButton(
+                title: "⛶ Full",
+                bgColor: UIColor(red: 0x33 / 255.0, green: 0x41 / 255.0, blue: 0x55 / 255.0, alpha: 1.0),
+                action: #selector(fullScreenTapped)
+            )
+            fullScreenBtn = fsBtn
+            refreshFullScreenButtonTitle()
+            navigationItem.leftBarButtonItems = [closeItem, UIBarButtonItem(customView: fsBtn)]
+        } else {
+            navigationItem.leftBarButtonItem = closeItem
+        }
 
-        let g1Btn = makePillBarButton(
+        let g1Btn = makePillButton(
             title: "GSTR-1 (\(targetPeriod.monTitle))",
             bgColor: UIColor(red: 0x16 / 255.0, green: 0xA3 / 255.0, blue: 0x4A / 255.0, alpha: 1.0),
             action: #selector(openGstr1Tapped)
         )
-        let g3Btn = makePillBarButton(
+        let g3Btn = makePillButton(
             title: "GSTR-3B (\(targetPeriod.monTitle))",
             bgColor: UIColor(red: 0x02 / 255.0, green: 0x84 / 255.0, blue: 0xC7 / 255.0, alpha: 1.0),
             action: #selector(openGstr3bTapped)
@@ -148,8 +249,13 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         let fillBtn = UIBarButtonItem(title: "Fill ID", style: .plain, target: self, action: #selector(fillCredentials))
         let refreshBtn = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(reloadTapped))
 
-        // rightBarButtonItems lays out right-to-left: [Refresh, Fill ID, GSTR-3B, GSTR-1] -> shows GSTR-1 | GSTR-3B | Fill ID | Refresh
-        navigationItem.rightBarButtonItems = [refreshBtn, fillBtn, g3Btn, g1Btn]
+        // rightBarButtonItems lays out right-to-left -> shows GSTR-1 | GSTR-3B | Fill ID | Refresh
+        navigationItem.rightBarButtonItems = [
+            refreshBtn,
+            fillBtn,
+            UIBarButtonItem(customView: g3Btn),
+            UIBarButtonItem(customView: g1Btn)
+        ]
 
         setupStatusBanner()
 
@@ -170,18 +276,16 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        // Observe SPA URL transitions (GST Portal uses AngularJS routing after login)
-        urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, change in
-            guard let self = self, let newUrl = change.newValue ?? nil else { return }
-            DispatchQueue.main.async {
-                self.handlePossiblePostLoginURL(newUrl.absoluteString)
-            }
-        }
-
         webView.load(URLRequest(url: Self.loginURL))
     }
 
-    private func makePillBarButton(title: String, bgColor: UIColor, action: Selector) -> UIBarButtonItem {
+    func refreshFullScreenButtonTitle() {
+        guard let btn = fullScreenBtn else { return }
+        let full = isFullScreenProvider?() ?? false
+        btn.setTitle(full ? "❐ Normal" : "⛶ Full", for: .normal)
+    }
+
+    private func makePillButton(title: String, bgColor: UIColor, action: Selector) -> UIButton {
         let btn = UIButton(type: .system)
         btn.setTitle(title, for: .normal)
         btn.setTitleColor(.white, for: .normal)
@@ -190,7 +294,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         btn.layer.cornerRadius = 8
         btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         btn.addTarget(self, action: action, for: .touchUpInside)
-        return UIBarButtonItem(customView: btn)
+        return btn
     }
 
     private func setupStatusBanner() {
@@ -255,7 +359,15 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
     @objc private func closeTapped() {
         cancelPrepare()
-        dismiss(animated: true)
+        if let onDismiss = onRequestDismiss {
+            onDismiss()
+        } else {
+            dismiss(animated: true)
+        }
+    }
+
+    @objc private func fullScreenTapped() {
+        onToggleFullScreen?()
     }
 
     @objc private func reloadTapped() {
@@ -271,11 +383,11 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     }
 
     @objc private func openGstr1Tapped() {
-        startPrepare(target: .gstr1, autoTriggered: false)
+        startPrepare(target: .gstr1)
     }
 
     @objc private func openGstr3bTapped() {
-        startPrepare(target: .gstr3b, autoTriggered: false)
+        startPrepare(target: .gstr3b)
     }
 
     @objc private func fillCredentials() {
@@ -312,19 +424,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         }
     }
 
-    // MARK: - GSTR-1 / GSTR-3B Prepare Online Auto-Navigator
-
-    private func handlePossiblePostLoginURL(_ rawUrl: String) {
-        let u = rawUrl.lowercased()
-        guard !didAutoOpenGstr1 else { return }
-        if (u.contains("/services/auth/dashboard") || u.contains("/returns/auth/dashboard")) && !u.contains("/login") {
-            didAutoOpenGstr1 = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
-                guard let self = self, self.prepTarget == nil else { return }
-                self.startPrepare(target: .gstr1, autoTriggered: true)
-            }
-        }
-    }
+    // MARK: - On-Click GSTR-1 / GSTR-3B Prepare Online Navigator
 
     private func cancelPrepare() {
         prepRunSeq += 1
@@ -335,12 +435,10 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         prepWork = nil
     }
 
-    private func startPrepare(target: PrepareTarget, autoTriggered: Bool) {
+    private func startPrepare(target: PrepareTarget) {
         let currentUrl = (webView.url?.absoluteString ?? "").lowercased()
         if currentUrl.contains("/login") {
-            if !autoTriggered {
-                setStatusBanner("⚠️ Pehle Captcha daal kar Login dabayein — phir \(target.label) button chalega", autoHideAfter: 3.5)
-            }
+            setStatusBanner("⚠️ Pehle Captcha daal kar Login dabayein — phir \(target.label) button chalega", autoHideAfter: 3.5)
             return
         }
 
@@ -468,7 +566,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               if (on1Url || on1Dom) return 'DONE';
             }
 
-            // 2) If currently on the OTHER return page (e.g. switching GSTR-1 <-> GSTR-3B) or offline upload page -> jump to Returns Dashboard
+            // 2) If currently on the OTHER return page (switching GSTR-1 <-> GSTR-3B) or offline upload page -> jump to Returns Dashboard
             var onOtherReturn = !isDash && (
               href.indexOf('/returns/auth/gstr') >= 0 ||
               href.indexOf('/return3b') >= 0 ||
@@ -480,7 +578,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               return 'GOTO_DASH';
             }
 
-            // 3) Dismiss post-login advisory / reminder popups (never touch GSTR-3B Nil Return Yes/No)
+            // 3) Dismiss post-login advisory / reminder popups
             Q('.modal button, .modal a').forEach(function(b){
               if (!vis(b)) return;
               var bt = flat(b).toUpperCase();
@@ -532,7 +630,6 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                   return 'SETTING';
                 }
 
-                // Trigger Search once for the selected target month so tiles definitely reflect previous month
                 if (W.__cgPrepSearchedKey !== TKEY) {
                   var searchBtn = bs.find(function(b){ return vis(b) && /^SEARCH$/i.test(flat(b)); });
                   if (searchBtn) {
@@ -542,7 +639,6 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                   }
                 }
 
-                // Find PREPARE ONLINE inside the exact target tile (GSTR-1 excluding GSTR-1A, or GSTR-3B)
                 for (var i = 0; i < bs.length; i++) {
                   var b = bs[i];
                   if (!vis(b)) continue;
@@ -562,7 +658,6 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                   }
                 }
 
-                // Check if target tile is already Filed (shows VIEW instead of PREPARE ONLINE)
                 for (var j = 0; j < bs.length; j++) {
                   var vb = bs[j];
                   if (!vis(vb)) continue;
@@ -612,8 +707,6 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                 self?.fillCredentials()
             }
-        } else {
-            handlePossiblePostLoginURL(urlStr)
         }
     }
 

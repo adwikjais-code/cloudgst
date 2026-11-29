@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.6
+  RELEASE_TAG: android-v6.3.7
 
 jobs:
   build:
@@ -111,7 +111,7 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.6)
+          ## CloudGST Android APK (v6.3.7)
 
           Install kaise karein:
           1. Neeche **CloudGST.apk** download karein.
@@ -119,17 +119,16 @@ jobs:
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya Update (v6.3.6):
-          - 🚀 **Login Ke Baad Direct GSTR-1 Prepare Online Auto-Open:** GST Portal login karte hi pichhle mahine ka GSTR-1 Prepare Online page apne aap khul jayega!
-          - 📄 **Upgraded `GSTR-1` & `GSTR-3B` Top Buttons:** 1 click me pichhle mahine ke GSTR-1 ya GSTR-3B Prepare Online page par seedha pahunch jayein (FY + Quarter + Month + Search + exact card targeting).
-          - 📅 **Auto Previous Month Default:** GST Portal page apne aap pichhla filing month select karta hai.
+          Naya Update (v6.3.7):
+          - 🧭 **Normal GST Dashboard on Login:** Login ke baad normal GST Dashboard khulega so aap koi bhi manual action aaram se kar sakein.
+          - 📄 **On-Click `GSTR-1` & `GSTR-3B` Top Buttons:** Dono buttons click karne par hi pichhle mahine ke Prepare Online page par seedha pahunchayenge.
           EOF
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_6.zip" app)
-          ls -lh "CloudGST_web_v6_3_6.zip"
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_7.zip" app)
+          ls -lh "CloudGST_web_v6_3_7.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_6.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_7.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.6 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.7 (APK + Web Bundle)" \
             --notes-file notes.md
