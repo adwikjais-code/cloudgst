@@ -169,7 +169,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     }
 
     private static let loginURL = URL(string: "https://services.gst.gov.in/services/login")!
-    private static let returnsDashboardURL = URL(string: "https://return.gst.gov.in/returns/auth/dashboard")!
+    private static let authDashboardURL = URL(string: "https://services.gst.gov.in/services/auth/dashboard")!
 
     var isFullScreenProvider: (() -> Bool)?
     var onToggleFullScreen: (() -> Void)?
@@ -486,9 +486,9 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                 return
 
             case "CLICKED_PREPARE":
-                self.prepNoneTicks = 0
-                self.setStatusBanner("⏳ \(target.label) Prepare Online load ho raha hai...")
-                self.schedulePrepareStep(seq: seq, delay: 1.4)
+                // Stop immediately once PREPARE ONLINE has been clicked — never keep polling or risk WAF redirect!
+                self.cancelPrepare()
+                self.setStatusBanner("✅ \(target.label) Prepare Online khul raha hai • \(self.targetPeriod.displayLabel)", autoHideAfter: 3.2)
                 return
 
             case "SETTING":
@@ -505,7 +505,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
             case "GOTO_DASH":
                 self.prepNoneTicks = 0
-                self.setStatusBanner("⏳ Returns Dashboard khol rahe hain...")
+                self.setStatusBanner("⏳ Dashboard se Returns khol rahe hain...")
                 self.schedulePrepareStep(seq: seq, delay: 1.5)
                 return
 
@@ -515,10 +515,11 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
             default:
                 self.prepNoneTicks += 1
-                if self.prepNoneTicks == 2 {
-                    self.setStatusBanner("⏳ Returns Dashboard par ja rahe hain...")
-                    self.webView.load(URLRequest(url: Self.returnsDashboardURL))
-                    self.schedulePrepareStep(seq: seq, delay: 1.6)
+                // Safe fallback ONLY to services auth dashboard (NEVER direct return.gst.gov.in URL which triggers GST WAF Access Denied)
+                if self.prepNoneTicks == 3 {
+                    self.setStatusBanner("⏳ Dashboard par ja rahe hain...")
+                    self.webView.load(URLRequest(url: Self.authDashboardURL))
+                    self.schedulePrepareStep(seq: seq, delay: 1.8)
                     return
                 }
             }
@@ -555,26 +556,40 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             var bodyU = flat(D.body).toUpperCase();
             var isDash = href.indexOf('/dashboard') >= 0;
 
-            // 1) Check if already on TARGET Prepare Online page
+            // 1) If GST WAF showed Access Denied (while user is still logged in) -> safely recover via Dashboard tab / auth dashboard
+            if (/ACCESS\\s+DENIED/i.test(bodyU)) {
+              W.__cgPrepSearchedKey = '';
+              var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
+              if (dashNav) { dashNav.click(); return 'GOTO_DASH'; }
+              location.href = 'https://services.gst.gov.in/services/auth/dashboard';
+              return 'GOTO_DASH';
+            }
+
+            // 2) Check if already on TARGET Prepare Online page
             if (IS3B) {
               var on3bUrl = (href.indexOf('gstr3b') >= 0 || href.indexOf('return3b') >= 0) && !isDash;
               var on3bDom = /DO YOU WANT TO FILE NIL RETURN|3\\.1\\s*\\(?[A-Z]?\\)?\\s*DETAILS OF OUTWARD|SAVE GSTR-?3B|SYSTEM GENERATED SUMMARY FOR GSTR-?3B/i.test(bodyU);
               if (on3bUrl || on3bDom) return 'DONE';
             } else {
               var on1Url = href.indexOf('gstr1') >= 0 && href.indexOf('gstr1a') < 0 && href.indexOf('offline') < 0 && !isDash;
-              var on1Dom = /B2B,\\s*SEZ,\\s*DE|ADD RECORD DETAILS|GENERATE SUMMARY|SAVE GSTR-?1/i.test(bodyU) && !/GSTR-?3B/i.test(bodyU);
+              var on1Dom = /B2B,\\s*SEZ,\\s*DE|ADD RECORD DETAILS|GENERATE SUMMARY|SAVE GSTR-?1|GSTR-?1\\s*\\/\\s*IFF/i.test(bodyU) && !/GSTR-?3B/i.test(bodyU);
               if (on1Url || on1Dom) return 'DONE';
             }
 
-            // 2) If currently on the OTHER return page (switching GSTR-1 <-> GSTR-3B) or offline upload page -> jump to Returns Dashboard
+            // 3) If currently on the OTHER return page (switching GSTR-1 <-> GSTR-3B) or offline upload page -> click Dashboard link (NEVER direct return.gst.gov.in URL -> avoids WAF Access Denied!)
             var onOtherReturn = !isDash && (
               href.indexOf('/returns/auth/gstr') >= 0 ||
+              href.indexOf('/returns2/') >= 0 ||
               href.indexOf('/return3b') >= 0 ||
               href.indexOf('offline') >= 0
             );
             if (onOtherReturn) {
               W.__cgPrepSearchedKey = '';
-              location.href = 'https://return.gst.gov.in/returns/auth/dashboard';
+              var retDashLink = D.querySelector('a[href*="/returns/auth/dash"]');
+              if (retDashLink && vis(retDashLink)) { retDashLink.click(); return 'GOTO_DASH'; }
+              var mainDash = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
+              if (mainDash) { mainDash.click(); return 'GOTO_DASH'; }
+              location.href = 'https://services.gst.gov.in/services/auth/dashboard';
               return 'GOTO_DASH';
             }
 
@@ -651,6 +666,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                       ? /GSTR-?3B\\b/i.test(pt)
                       : (/GSTR-?1(?!A)\\b/i.test(pt) && !/GSTR-?1A/i.test(pt) && !/GSTR-?3B/i.test(pt));
                     if (matchCard) {
+                      W.__cgPrepSearchedKey = '';
                       try { b.scrollIntoView({ block: 'center' }); } catch (_) {}
                       b.click();
                       return 'CLICKED_PREPARE';
