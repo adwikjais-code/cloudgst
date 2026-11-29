@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.4
+  RELEASE_TAG: android-v6.3.6
 
 jobs:
   build:
@@ -111,7 +111,7 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.4)
+          ## CloudGST Android APK (v6.3.6)
 
           Install kaise karein:
           1. Neeche **CloudGST.apk** download karein.
@@ -119,17 +119,17 @@ jobs:
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Full Audit Bug Fixes (v6.3.4):
-          - ⏹️ **Working Cancel (`✕`) + `phoneCancelSlot`**: Active fetch, GSTR-1 upload, ya captcha cancel karne par native slot turant stop hokar clean free hota hai (no stuck "Tab busy" error) aur payload memory leak khatam.
-          - 🛡️ **Zero Stale DOM / Cross-Client Bleed**: `PhoneFetch` har fetch se pehle `about:blank` + `__cgBlobB64` wipe karta hai aur `runSeq` guards purane network/JS callbacks ko block karte hain.
-          - 🔐 **In-App Portal Auto-Fill Fixed**: `PortalLoginActivity` ab sirf `/login` page par ID/password fill karke `#captcha` auto-focus karta hai (login ke baad unnecessary polling band), aur Master Etsy sheet double-open nahi hoti.
+          Naya Update (v6.3.6):
+          - 🚀 **Login Ke Baad Direct GSTR-1 Prepare Online Auto-Open:** GST Portal login karte hi pichhle mahine ka GSTR-1 Prepare Online page apne aap khul jayega!
+          - 📄 **Upgraded `GSTR-1` & `GSTR-3B` Top Buttons:** 1 click me pichhle mahine ke GSTR-1 ya GSTR-3B Prepare Online page par seedha pahunch jayein (FY + Quarter + Month + Search + exact card targeting).
+          - 📅 **Auto Previous Month Default:** GST Portal page apne aap pichhla filing month select karta hai.
           EOF
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_4.zip" app)
-          ls -lh "CloudGST_web_v6_3_4.zip"
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_6.zip" app)
+          ls -lh "CloudGST_web_v6_3_6.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_4.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST.apk" "CloudGST_web_v6_3_6.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.4 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.6 (APK + Web Bundle)" \
             --notes-file notes.md

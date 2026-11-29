@@ -24,15 +24,23 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
+import java.util.Calendar;
 import java.util.Locale;
 
 /**
- * GST portal app ke andar: ID + password pehle se bhare hue, aapko sirf captcha dalna hai.
- * Login aap khud dabate hain (auto-submit jaan-boojh kar nahi hai — account lock ka risk zero rahe).
+ * GST portal app ke andar:
+ * - ID + password pehle se bhare hue, aapko sirf captcha dalna hai.
+ * - Login ke turant baad pichhle month ka GSTR-1 Prepare Online khud khul jata hai.
+ * - Upar dono buttons (GSTR-1 & GSTR-3B) pichhle month ke Prepare Online page par seedha pahunchate hain.
  */
 public class PortalLoginActivity extends Activity {
 
     private static final String LOGIN_URL = "https://services.gst.gov.in/services/login";
+    private static final String RETURNS_DASHBOARD_URL = "https://return.gst.gov.in/returns/auth/dashboard";
+    private static final String[] MONTH_NAMES = {
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+    };
 
     private WebView web;
     private String username = "";
@@ -40,12 +48,19 @@ public class PortalLoginActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int tries = 0;
     private boolean injected = false;
+    private boolean didAutoOpenGstr1 = false;
 
-    // GSTR-1 Prepare Online shortcut ke liye
-    private String periodFp = "";        // "102026" (MMYYYY)
-    private String periodLabel = "";     // "October (2026-27)"
+    // Resolved filing period (defaults to previous calendar month)
+    private String targetFy = "";       // e.g. "2026-27"
+    private String targetMonFull = "";  // e.g. "OCTOBER"
+    private String targetMonShort = ""; // e.g. "OCT"
+    private String targetMonTitle = ""; // e.g. "Oct"
+    private String periodLabel = "";    // e.g. "October (2026-27)"
+
+    private String prepTarget = "";
+    private int prepRunSeq = 0;
     private int prepTries = 0;
-    private boolean prepBusy = false;
+    private int prepNoneTicks = 0;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -56,10 +71,9 @@ public class PortalLoginActivity extends Activity {
         password = getIntent().getStringExtra("p");
         if (username == null) username = "";
         if (password == null) password = "";
-        periodFp = getIntent().getStringExtra("fp");
-        periodLabel = getIntent().getStringExtra("per");
-        if (periodFp == null) periodFp = "";
-        if (periodLabel == null) periodLabel = "";
+        String rawFp = getIntent().getStringExtra("fp");
+        String rawLabel = getIntent().getStringExtra("per");
+        resolveTargetPeriod(rawFp, rawLabel);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -69,49 +83,39 @@ public class PortalLoginActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12), dp(10), dp(8), dp(10));
+        bar.setPadding(dp(10), dp(10), dp(8), dp(10));
         bar.setBackgroundColor(Color.parseColor("#0f172a"));
 
         TextView title = new TextView(this);
-        title.setText("GST Portal  •  captcha dalein, Login dabayein");
+        title.setText("GST Portal • " + periodLabel);
         title.setTextColor(Color.parseColor("#e2e8f0"));
-        title.setTextSize(12f);
+        title.setTextSize(11.5f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         bar.addView(title, lp);
 
-        // ---- GSTR-1 / GSTR-3B Prepare Online shortcuts (login ke baad ek click) ----
+        // ---- GSTR-1 / GSTR-3B Prepare Online shortcuts ----
         Button g1 = new Button(this);
-        g1.setText("📄 GSTR-1");
+        g1.setText("📄 GSTR-1 (" + targetMonTitle + ")");
         g1.setTextColor(Color.parseColor("#052e1b"));
         g1.setTextSize(10f);
         g1.setAllCaps(false);
         g1.setBackgroundColor(Color.parseColor("#22c55e"));
         g1.setPadding(dp(8), 0, dp(8), 0);
-        g1.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openPrepare("GSTR-1");
-            }
-        });
+        g1.setOnClickListener(v -> openPrepare("GSTR-1", false));
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp1.rightMargin = dp(4);
         bar.addView(g1, lp1);
 
         Button g3 = new Button(this);
-        g3.setText("📄 GSTR-3B");
+        g3.setText("📄 GSTR-3B (" + targetMonTitle + ")");
         g3.setTextColor(Color.parseColor("#052236"));
         g3.setTextSize(10f);
         g3.setAllCaps(false);
         g3.setBackgroundColor(Color.parseColor("#38bdf8"));
         g3.setPadding(dp(8), 0, dp(8), 0);
-        g3.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openPrepare("GSTR-3B");
-            }
-        });
+        g3.setOnClickListener(v -> openPrepare("GSTR-3B", false));
         LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp3.rightMargin = dp(6);
@@ -123,12 +127,7 @@ public class PortalLoginActivity extends Activity {
         close.setTextSize(14f);
         close.setBackgroundColor(Color.parseColor("#334155"));
         close.setPadding(dp(10), 0, dp(10), 0);
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
+        close.setOnClickListener(v -> finish());
         bar.addView(close, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -161,6 +160,10 @@ public class PortalLoginActivity extends Activity {
                     tries = 0;
                     injected = false;
                     fillLoginFields();
+                } else if (!didAutoOpenGstr1
+                        && (u.contains("/services/auth/dashboard") || u.contains("/returns/auth/dashboard"))) {
+                    didAutoOpenGstr1 = true;
+                    handler.postDelayed(() -> openPrepare("GSTR-1", true), 850);
                 }
             }
 
@@ -180,27 +183,54 @@ public class PortalLoginActivity extends Activity {
             }
         });
 
-        web.setDownloadListener(new DownloadListener() {
-            @Override
-            public void onDownloadStart(String url, String userAgent, String disposition,
-                                        String mime, long size) {
-                try {
-                    Uri u = url == null ? null : Uri.parse(url);
-                    String scheme = u == null || u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.US);
-                    if (!"https".equals(scheme) && !"http".equals(scheme)) {
-                        Toast.makeText(PortalLoginActivity.this, "Invalid download URI scheme",
-                                Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    startActivity(new Intent(Intent.ACTION_VIEW, u));
-                } catch (Exception e) {
-                    Toast.makeText(PortalLoginActivity.this, "Download link khol nahi paye",
+        web.setDownloadListener((url, userAgent, disposition, mime, size) -> {
+            try {
+                Uri u = url == null ? null : Uri.parse(url);
+                String scheme = u == null || u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.US);
+                if (!"https".equals(scheme) && !"http".equals(scheme)) {
+                    Toast.makeText(PortalLoginActivity.this, "Invalid download URI scheme",
                             Toast.LENGTH_SHORT).show();
+                    return;
                 }
+                startActivity(new Intent(Intent.ACTION_VIEW, u));
+            } catch (Exception e) {
+                Toast.makeText(PortalLoginActivity.this, "Download link khol nahi paye",
+                        Toast.LENGTH_SHORT).show();
             }
         });
 
         web.loadUrl(LOGIN_URL);
+    }
+
+    private void resolveTargetPeriod(String rawFp, String rawLabel) {
+        int month = -1;
+        int year = -1;
+        String fp = rawFp == null ? "" : rawFp.trim();
+        if (fp.length() == 6) {
+            try {
+                int m = Integer.parseInt(fp.substring(0, 2));
+                int y = Integer.parseInt(fp.substring(2, 6));
+                if (m >= 1 && m <= 12 && y >= 2017) {
+                    month = m;
+                    year = y;
+                }
+            } catch (Exception ignored) { }
+        }
+        if (month < 0) {
+            Calendar cal = Calendar.getInstance();
+            cal.add(Calendar.MONTH, -1);
+            month = cal.get(Calendar.MONTH) + 1;
+            year = cal.get(Calendar.YEAR);
+        }
+        String name = MONTH_NAMES[Math.max(0, Math.min(11, month - 1))];
+        int fyStart = month >= 4 ? year : year - 1;
+        targetFy = String.format(Locale.US, "%d-%02d", fyStart, (fyStart + 1) % 100);
+        targetMonFull = name.toUpperCase(Locale.US);
+        targetMonShort = targetMonFull.substring(0, 3);
+        targetMonTitle = name.substring(0, 3);
+        periodLabel = (rawLabel != null && !rawLabel.trim().isEmpty())
+                ? rawLabel.trim()
+                : (name + " (" + targetFy + ")");
     }
 
     /** Login page ke fields dhoondh kar ID/password bharta hai; har 1.2s me 10 baar tak retry. */
@@ -217,123 +247,147 @@ public class PortalLoginActivity extends Activity {
             }
             if (tries < 10) {
                 tries++;
-                handler.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        fillLoginFields();
-                    }
-                }, 1200);
+                handler.postDelayed(this::fillLoginFields, 1200);
             }
         });
     }
 
     // ================= GSTR-1 / GSTR-3B "Prepare Online" shortcut =================
 
-    private String prepTarget = "GSTR-1";
-
-    /** Login ke baad: portal ke apne buttons dabakar us month ka <type> Prepare Online page kholta hai. */
-    private void openPrepare(final String type) {
+    private void openPrepare(final String type, final boolean autoTriggered) {
         if (web == null) return;
-        String url = web.getUrl() == null ? "" : web.getUrl();
-        if (url.contains("/login") || url.contains("services/login")) {
-            Toast.makeText(this, "Pehle captcha dalein aur Login dabayein — phir yeh button chalega",
-                    Toast.LENGTH_LONG).show();
+        String url = web.getUrl() == null ? "" : web.getUrl().toLowerCase(Locale.US);
+        if (url.contains("/login")) {
+            if (!autoTriggered) {
+                Toast.makeText(this, "Pehle captcha dalein aur Login dabayein — phir yeh button chalega",
+                        Toast.LENGTH_LONG).show();
+            }
             return;
         }
-        if (prepBusy) return;
+        prepRunSeq++;
+        final int seq = prepRunSeq;
         prepTarget = (type == null || type.isEmpty()) ? "GSTR-1" : type;
-        prepBusy = true;
         prepTries = 0;
-        Toast.makeText(this, prepTarget + " Prepare Online khol rahe hain…", Toast.LENGTH_SHORT).show();
-        stepPrepare();
+        prepNoneTicks = 0;
+        Toast.makeText(this, prepTarget + " Prepare Online (" + periodLabel + ") khol rahe hain…",
+                Toast.LENGTH_SHORT).show();
+        handler.postDelayed(() -> stepPrepare(seq), 350);
     }
 
-    private void stepPrepare() {
-        if (web == null) { prepBusy = false; return; }
+    private void stepPrepare(final int seq) {
+        if (web == null || seq != prepRunSeq) return;
         final String type = prepTarget;
+        prepTries++;
         web.evaluateJavascript(buildPrepareScript(type), value -> {
-            String v = value == null ? "" : value;
-            // evaluateJavascript result JSON-escaped aata hai -> seedha token dhoondho
-            if (v.contains("DONE") && !v.contains("NONE")) {
-                prepBusy = false;
-                String lbl = periodLabel.isEmpty() ? "us month" : periodLabel;
+            if (web == null || seq != prepRunSeq) return;
+            String tok = value == null ? "NONE" : value.replace("\"", "").trim();
+
+            if ("LOGIN".equals(tok)) {
+                prepRunSeq++;
                 Toast.makeText(PortalLoginActivity.this,
-                        "✅ " + type + " Prepare Online khul gaya — month " + lbl + " check karein",
+                        "Pehle captcha dalein aur Login dabayein", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if ("DONE".equals(tok)) {
+                prepRunSeq++;
+                Toast.makeText(PortalLoginActivity.this,
+                        "✅ " + type + " Prepare Online khul gaya (" + periodLabel + ")",
                         Toast.LENGTH_LONG).show();
                 return;
             }
-            if (prepTries < 12) {
-                prepTries++;
-                handler.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        stepPrepare();
-                    }
-                }, 1600);
-            } else {
-                prepBusy = false;
+            if ("ALREADY_FILED".equals(tok)) {
+                prepRunSeq++;
                 Toast.makeText(PortalLoginActivity.this,
-                        "⚠️ Portal ne " + type + " page khud nahi khola — dashboard par Returns → " + type + " dabayein",
+                        "ℹ️ " + periodLabel + " ka " + type + " pehle se Filed hai",
                         Toast.LENGTH_LONG).show();
+                return;
             }
+
+            long delay = 1250;
+            if ("CLICKED_PREPARE".equals(tok) || "GOTO_DASH".equals(tok)) {
+                prepNoneTicks = 0;
+                delay = 1450;
+            } else if ("SETTING".equals(tok)) {
+                prepNoneTicks = 0;
+                delay = 1000;
+            } else if ("SEARCHED".equals(tok) || "WAIT_TILES".equals(tok)) {
+                prepNoneTicks = 0;
+                delay = 1300;
+            } else {
+                prepNoneTicks++;
+                if (prepNoneTicks == 2) {
+                    web.loadUrl(RETURNS_DASHBOARD_URL);
+                    handler.postDelayed(() -> stepPrepare(seq), 1600);
+                    return;
+                }
+            }
+
+            if (prepTries >= 24) {
+                prepRunSeq++;
+                Toast.makeText(PortalLoginActivity.this,
+                        "⚠️ Portal ne " + type + " khud nahi khola — Returns Dashboard par " + targetMonTitle + " select karein",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            handler.postDelayed(() -> stepPrepare(seq), delay);
         });
     }
 
-
-    /**
-     * Portal ke DOM me text dhoondh kar uske button/link dabata hai (kuch submit nahi karta):
-     * dashboard -> GSTR-1 / GSTR-3B -> PREPARE ONLINE, aur wahan us month ka period select karta hai.
-     * Return token: "DONE" | "CLICKED:PREPARE" | "CLICKED:TILE" | "NONE"
-     */
     private String buildPrepareScript(String type) {
-        boolean is3b = type != null && type.toUpperCase().contains("3B");
-        String mon = periodLabel == null ? "" : periodLabel.toUpperCase();
-        int cut = mon.indexOf('(');           // "OCTOBER (2026-27)" -> "OCTOBER"
-        if (cut > 0) mon = mon.substring(0, cut).trim();
-        String monShort = mon.length() >= 3 ? mon.substring(0, 3) : mon;
-        String jsMonAlts = "[" + JSONObject.quote(mon) + "," + JSONObject.quote(monShort) + "]";
-
-        String reTile1 = is3b ? "^GSTR-?3B$" : "^GSTR-?1$";
-        String reTile2 = is3b ? "GSTR-?3B" : "GSTR-?1";
-        String reUrl   = is3b ? "(gstr-?3b|return3b)" : "gstr-?1";
-        String reDone  = is3b ? "SAVE GSTR-?3B|TAX ON OUTWARD|3\\.1 " : "SAVE GSTR-?1|B2B INVOICES|GSTR-?1 SUMMARY";
-
+        boolean is3b = type != null && type.toUpperCase(Locale.US).contains("3B");
+        String targetKey = (is3b ? "GSTR-3B" : "GSTR-1") + "|" + targetFy + "|" + targetMonFull;
         return "(function(){try{"
-                + "var MON_ALTS=" + jsMonAlts + ";"
-                + "var RE_TILE1=new RegExp(" + JSONObject.quote(reTile1) + ");"
-                + "var RE_TILE2=new RegExp(" + JSONObject.quote(reTile2) + ");"
-                + "var RE_URL=new RegExp(" + JSONObject.quote(reUrl) + ",'i');"
-                + "var RE_DONE=new RegExp(" + JSONObject.quote(reDone) + ",'i');"
-                + "function vis(el){try{return !!(el&&el.offsetParent!==null);}catch(e){return false;}}"
-                + "function txt(el){return ((el.innerText||el.textContent||'')+'').replace(/\\s+/g,' ').trim().toUpperCase();}"
-                + "function clickEl(el){var c=(el.closest?el.closest('a,button'):null);"
-                + "if(!c&&el.querySelector){c=el.querySelector('a,button');}if(!c)c=el;"
-                + "try{c.scrollIntoView({block:'center'});}catch(e){}c.click();return true;}"
-                + "function scan(re,sel){var nodes=[].slice.call(document.querySelectorAll(sel));"
-                + "for(var i=0;i<nodes.length;i++){var el=nodes[i];if(!vis(el))continue;var t=txt(el);"
-                + "if(!t||t.length>80)continue;if(re.test(t))return el;}return null;}"
-                + "function find(re){return scan(re,'a,button')||scan(re,'span,div,li,td,h1,h2,h3,h4,p');}"
-                + "var href=(location.href||'').toLowerCase();"
-                + "var bodyTxt=txt(document.body||document.documentElement);"
-                + "if((RE_URL.test(href)&&!/dashboard/.test(href))||RE_DONE.test(bodyTxt)){"
-                + "var sels=[].slice.call(document.querySelectorAll('select'));"
-                + "for(var i=0;i<sels.length;i++){var s=sels[i];var ops=[].slice.call(s.options||[]);var hit=-1;"
-                + "for(var j=0;j<ops.length;j++){var ot=((ops[j].text||'')+'').toUpperCase();"
-                + "for(var a=0;a<MON_ALTS.length;a++){var m=MON_ALTS[a];"
-                + "if(m&&m.length>=3&&ot.indexOf(m)>=0){hit=j;break;}}if(hit>=0)break;}"
-                + "if(hit>=0){s.selectedIndex=hit;s.dispatchEvent(new Event('change',{bubbles:true}));}}"
-                + "return 'DONE';}"
-                + "var p=find(/PREPARE ONLINE/);if(p){clickEl(p);return 'CLICKED:PREPARE';}"
-                + "var g=find(RE_TILE1)||find(RE_TILE2);if(g){clickEl(g);return 'CLICKED:TILE';}"
-                + "return 'NONE';"
-                + "}catch(e){return 'NONE';}})()";
+                + "var IS3B=" + (is3b ? "true" : "false") + ";"
+                + "var FY=" + JSONObject.quote(targetFy) + ";"
+                + "var MONF=" + JSONObject.quote(targetMonFull) + ";"
+                + "var MONS=" + JSONObject.quote(targetMonShort) + ";"
+                + "var TKEY=" + JSONObject.quote(targetKey) + ";"
+                + "var D=document,W=window;"
+                + "var Q=function(s,r){return Array.prototype.slice.call((r||D).querySelectorAll(s));};"
+                + "var vis=function(e){try{return !!(e&&e.offsetParent!==null);}catch(_){return false;}};"
+                + "var flat=function(e){return String((e&&(e.innerText||e.textContent))||'').replace(/\\s+/g,' ').trim();};"
+                + "var href=String(location.href||'').toLowerCase();"
+                + "if(href.indexOf('gst.gov.in')<0)return 'NONE';"
+                + "if(href.indexOf('/login')>=0||D.querySelector('input[type=\"password\"]'))return 'LOGIN';"
+                + "var bodyU=flat(D.body).toUpperCase(),isDash=href.indexOf('/dashboard')>=0;"
+                + "if(IS3B){"
+                + "if(((href.indexOf('gstr3b')>=0||href.indexOf('return3b')>=0)&&!isDash)||/DO YOU WANT TO FILE NIL RETURN|3\\.1\\s*\\(?[A-Z]?\\)?\\s*DETAILS OF OUTWARD|SAVE GSTR-?3B|SYSTEM GENERATED SUMMARY FOR GSTR-?3B/i.test(bodyU))return 'DONE';"
+                + "}else{"
+                + "if((href.indexOf('gstr1')>=0&&href.indexOf('gstr1a')<0&&href.indexOf('offline')<0&&!isDash)||(/B2B,\\s*SEZ,\\s*DE|ADD RECORD DETAILS|GENERATE SUMMARY|SAVE GSTR-?1/i.test(bodyU)&&!/GSTR-?3B/i.test(bodyU)))return 'DONE';"
+                + "}"
+                + "if(!isDash&&(href.indexOf('/returns/auth/gstr')>=0||href.indexOf('/return3b')>=0||href.indexOf('offline')>=0)){"
+                + "W.__cgPrepSearchedKey='';location.href='https://return.gst.gov.in/returns/auth/dashboard';return 'GOTO_DASH';}"
+                + "Q('.modal button,.modal a').forEach(function(b){if(!vis(b))return;if(/^(REMIND ME LATER|SKIP|CLOSE|LATER|NO THANKS|OK)$/i.test(flat(b).toUpperCase())){try{b.click();}catch(_){}}});"
+                + "var bs=Q('button,a');"
+                + "if(href.indexOf('/returns')>=0){"
+                + "var sels=Q('select').filter(vis);"
+                + "if(sels.length){"
+                + "var changed=false,qn=(Math.floor('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9))+1;"
+                + "var qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>=3?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):null;"
+                + "sels.forEach(function(sl){var ops=sl.options||[],allTxt=flat(sl).toUpperCase(),isFY=/20\\d{2}/.test(allTxt),isQ=/QUARTER|APR.*JUN/.test(allTxt);"
+                + "for(var o=0;o<ops.length;o++){var ot=String(ops[o].text||'').toUpperCase().trim();if(!ot||/^SELECT/.test(ot))continue;"
+                + "var hit=(isFY&&ot.indexOf(FY)>=0)||(isQ&&qn>0&&(ot.indexOf('QUARTER '+qn)>=0||(qR[qn]&&qR[qn].test(ot))))||(!isFY&&!isQ&&(ot.indexOf(MONF)>=0||(mR&&mR.test(ot))));"
+                + "if(hit){if(sl.selectedIndex!==o){sl.selectedIndex=o;sl.dispatchEvent(new Event('change',{bubbles:true}));try{if(W.angular&&W.angular.element)W.angular.element(sl).triggerHandler('change');}catch(_){}changed=true;}break;}}});"
+                + "if(changed){W.__cgPrepSearchedKey='';return 'SETTING';}"
+                + "if(W.__cgPrepSearchedKey!==TKEY){var sb=bs.find(function(b){return vis(b)&&/^SEARCH$/i.test(flat(b));});if(sb){W.__cgPrepSearchedKey=TKEY;sb.click();return 'SEARCHED';}}"
+                + "for(var i=0;i<bs.length;i++){var b=bs[i];if(!vis(b)||!/PREPARE\\s+ONLINE/i.test(flat(b)))continue;"
+                + "for(var p=b.parentNode,h=0;p&&h<6;p=p.parentNode,h++){var pt=flat(p);if(pt.length>1500)break;"
+                + "var mc=IS3B?/GSTR-?3B\\b/i.test(pt):(/GSTR-?1(?!A)\\b/i.test(pt)&&!/GSTR-?1A/i.test(pt)&&!/GSTR-?3B/i.test(pt));"
+                + "if(mc){try{b.scrollIntoView({block:'center'});}catch(_){}b.click();return 'CLICKED_PREPARE';}}}"
+                + "for(var j=0;j<bs.length;j++){var vb=bs[j];if(!vis(vb)||!/^VIEW$/i.test(flat(vb)))continue;"
+                + "for(var vp=vb.parentNode,vh=0;vp&&vh<6;vp=vp.parentNode,vh++){var vpt=flat(vp);if(vpt.length>1500)break;"
+                + "var mf=IS3B?(/GSTR-?3B\\b/i.test(vpt)&&/FILED/i.test(vpt)):(/GSTR-?1(?!A)\\b/i.test(vpt)&&!/GSTR-?1A/i.test(vpt)&&!/GSTR-?3B/i.test(vpt)&&/FILED/i.test(vpt));"
+                + "if(mf)return 'ALREADY_FILED';}}"
+                + "return 'WAIT_TILES';}}"
+                + "var rl=D.querySelector('a[href*=\"/returns/auth/dash\"]');if(rl&&vis(rl)){rl.click();return 'GOTO_DASH';}"
+                + "var rb=Q('a,button,span,li').find(function(e){return vis(e)&&/^RETURNS?\\s+DASHBOARD$/i.test(flat(e));});if(rb){rb.click();return 'GOTO_DASH';}"
+                + "return 'NONE';}catch(e){return 'NONE';}})()";
     }
 
     /** Login page ke fields dhoondh kar ID/password bharta hai. */
     private String buildFillScript() {
         String u = JSONObject.quote(username);
         String p = JSONObject.quote(password);
-        // NOTE: sirf bharta hai (submit nahi karta) — captcha aap dalenge.
         StringBuilder js = new StringBuilder();
         js.append("(function(){try{");
         js.append("var U=").append(u).append(",P=").append(p).append(";");
@@ -385,6 +439,7 @@ public class PortalLoginActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        prepRunSeq++;
         handler.removeCallbacksAndMessages(null);
         if (web != null) {
             web.destroy();

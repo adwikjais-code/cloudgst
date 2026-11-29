@@ -235,7 +235,32 @@
       function gpSaveOptions() {
         gpOptsUserTouched = true;
       }
+      function gpSetDefaultPrevMonth() {
+        try {
+          const now = new Date();
+          const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+          const m = prev.getMonth() + 1; // 1..12
+          const y = prev.getFullYear();
+          const fyStart = m >= 4 ? y : y - 1;
+          const fyStr = `${fyStart}-${String((fyStart + 1) % 100).padStart(2, "0")}`;
+          const mmStr = String(m).padStart(2, "0");
+          const fySel = document.getElementById("gpFySel");
+          const monSel = document.getElementById("gpMonSel");
+          if (fySel) {
+            if (!Array.from(fySel.options).some(o => o.value === fyStr)) {
+              const opt = document.createElement("option");
+              opt.value = fyStr;
+              opt.textContent = `FY ${fyStr}`;
+              fySel.insertBefore(opt, fySel.firstChild);
+            }
+            fySel.value = fyStr;
+          }
+          if (monSel) monSel.value = mmStr;
+        } catch (_) {}
+      }
+
       function gpInitOptions() {
+        gpSetDefaultPrevMonth();
         const resetUnchecked = () => {
           if (gpOptsUserTouched) return;
           try {
@@ -1136,6 +1161,8 @@
         const label = sel?.options[sel.selectedIndex]?.text || "October";
         return label.replace(/\s*\(\d+\)/, "").trim() + " (" + (document.getElementById("gpFySel")?.value || "2026-27") + ")";
       }
+      window.gpGetSelectedFp = gpGetSelectedFp;
+      window.gpGetSelectedMonthDisplay = gpGetSelectedMonthDisplay;
 
       function gpBuildWaDocMessage(c, tpl) {
         const mName = gpGetSelectedMonthDisplay();

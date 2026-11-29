@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.4
+  RELEASE_TAG: windows-v6.3.6
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.4)
+          ## CloudGST Windows PC App (v6.3.6)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,12 +113,10 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Isme kya-kya built-in hai:
-          - 💻 **No Server Needed ("PC Server off" khatam!)**: Koi Node.js, Playwright, ya Cloud Server setup ki zaroorat nahi — 5 Parallel Isolated Tabs seedha PC ke andar built-in hain!
-          - ⚡ **5-Tab Parallel GSTR-2B, E-Com TCS Fetch & Direct GSTR-1 JSON Upload**.
-          - ⌨️ **Full Keyboard Workflow**: `Spacebar` = Next Captcha (1 tap = 1 captcha), Zero-Tap Auto-Focus, `Ctrl+1..5` (Pages), `Ctrl+S` (Search), `Esc` (Back).
-          - 🔐 **Direct GST Portal Auto-Fill**: Open Portal par ID + Password auto-fill aur `#captcha` auto-focus.
-          - 📥 **1-Click Exports**: Saare CSV / PDF / JSON exports seedha PC ke **Downloads** folder me save hote hain.
+          ### Naya Update (v6.3.6):
+          - 🚀 **Login Ke Baad Direct GSTR-1 Prepare Online Auto-Open:** GST Portal window me login karte hi pichhle mahine ka **GSTR-1 Prepare Online** page apne aap khul jayega!
+          - 📄 **Top Quick Buttons (`GSTR-1` & `GSTR-3B`):** Portal window ke upar hamesha **`GSTR-1 (Month)`** aur **`GSTR-3B (Month)`** buttons available hain — 1 click me pichhle mahine ke Prepare Online page par seedha pahunch jayein!
+          - 📅 **Auto Previous Month Default + 5-Tab Parallel Fetch & GSTR-1 Upload.**
           EOF
           {
             echo '```'
@@ -132,5 +130,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.4 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.6 (Setup + Portable .exe)" \
             --notes-file notes_win.md
