@@ -11,6 +11,7 @@ const ROOT = path.join(__dirname, "..");
 const WEB_DIR = path.join(ROOT, "web");
 const OUT_DIR = path.join(ROOT, "android", "app", "src", "main", "assets", "app");
 const APPS_SCRIPT_PATH = path.join(ROOT, "APPS_SCRIPT_AppSync.gs");
+const GMAIL_NOTICE_SCRIPT_PATH = path.join(ROOT, "APPS_SCRIPT_GmailNoticeScanner.gs");
 
 function escapeHtmlText(str) {
   return String(str)
@@ -38,17 +39,25 @@ function main() {
   const indexTplPath = path.join(WEB_DIR, "index.html");
   if (!fs.existsSync(indexTplPath)) throw new Error("Missing web/index.html");
   if (!fs.existsSync(APPS_SCRIPT_PATH)) throw new Error("Missing APPS_SCRIPT_AppSync.gs");
+  if (!fs.existsSync(GMAIL_NOTICE_SCRIPT_PATH)) throw new Error("Missing APPS_SCRIPT_GmailNoticeScanner.gs");
 
   const appsScriptRaw = fs.readFileSync(APPS_SCRIPT_PATH, "utf8");
+  const gmailNoticeRaw = fs.readFileSync(GMAIL_NOTICE_SCRIPT_PATH, "utf8");
   const indexTpl = fs.readFileSync(indexTplPath, "utf8");
   const placeholder = "<!-- __APPS_SCRIPT_CODE_BLOCK__ -->";
+  const gmailPlaceholder = "<!-- __GMAIL_NOTICE_SCANNER_CODE_BLOCK__ -->";
   if (!indexTpl.includes(placeholder)) {
     throw new Error("Placeholder " + placeholder + " not found in web/index.html");
   }
+  if (!indexTpl.includes(gmailPlaceholder)) {
+    throw new Error("Placeholder " + gmailPlaceholder + " not found in web/index.html");
+  }
 
-  const builtHtml = indexTpl.replace(placeholder, escapeHtmlText(appsScriptRaw));
-  if (builtHtml.includes(placeholder)) {
-    throw new Error("Failed to replace Apps Script placeholder");
+  const builtHtml = indexTpl
+    .replace(placeholder, escapeHtmlText(appsScriptRaw))
+    .replace(gmailPlaceholder, escapeHtmlText(gmailNoticeRaw));
+  if (builtHtml.includes(placeholder) || builtHtml.includes(gmailPlaceholder)) {
+    throw new Error("Failed to replace Apps Script placeholders");
   }
 
   ensureDir(OUT_DIR);

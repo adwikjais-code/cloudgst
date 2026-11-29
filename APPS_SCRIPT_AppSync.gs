@@ -1970,6 +1970,138 @@ function handleSyncAction(ss, data) {
     return { status: 'ok', verified: true };
   }
 
+  if (data.action === 'reportGstNotices' || data.action === 'reportGstNotice') {
+    var nLock = LockService.getScriptLock();
+    try { nLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
+    try {
+      var list = Array.isArray(data.notices) ? data.notices : (data.notice ? [data.notice] : [data]);
+      var logSheet = ss.getSheetByName('Notice_Log');
+      if (!logSheet) {
+        logSheet = ss.insertSheet('Notice_Log');
+        logSheet.getRange(1, 1, 1, 10).setValues([[
+          'Timestamp', 'Message_ID', 'GSTIN', 'Client', 'Tab', 'Notice_Type', 'Notice_Date', 'Subject', 'From', 'Match_Status'
+        ]]);
+        logSheet.getRange(1, 1, 1, 10).setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+        logSheet.setFrozenRows(1);
+      }
+
+      // Existing Message_IDs check (idempotent: closed notice kabhi dobara open na ho)
+      var seenMsgIds = {};
+      var logLastRow = logSheet.getLastRow();
+      if (logLastRow >= 2) {
+        var existingIds = logSheet.getRange(2, 2, logLastRow - 1, 1).getDisplayValues();
+        for (var ei = 0; ei < existingIds.length; ei++) {
+          var eid = String(existingIds[ei][0] || '').trim();
+          if (eid) seenMsgIds[eid] = true;
+        }
+      }
+
+      // Build GSTIN & Firm index across PAID CLINTS & Apne tabs
+      var gstinIndex = {};
+      var firmIndex = {};
+      ['PAID CLINTS', 'Apne'].forEach(function(tabName) {
+        var sh = ss.getSheetByName(tabName);
+        if (!sh) return;
+        var cols = getTabCols(sh);
+        var lastR = sh.getLastRow();
+        if (lastR < 2) return;
+        var vals = sh.getRange(2, 1, lastR - 1, cols.maxCol).getDisplayValues();
+        for (var r = 0; r < vals.length; r++) {
+          var cname = String(vals[r][cols.client - 1] || '').trim();
+          if (!cname || cname === '0' || cname === 'None') continue;
+          var cg = cols.gstin > 0 ? String(vals[r][cols.gstin - 1] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+          var cf = cols.firm > 0 ? String(vals[r][cols.firm - 1] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+          var entry = { sheet: sh, tabName: tabName, rowNum: r + 2, cols: cols, client: cname, gstin: cg };
+          if (cg.length === 15 && !gstinIndex[cg]) gstinIndex[cg] = entry;
+          if (cf.length >= 4 && !firmIndex[cf]) firmIndex[cf] = entry;
+        }
+      });
+
+      var matched = 0, unmatched = 0, skipped = 0;
+      var tz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
+      var nowStr = Utilities.formatDate(new Date(), tz, 'dd-MMM-yyyy HH:mm');
+      var newLogRows = [];
+
+      for (var i = 0; i < list.length; i++) {
+        var n = list[i] || {};
+        var msgId = String(n.messageId || '').trim();
+        if (msgId && seenMsgIds[msgId]) {
+          skipped++;
+          continue;
+        }
+        var rawGstin = String(n.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        var rawFirm = String(n.firmHint || n.firm || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        var nType = String(n.noticeType || 'GST Notice').trim().slice(0, 80);
+        var nDate = String(n.noticeDate || Utilities.formatDate(new Date(), tz, 'dd-MMM-yyyy')).trim().slice(0, 24);
+        var subj = String(n.subject || '').trim().slice(0, 180);
+        var fromEm = String(n.fromEmail || '').trim().slice(0, 120);
+
+        var hit = (rawGstin.length === 15 && gstinIndex[rawGstin])
+          || (rawFirm.length >= 4 && firmIndex[rawFirm])
+          || null;
+
+        if (hit) {
+          var statusVal = 'Active: ' + nType;
+          hit.sheet.getRange(hit.rowNum, hit.cols.noticeStatus).setValue(statusVal);
+          var ndCell = hit.sheet.getRange(hit.rowNum, hit.cols.noticeDate);
+          ndCell.setNumberFormat('@');
+          ndCell.setValue(nDate);
+          matched++;
+          newLogRows.push([nowStr, msgId, rawGstin || hit.gstin, hit.client, hit.tabName, nType, nDate, subj, fromEm, 'Matched']);
+        } else {
+          unmatched++;
+          newLogRows.push([nowStr, msgId, rawGstin, rawFirm, '', nType, nDate, subj, fromEm, 'Unmatched']);
+        }
+        if (msgId) seenMsgIds[msgId] = true;
+      }
+
+      if (newLogRows.length > 0) {
+        logSheet.getRange(logSheet.getLastRow() + 1, 1, newLogRows.length, 10).setValues(newLogRows);
+      }
+      SpreadsheetApp.flush();
+      return { status: 'ok', matched: matched, unmatched: unmatched, skipped: skipped };
+    } finally {
+      try { nLock.releaseLock(); } catch (re) {}
+    }
+  }
+
+  if (data.action === 'updateNoticeStatus') {
+    var uLock = LockService.getScriptLock();
+    try { uLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
+    try {
+      var uTab = data.category === 'Apne' ? 'Apne' : 'PAID CLINTS';
+      var uSheet = ss.getSheetByName(uTab);
+      if (!uSheet) return { status: 'error', message: 'Sheet tab nahi mili: ' + uTab };
+      var uCols = getTabCols(uSheet);
+      var uLastR = uSheet.getLastRow();
+      if (uLastR < 2) return { status: 'error', message: 'Client row nahi mili' };
+      var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
+      var uGstins = uCols.gstin > 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
+      var wantClient = cleanClientName(data.client);
+      var wantGstin = String(data.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      var uRow = -1;
+      for (var ur = 1; ur < uNames.length; ur++) {
+        var rName = cleanClientName(uNames[ur][0]);
+        var rGstin = uGstins.length > ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+        if ((wantClient && rName === wantClient) || (wantGstin.length === 15 && rGstin === wantGstin)) {
+          uRow = ur + 1;
+          break;
+        }
+      }
+      if (uRow < 2) return { status: 'error', message: 'Client row sheet me nahi mili: ' + data.client };
+      uSheet.getRange(uRow, uCols.noticeStatus).setValue(String(data.noticeStatus || ''));
+      if (data.noticeDate !== undefined) {
+        var uNdCell = uSheet.getRange(uRow, uCols.noticeDate);
+        uNdCell.setNumberFormat('@');
+        uNdCell.setValue(String(data.noticeDate || ''));
+      }
+      SpreadsheetApp.flush();
+      return { status: 'ok', updated: true, row: uRow };
+    } finally {
+      try { uLock.releaseLock(); } catch (re) {}
+    }
+  }
+
   if (data.action === 'syncAllPasswords') {
     var pwLock = LockService.getScriptLock();
     try { pwLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }

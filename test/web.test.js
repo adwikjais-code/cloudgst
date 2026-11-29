@@ -151,9 +151,16 @@ test("built assets/app matches web/ sources, embeds APPS_SCRIPT_AppSync.gs, and 
   const builtIndex = fs.readFileSync(path.join(ASSETS_APP_DIR, "index.html"), "utf8");
   const webIndex = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
   const gsRaw = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_AppSync.gs"), "utf8");
+  const gmailGsRaw = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_GmailNoticeScanner.gs"), "utf8");
 
   assert.equal(builtIndex.includes("<!-- __APPS_SCRIPT_CODE_BLOCK__ -->"), false);
-  assert.equal(builtIndex, webIndex.replace("<!-- __APPS_SCRIPT_CODE_BLOCK__ -->", escapeHtmlText(gsRaw)));
+  assert.equal(builtIndex.includes("<!-- __GMAIL_NOTICE_SCANNER_CODE_BLOCK__ -->"), false);
+  assert.equal(
+    builtIndex,
+    webIndex
+      .replace("<!-- __APPS_SCRIPT_CODE_BLOCK__ -->", escapeHtmlText(gsRaw))
+      .replace("<!-- __GMAIL_NOTICE_SCANNER_CODE_BLOCK__ -->", escapeHtmlText(gmailGsRaw))
+  );
   assert.equal(/cdn\.tailwindcss\.com|cdnjs\.cloudflare\.com|fonts\.googleapis\.com/i.test(builtIndex), false);
 
   // Verify no hardcoded bridge secret or default PIN literals remain
@@ -299,8 +306,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 107, "versionCode must be >= 107 to upgrade cleanly over v6.3.17 (106)");
-  assert.match(gradle, /versionName\s+'6\.3\.18'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 108, "versionCode must be >= 108 to upgrade cleanly over v6.3.18 (107)");
+  assert.match(gradle, /versionName\s+'6\.3\.19'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -497,4 +504,58 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(iosPortalVc, /webView\.isLoading/, "iOS portal automation must wait while WKWebView isLoading");
   assert.match(andPortalAct, /pageLoading/, "Android portal automation must track pageLoading via onPageStarted/onPageFinished");
   assert.match(deskPortalWin, /webContents\.isLoading\(\)/, "Desktop portal automation must wait while webContents.isLoading()");
+});
+
+test("Gmail Notice Scanner (v6.3.19): classifies real GST notices, extracts GSTIN, rejects OTPs/receipts", () => {
+  const vm = require("node:vm");
+  const scannerSrc = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_GmailNoticeScanner.gs"), "utf8");
+  const ctx = {};
+  vm.runInNewContext(scannerSrc, ctx);
+
+  // Real GST notices must match & extract GSTIN
+  const reg17 = ctx.classifyGstNoticeEmail_(
+    "Show Cause Notice for Cancellation of Registration - REG-17",
+    "Dear Taxpayer, GSTIN: 09GGLPA9149F1Z2 Trade Name: ZARA RUGS. A Show Cause Notice in FORM GST REG-17 has been issued.",
+    "donotreply@gst.gov.in"
+  );
+  assert.ok(reg17, "REG-17 Show Cause Notice must be detected");
+  assert.equal(reg17.gstin, "09GGLPA9149F1Z2");
+  assert.match(reg17.noticeType, /REG-17/);
+
+  const gstr3a = ctx.classifyGstNoticeEmail_(
+    "Notice to return defaulter u/s 46 - GSTR-3A",
+    "GSTIN 09ABCDE1234F1Z5 has not filed return for Oct 2026.",
+    "notices@gst.gov.in"
+  );
+  assert.ok(gstr3a, "GSTR-3A defaulter notice must be detected");
+  assert.equal(gstr3a.gstin, "09ABCDE1234F1Z5");
+  assert.match(gstr3a.noticeType, /GSTR-3A/);
+
+  const drc01c = ctx.classifyGstNoticeEmail_(
+    "Intimation of difference in ITC (DRC-01C)",
+    "Dear Taxpayer (09AAACR5055K1Z1), please reply to DRC-01C.",
+    "donotreply@gst.gov.in"
+  );
+  assert.ok(drc01c && /DRC-01C/.test(drc01c.noticeType), "DRC-01C must be detected");
+
+  // Non-notice transactional emails MUST be rejected
+  assert.equal(ctx.classifyGstNoticeEmail_(
+    "OTP for GST Portal Login",
+    "Your One Time Password (OTP) is 482910 for GSTIN 09GGLPA9149F1Z2.",
+    "donotreply@gst.gov.in"
+  ), null, "OTP email must never trigger Notice alert");
+
+  assert.equal(ctx.classifyGstNoticeEmail_(
+    "GSTR-1 successfully filed",
+    "Return GSTR-1 for GSTIN 09GGLPA9149F1Z2 has been successfully filed. ARN: AA0911260012345.",
+    "donotreply@gst.gov.in"
+  ), null, "Return filing receipt must never trigger Notice alert");
+
+  // Verify AppSync.gs supports reportGstNotices & updateNoticeStatus, and web build embeds scanner
+  const appSyncSrc = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_AppSync.gs"), "utf8");
+  assert.match(appSyncSrc, /reportGstNotices/, "APPS_SCRIPT_AppSync.gs must handle reportGstNotices");
+  assert.match(appSyncSrc, /updateNoticeStatus/, "APPS_SCRIPT_AppSync.gs must handle updateNoticeStatus");
+  assert.match(appSyncSrc, /Notice_Log/, "APPS_SCRIPT_AppSync.gs must keep Notice_Log for deduplication");
+  const builtIndex = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
+  assert.match(builtIndex, /scanGmailForGstNotices/, "Built index.html must embed APPS_SCRIPT_GmailNoticeScanner.gs");
 });

@@ -2908,6 +2908,17 @@
           </div>
         </div>
 
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-purple-50/70 border border-purple-200/80">
+          <div>
+            <label for="formNoticeStatus" class="block text-xs font-bold text-purple-900 mb-1">🔔 Notice Status (Optional)</label>
+            <input id="formNoticeStatus" type="text" placeholder="e.g. Active: REG-17 ya Closed" class="w-full rounded-lg border border-purple-300 bg-white px-3 py-2 text-xs focus:ring-2 focus:ring-purple-500" />
+          </div>
+          <div>
+            <label for="formNoticeDate" class="block text-xs font-bold text-purple-900 mb-1">📅 Notice Date (Optional)</label>
+            <input id="formNoticeDate" type="text" placeholder="e.g. 29-Nov-2026" class="w-full rounded-lg border border-purple-300 bg-white px-3 py-2 text-xs focus:ring-2 focus:ring-purple-500" />
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 gap-2">
           <label for="formAddress" class="block text-xs font-bold text-slate-700">Client Address (Sheet Column 16: ADD)</label>
           <input id="formAddress" type="text" placeholder="e.g. Muslim Basti, Garauli, Bhadohi - 221301" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 font-medium" />
@@ -4935,6 +4946,138 @@ function handleSyncAction(ss, data) {
     return { status: 'ok', verified: true };
   }
 
+  if (data.action === 'reportGstNotices' || data.action === 'reportGstNotice') {
+    var nLock = LockService.getScriptLock();
+    try { nLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
+    try {
+      var list = Array.isArray(data.notices) ? data.notices : (data.notice ? [data.notice] : [data]);
+      var logSheet = ss.getSheetByName('Notice_Log');
+      if (!logSheet) {
+        logSheet = ss.insertSheet('Notice_Log');
+        logSheet.getRange(1, 1, 1, 10).setValues([[
+          'Timestamp', 'Message_ID', 'GSTIN', 'Client', 'Tab', 'Notice_Type', 'Notice_Date', 'Subject', 'From', 'Match_Status'
+        ]]);
+        logSheet.getRange(1, 1, 1, 10).setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+        logSheet.setFrozenRows(1);
+      }
+
+      // Existing Message_IDs check (idempotent: closed notice kabhi dobara open na ho)
+      var seenMsgIds = {};
+      var logLastRow = logSheet.getLastRow();
+      if (logLastRow &gt;= 2) {
+        var existingIds = logSheet.getRange(2, 2, logLastRow - 1, 1).getDisplayValues();
+        for (var ei = 0; ei &lt; existingIds.length; ei++) {
+          var eid = String(existingIds[ei][0] || '').trim();
+          if (eid) seenMsgIds[eid] = true;
+        }
+      }
+
+      // Build GSTIN &amp; Firm index across PAID CLINTS &amp; Apne tabs
+      var gstinIndex = {};
+      var firmIndex = {};
+      ['PAID CLINTS', 'Apne'].forEach(function(tabName) {
+        var sh = ss.getSheetByName(tabName);
+        if (!sh) return;
+        var cols = getTabCols(sh);
+        var lastR = sh.getLastRow();
+        if (lastR &lt; 2) return;
+        var vals = sh.getRange(2, 1, lastR - 1, cols.maxCol).getDisplayValues();
+        for (var r = 0; r &lt; vals.length; r++) {
+          var cname = String(vals[r][cols.client - 1] || '').trim();
+          if (!cname || cname === '0' || cname === 'None') continue;
+          var cg = cols.gstin &gt; 0 ? String(vals[r][cols.gstin - 1] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+          var cf = cols.firm &gt; 0 ? String(vals[r][cols.firm - 1] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+          var entry = { sheet: sh, tabName: tabName, rowNum: r + 2, cols: cols, client: cname, gstin: cg };
+          if (cg.length === 15 &amp;&amp; !gstinIndex[cg]) gstinIndex[cg] = entry;
+          if (cf.length &gt;= 4 &amp;&amp; !firmIndex[cf]) firmIndex[cf] = entry;
+        }
+      });
+
+      var matched = 0, unmatched = 0, skipped = 0;
+      var tz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
+      var nowStr = Utilities.formatDate(new Date(), tz, 'dd-MMM-yyyy HH:mm');
+      var newLogRows = [];
+
+      for (var i = 0; i &lt; list.length; i++) {
+        var n = list[i] || {};
+        var msgId = String(n.messageId || '').trim();
+        if (msgId &amp;&amp; seenMsgIds[msgId]) {
+          skipped++;
+          continue;
+        }
+        var rawGstin = String(n.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        var rawFirm = String(n.firmHint || n.firm || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        var nType = String(n.noticeType || 'GST Notice').trim().slice(0, 80);
+        var nDate = String(n.noticeDate || Utilities.formatDate(new Date(), tz, 'dd-MMM-yyyy')).trim().slice(0, 24);
+        var subj = String(n.subject || '').trim().slice(0, 180);
+        var fromEm = String(n.fromEmail || '').trim().slice(0, 120);
+
+        var hit = (rawGstin.length === 15 &amp;&amp; gstinIndex[rawGstin])
+          || (rawFirm.length &gt;= 4 &amp;&amp; firmIndex[rawFirm])
+          || null;
+
+        if (hit) {
+          var statusVal = 'Active: ' + nType;
+          hit.sheet.getRange(hit.rowNum, hit.cols.noticeStatus).setValue(statusVal);
+          var ndCell = hit.sheet.getRange(hit.rowNum, hit.cols.noticeDate);
+          ndCell.setNumberFormat('@');
+          ndCell.setValue(nDate);
+          matched++;
+          newLogRows.push([nowStr, msgId, rawGstin || hit.gstin, hit.client, hit.tabName, nType, nDate, subj, fromEm, 'Matched']);
+        } else {
+          unmatched++;
+          newLogRows.push([nowStr, msgId, rawGstin, rawFirm, '', nType, nDate, subj, fromEm, 'Unmatched']);
+        }
+        if (msgId) seenMsgIds[msgId] = true;
+      }
+
+      if (newLogRows.length &gt; 0) {
+        logSheet.getRange(logSheet.getLastRow() + 1, 1, newLogRows.length, 10).setValues(newLogRows);
+      }
+      SpreadsheetApp.flush();
+      return { status: 'ok', matched: matched, unmatched: unmatched, skipped: skipped };
+    } finally {
+      try { nLock.releaseLock(); } catch (re) {}
+    }
+  }
+
+  if (data.action === 'updateNoticeStatus') {
+    var uLock = LockService.getScriptLock();
+    try { uLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
+    try {
+      var uTab = data.category === 'Apne' ? 'Apne' : 'PAID CLINTS';
+      var uSheet = ss.getSheetByName(uTab);
+      if (!uSheet) return { status: 'error', message: 'Sheet tab nahi mili: ' + uTab };
+      var uCols = getTabCols(uSheet);
+      var uLastR = uSheet.getLastRow();
+      if (uLastR &lt; 2) return { status: 'error', message: 'Client row nahi mili' };
+      var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
+      var uGstins = uCols.gstin &gt; 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
+      var wantClient = cleanClientName(data.client);
+      var wantGstin = String(data.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      var uRow = -1;
+      for (var ur = 1; ur &lt; uNames.length; ur++) {
+        var rName = cleanClientName(uNames[ur][0]);
+        var rGstin = uGstins.length &gt; ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+        if ((wantClient &amp;&amp; rName === wantClient) || (wantGstin.length === 15 &amp;&amp; rGstin === wantGstin)) {
+          uRow = ur + 1;
+          break;
+        }
+      }
+      if (uRow &lt; 2) return { status: 'error', message: 'Client row sheet me nahi mili: ' + data.client };
+      uSheet.getRange(uRow, uCols.noticeStatus).setValue(String(data.noticeStatus || ''));
+      if (data.noticeDate !== undefined) {
+        var uNdCell = uSheet.getRange(uRow, uCols.noticeDate);
+        uNdCell.setNumberFormat('@');
+        uNdCell.setValue(String(data.noticeDate || ''));
+      }
+      SpreadsheetApp.flush();
+      return { status: 'ok', updated: true, row: uRow };
+    } finally {
+      try { uLock.releaseLock(); } catch (re) {}
+    }
+  }
+
   if (data.action === 'syncAllPasswords') {
     var pwLock = LockService.getScriptLock();
     try { pwLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
@@ -5766,8 +5909,343 @@ function doPost(e) {
 </pre>
         </div>
 
+        <div class="space-y-1.5 pt-3 border-t border-slate-200">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <span class="text-xs font-bold text-purple-900">🔔 Gmail Notice Scanner (Alag Email ID ke liye):</span>
+              <span class="ml-1 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold align-middle">AUTO 15 MIN</span>
+            </div>
+            <button id="copyGmailNoticeScriptBtn" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold bg-purple-600 text-white hover:bg-purple-700 transition">📋 Copy Gmail Scanner Code</button>
+          </div>
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            Jis Gmail ID par GST Notice emails aate hain, usse <code class="font-mono bg-slate-100 px-1 rounded">script.google.com</code> khol kar <b>New project</b> banayein, upar <b>Copy</b> button se code paste karein (aapka Web App URL apne aap bhar jayega!), aur <b>setupNoticeTrigger</b> select karke 1 baar <b>Run</b> karein.
+          </p>
+          <pre id="gmailNoticeScriptCodeBlock" class="hidden">// ============================================================================
+// CloudGST — Gmail Notice Scanner (Email B / Alag Gmail ID ke liye)
+// ============================================================================
+// SETUP (Sirf 1 baar, 60 second):
+//   1. Jis Gmail ID par saare GST notices aate hain, usse https://script.google.com kholein.
+//   2. "+ New project" par click karein -&gt; purana code hata kar yeh poora code paste karein.
+//   3. Neeche CLOUDGST_WEBAPP_URL me apna CloudGST Apps Script Web App URL (.../exec) paste karein
+//      (agar CloudGST app ke Sync Setup se copy kiya hai to URL pehle se bhara hoga!).
+//   4. Save (Ctrl+S) karein.
+//   5. Upar function dropdown me "setupNoticeTrigger" select karein aur "Run" dabayein.
+//   6. Permission popup me Allow kar dein — bas! Har 15 minute me Gmail auto-scan hoga
+//      aur naya GST Notice aate hi aapki Sheet + CloudGST App me "🔔 Notice" dikhne lagega!
+// ============================================================================
+
+var CLOUDGST_WEBAPP_URL = 'PASTE_YOUR_CLOUDGST_WEB_APP_URL_HERE';
+var CLOUDGST_SYNC_SECRET = ''; // Optional: sirf tab bharein agar Sheet Apps Script me SYNC_SECRET set hai
+var SCAN_LOOKBACK_DAYS = 14;   // Pehli baar kitne din purane emails check karein (default: 14 din)
+var GMAIL_LABEL_NAME = 'CloudGST-Noticed';
+
+var GST_NOTICE_FORMS_ = [
+  { re: /\bREG[-\s]?17\b/i,      label: 'REG-17 (Show Cause - Cancellation)' },
+  { re: /\bREG[-\s]?31\b/i,      label: 'REG-31 (Suspension Notice)' },
+  { re: /\bREG[-\s]?03\b/i,      label: 'REG-03 (Clarification Notice)' },
+  { re: /\bREG[-\s]?19\b/i,      label: 'REG-19 (Cancellation Order)' },
+  { re: /\bGSTR[-\s]?3A\b/i,     label: 'GSTR-3A (Non-Filer Notice)' },
+  { re: /\bASMT[-\s]?10\b/i,     label: 'ASMT-10 (Scrutiny Intimation)' },
+  { re: /\bDRC[-\s]?01A\b/i,     label: 'DRC-01A (Tax Intimation)' },
+  { re: /\bDRC[-\s]?01B\b/i,     label: 'DRC-01B (GSTR-1/3B Mismatch)' },
+  { re: /\bDRC[-\s]?01C\b/i,     label: 'DRC-01C (ITC 2B/3B Mismatch)' },
+  { re: /\bDRC[-\s]?01\b/i,      label: 'DRC-01 (Demand / SCN)' },
+  { re: /\bDRC[-\s]?07\b/i,      label: 'DRC-07 (Demand Order)' },
+  { re: /\bRFD[-\s]?08\b/i,      label: 'RFD-08 (Refund SCN)' },
+  { re: /\bADT[-\s]?01\b/i,      label: 'ADT-01 (Audit Notice)' },
+  { re: /\bCMP[-\s]?05\b/i,      label: 'CMP-05 (Composition SCN)' }
+];
+
+var GST_STRONG_NOTICE_RE_ = /show\s+cause\s+notice|\bSCN\b|notice\s+for\s+seeking\s+clarification|intimation\s+of\s+discrepanc|cancellation\s+of\s+registration|suspension\s+of\s+registration|defaulter\s+notice|personal\s+hearing|demand\s+notice|notice\s+issued\s+under|order\s+of\s+cancellation|intimation\s+under\s+section|notice\s+under\s+section/i;
+
+var GST_IGNORE_RE_ = /\bOTP\b|one\s+time\s+password|verification\s+code|successfully\s+filed|return\s+has\s+been\s+filed|gstr-?2b\s+has\s+been\s+generated|challan\s+generated|payment\s+successful|password\s+(has\s+been\s+)?reset|forgot\s+password|welcome\s+to\s+gst|gst\s+newsletter|advisory\s+on\s+gst/i;
+
+var GST_SENDER_RE_ = /gst\.gov\.in|gstn\.org\.in|cbic\.gov\.in|icegate\.gov\.in|gov\.in/i;
+var GSTIN_RE_ = /\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b/g;
+
+function formatNoticeDateIst_(dateObj) {
+  try {
+    return Utilities.formatDate(dateObj || new Date(), 'Asia/Kolkata', 'dd-MMM-yyyy');
+  } catch (e) {
+    return '';
+  }
+}
+
+function classifyGstNoticeEmail_(subject, body, from) {
+  var subj = String(subject || '').trim();
+  var text = String(body || '').replace(/\s+/g, ' ').trim();
+  var fromStr = String(from || '').trim();
+  var combined = subj + '\n' + text.slice(0, 6000);
+
+  // 1) Specific GST notice form code? (Highest confidence)
+  var detectedType = '';
+  for (var i = 0; i &lt; GST_NOTICE_FORMS_.length; i++) {
+    if (GST_NOTICE_FORMS_[i].re.test(combined)) {
+      detectedType = GST_NOTICE_FORMS_[i].label;
+      break;
+    }
+  }
+
+  // 2) Exclude non-notice transactional emails (OTP, filing receipt, challan) unless a strict notice form matched
+  if (!detectedType &amp;&amp; GST_IGNORE_RE_.test(combined)) {
+    return null;
+  }
+
+  // 3) Check strong notice keywords (from GST/govt sender OR with valid GSTIN in email)
+  if (!detectedType &amp;&amp; GST_STRONG_NOTICE_RE_.test(combined)) {
+    var fromGst = GST_SENDER_RE_.test(fromStr);
+    if (fromGst || /\bGST\b|GSTIN|GSTR/i.test(combined)) {
+      if (/show\s+cause|\bSCN\b/i.test(combined)) detectedType = 'Show Cause Notice';
+      else if (/clarification/i.test(combined)) detectedType = 'Clarification Notice';
+      else if (/discrepanc/i.test(combined)) detectedType = 'Discrepancy Notice';
+      else if (/cancellation/i.test(combined)) detectedType = 'Cancellation Notice';
+      else if (/suspension/i.test(combined)) detectedType = 'Suspension Notice';
+      else if (/hearing/i.test(combined)) detectedType = 'Personal Hearing Notice';
+      else if (/demand/i.test(combined)) detectedType = 'Demand Notice';
+      else detectedType = 'GST Notice';
+    }
+  }
+
+  if (!detectedType) return null;
+
+  // 4) Extract GSTIN (from subject first, then body)
+  var gstin = '';
+  var mSubj = subj.toUpperCase().match(/\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/);
+  if (mSubj) {
+    gstin = mSubj[0];
+  } else {
+    var upperBody = text.slice(0, 8000).toUpperCase();
+    GSTIN_RE_.lastIndex = 0;
+    var mBody = GSTIN_RE_.exec(upperBody);
+    if (mBody) gstin = mBody[1];
+  }
+
+  // Extract Trade/Legal Name hint if available
+  var firmHint = '';
+  var mFirm = text.match(/(?:Trade\s*Name|Legal\s*Name|M\/s\.?|Taxpayer\s*Name)\s*[:\-]?\s*([A-Z0-9][A-Z0-9 &amp;.,'-]{2,60})/i);
+  if (mFirm &amp;&amp; mFirm[1]) {
+    firmHint = mFirm[1].replace(/\s+(?:GSTIN|ARN|Notice|Date|Reference|Sub|Dear).*$/i, '').trim();
+  }
+
+  // Require either a valid GSTIN or GST government sender so random spam never leaks in
+  if (!gstin &amp;&amp; !GST_SENDER_RE_.test(fromStr)) return null;
+
+  return {
+    noticeType: detectedType,
+    gstin: gstin,
+    firmHint: firmHint,
+    subject: subj.slice(0, 180),
+    fromEmail: fromStr.slice(0, 120)
+  };
+}
+
+function getProcessedIds_() {
+  var raw = PropertiesService.getScriptProperties().getProperty('CG_PROCESSED_MSG_IDS') || '[]';
+  try {
+    var arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveProcessedIds_(arr) {
+  var trimmed = arr.slice(-500);
+  PropertiesService.getScriptProperties().setProperty('CG_PROCESSED_MSG_IDS', JSON.stringify(trimmed));
+}
+
+function getOrCreateLabel_(name) {
+  try {
+    return GmailApp.getUserLabelByName(name) || GmailApp.createLabel(name);
+  } catch (e) {
+    return null;
+  }
+}
+
+function collectPendingGstNotices_() {
+  var days = Math.max(1, Number(SCAN_LOOKBACK_DAYS) || 14);
+  var query = 'newer_than:' + days + 'd (' +
+    'from:gst.gov.in OR from:gstn.org.in OR from:cbic.gov.in OR ' +
+    '"Show Cause Notice" OR "REG-17" OR "REG-03" OR "REG-31" OR "GSTR-3A" OR ' +
+    '"ASMT-10" OR "DRC-01" OR "DRC-07" OR "Notice for Seeking Clarification" OR "Intimation of Discrepancy"' +
+    ')';
+
+  var processedArr = getProcessedIds_();
+  var processedSet = {};
+  for (var p = 0; p &lt; processedArr.length; p++) processedSet[processedArr[p]] = true;
+
+  var threads = GmailApp.search(query, 0, 80);
+  var found = [];
+
+  for (var t = 0; t &lt; threads.length; t++) {
+    var msgs = threads[t].getMessages();
+    for (var m = 0; m &lt; msgs.length; m++) {
+      var msg = msgs[m];
+      var msgId = String(msg.getId() || '');
+      if (!msgId || processedSet[msgId]) continue;
+
+      var info = classifyGstNoticeEmail_(msg.getSubject(), msg.getPlainBody(), msg.getFrom());
+      if (!info) continue;
+
+      found.push({
+        messageId: msgId,
+        gstin: info.gstin,
+        firmHint: info.firmHint,
+        noticeType: info.noticeType,
+        noticeDate: formatNoticeDateIst_(msg.getDate()),
+        subject: info.subject,
+        fromEmail: info.fromEmail,
+        _thread: threads[t]
+      });
+    }
+  }
+  return { notices: found, processedArr: processedArr };
+}
+
+/**
+ * Main scheduled function (har 15 minute me trigger se chalta hai)
+ */
+function scanGmailForGstNotices() {
+  if (!CLOUDGST_WEBAPP_URL || CLOUDGST_WEBAPP_URL.indexOf('PASTE_YOUR_') &gt;= 0 || CLOUDGST_WEBAPP_URL.indexOf('script.google.com') &lt; 0) {
+    throw new Error('Pehle CLOUDGST_WEBAPP_URL me apna CloudGST Web App URL (.../exec) paste karein!');
+  }
+
+  var scan = collectPendingGstNotices_();
+  if (!scan.notices.length) {
+    Logger.log('CloudGST Notice Scanner: Koi naya GST Notice email nahi mila.');
+    return { status: 'ok', found: 0 };
+  }
+
+  var payloadNotices = [];
+  for (var i = 0; i &lt; scan.notices.length; i++) {
+    var n = scan.notices[i];
+    payloadNotices.push({
+      messageId: n.messageId,
+      gstin: n.gstin,
+      firmHint: n.firmHint,
+      noticeType: n.noticeType,
+      noticeDate: n.noticeDate,
+      subject: n.subject,
+      fromEmail: n.fromEmail
+    });
+  }
+
+  var payload = {
+    action: 'reportGstNotices',
+    notices: payloadNotices
+  };
+  if (CLOUDGST_SYNC_SECRET) payload.secret = CLOUDGST_SYNC_SECRET;
+
+  var resp = UrlFetchApp.fetch(CLOUDGST_WEBAPP_URL, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(payload),
+    followRedirects: true,
+    muteHttpExceptions: true
+  });
+
+  var code = resp.getResponseCode();
+  var bodyText = resp.getContentText();
+  Logger.log('CloudGST response (' + code + '): ' + bodyText.slice(0, 500));
+
+  var parsed = null;
+  try { parsed = JSON.parse(bodyText); } catch (e) {}
+  if (code &lt; 200 || code &gt;= 300 || !parsed || parsed.status !== 'ok') {
+    throw new Error('CloudGST sync fail hua (HTTP ' + code + '): ' + bodyText.slice(0, 200));
+  }
+
+  // Sirf successful sync ke baad processed mark karein + Gmail label lagayein
+  var label = getOrCreateLabel_(GMAIL_LABEL_NAME);
+  for (var j = 0; j &lt; scan.notices.length; j++) {
+    scan.processedArr.push(scan.notices[j].messageId);
+    if (label &amp;&amp; scan.notices[j]._thread) {
+      try { label.addToThread(scan.notices[j]._thread); } catch (le) {}
+    }
+  }
+  saveProcessedIds_(scan.processedArr);
+
+  Logger.log('CloudGST Notice Scanner DONE: sent=' + payloadNotices.length + ', matched=' + (parsed.matched || 0) + ', unmatched=' + (parsed.unmatched || 0));
+  return parsed;
+}
+
+/**
+ * 1-CLICK SETUP: Is function ko select karke "Run" dabayein (sirf 1 baar!)
+ */
+function setupNoticeTrigger() {
+  removeNoticeTrigger();
+  ScriptApp.newTrigger('scanGmailForGstNotices')
+    .timeBased()
+    .everyMinutes(15)
+    .create();
+  Logger.log('✅ 15-minute automatic trigger set ho gaya! Ab pehla scan chala rahe hain...');
+  scanGmailForGstNotices();
+}
+
+/**
+ * DRY-RUN TEST: Bina Sheet badle check karein ki Gmail me kaun se GST notices mile
+ */
+function testNoticeScan() {
+  var scan = collectPendingGstNotices_();
+  Logger.log('Total detected GST notices (last ' + SCAN_LOOKBACK_DAYS + ' days): ' + scan.notices.length);
+  for (var i = 0; i &lt; scan.notices.length; i++) {
+    var n = scan.notices[i];
+    Logger.log((i + 1) + '. [' + n.noticeDate + '] ' + n.noticeType + ' | GSTIN: ' + (n.gstin || 'N/A') + ' | ' + n.subject);
+  }
+}
+
+/**
+ * Trigger band karne ke liye
+ */
+function removeNoticeTrigger() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i &lt; triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'scanGmailForGstNotices') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  Logger.log('Purane scanGmailForGstNotices triggers hata diye gaye.');
+}
+</pre>
+        </div>
+
         <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
           <button id="closeSyncModalFooterBtn" type="button" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GST Notice Detail & Quick Action Modal -->
+  <div id="noticeModalOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-purple-200 w-full max-w-md overflow-hidden">
+      <div class="px-5 py-3.5 bg-purple-900 text-white flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold">🔔 GST Notice Alert</h3>
+          <p id="noticeModalClient" class="text-xs text-purple-200 mt-0.5"></p>
+        </div>
+        <button id="closeNoticeModalBtn" type="button" class="text-purple-200 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
+      </div>
+      <div class="p-5 space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-3 border border-slate-200">
+          <div>
+            <div class="text-[10px] font-semibold text-slate-400 uppercase">GSTIN</div>
+            <div id="noticeModalGstin" class="font-mono font-bold text-slate-800 mt-0.5">-</div>
+          </div>
+          <div>
+            <div class="text-[10px] font-semibold text-slate-400 uppercase">Notice Date</div>
+            <div id="noticeModalDate" class="font-mono font-bold text-purple-700 mt-0.5">-</div>
+          </div>
+        </div>
+        <div class="bg-purple-50 rounded-xl p-3 border border-purple-200">
+          <div class="text-[10px] font-semibold text-purple-600 uppercase">Notice Details</div>
+          <div id="noticeModalStatus" class="font-bold text-purple-950 text-sm mt-1 break-words">-</div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+          <button id="noticeModalPortalBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">🌐 Portal Login</button>
+          <div class="flex items-center gap-2">
+            <button id="noticeModalClearBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">✕ Clear</button>
+            <button id="noticeModalCloseNoticeBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition">✓ Mark Closed</button>
+          </div>
         </div>
       </div>
     </div>

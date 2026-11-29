@@ -2908,6 +2908,17 @@
           </div>
         </div>
 
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-purple-50/70 border border-purple-200/80">
+          <div>
+            <label for="formNoticeStatus" class="block text-xs font-bold text-purple-900 mb-1">🔔 Notice Status (Optional)</label>
+            <input id="formNoticeStatus" type="text" placeholder="e.g. Active: REG-17 ya Closed" class="w-full rounded-lg border border-purple-300 bg-white px-3 py-2 text-xs focus:ring-2 focus:ring-purple-500" />
+          </div>
+          <div>
+            <label for="formNoticeDate" class="block text-xs font-bold text-purple-900 mb-1">📅 Notice Date (Optional)</label>
+            <input id="formNoticeDate" type="text" placeholder="e.g. 29-Nov-2026" class="w-full rounded-lg border border-purple-300 bg-white px-3 py-2 text-xs focus:ring-2 focus:ring-purple-500" />
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 gap-2">
           <label for="formAddress" class="block text-xs font-bold text-slate-700">Client Address (Sheet Column 16: ADD)</label>
           <input id="formAddress" type="text" placeholder="e.g. Muslim Basti, Garauli, Bhadohi - 221301" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 font-medium" />
@@ -2966,8 +2977,58 @@
           <pre id="appsScriptCodeBlock" class="bg-slate-900 text-slate-100 p-3.5 rounded-xl text-[11px] font-mono overflow-x-auto leading-relaxed select-all"><!-- __APPS_SCRIPT_CODE_BLOCK__ --></pre>
         </div>
 
+        <div class="space-y-1.5 pt-3 border-t border-slate-200">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <span class="text-xs font-bold text-purple-900">🔔 Gmail Notice Scanner (Alag Email ID ke liye):</span>
+              <span class="ml-1 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold align-middle">AUTO 15 MIN</span>
+            </div>
+            <button id="copyGmailNoticeScriptBtn" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold bg-purple-600 text-white hover:bg-purple-700 transition">📋 Copy Gmail Scanner Code</button>
+          </div>
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            Jis Gmail ID par GST Notice emails aate hain, usse <code class="font-mono bg-slate-100 px-1 rounded">script.google.com</code> khol kar <b>New project</b> banayein, upar <b>Copy</b> button se code paste karein (aapka Web App URL apne aap bhar jayega!), aur <b>setupNoticeTrigger</b> select karke 1 baar <b>Run</b> karein.
+          </p>
+          <pre id="gmailNoticeScriptCodeBlock" class="hidden"><!-- __GMAIL_NOTICE_SCANNER_CODE_BLOCK__ --></pre>
+        </div>
+
         <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
           <button id="closeSyncModalFooterBtn" type="button" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GST Notice Detail & Quick Action Modal -->
+  <div id="noticeModalOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-purple-200 w-full max-w-md overflow-hidden">
+      <div class="px-5 py-3.5 bg-purple-900 text-white flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold">🔔 GST Notice Alert</h3>
+          <p id="noticeModalClient" class="text-xs text-purple-200 mt-0.5"></p>
+        </div>
+        <button id="closeNoticeModalBtn" type="button" class="text-purple-200 hover:text-white text-sm font-bold px-2 py-1 rounded">✕</button>
+      </div>
+      <div class="p-5 space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-3 border border-slate-200">
+          <div>
+            <div class="text-[10px] font-semibold text-slate-400 uppercase">GSTIN</div>
+            <div id="noticeModalGstin" class="font-mono font-bold text-slate-800 mt-0.5">-</div>
+          </div>
+          <div>
+            <div class="text-[10px] font-semibold text-slate-400 uppercase">Notice Date</div>
+            <div id="noticeModalDate" class="font-mono font-bold text-purple-700 mt-0.5">-</div>
+          </div>
+        </div>
+        <div class="bg-purple-50 rounded-xl p-3 border border-purple-200">
+          <div class="text-[10px] font-semibold text-purple-600 uppercase">Notice Details</div>
+          <div id="noticeModalStatus" class="font-bold text-purple-950 text-sm mt-1 break-words">-</div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+          <button id="noticeModalPortalBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">🌐 Portal Login</button>
+          <div class="flex items-center gap-2">
+            <button id="noticeModalClearBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">✕ Clear</button>
+            <button id="noticeModalCloseNoticeBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition">✓ Mark Closed</button>
+          </div>
         </div>
       </div>
     </div>
