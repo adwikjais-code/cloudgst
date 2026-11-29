@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: otp-notifier-v1.0
+  RELEASE_TAG: otp-notifier-v1.1
 
 jobs:
   build:
@@ -40,37 +40,40 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p release-apk
-          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.0.apk
+          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.1.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GST-OTP-Notifier-v1.0-APK
-          path: release-apk/GST-OTP-Notifier-v1.0.apk
+          name: GST-OTP-Notifier-v1.1-APK
+          path: release-apk/GST-OTP-Notifier-v1.1.apk
           retention-days: 90
 
-      - name: Publish GitHub Release with GST-OTP-Notifier-v1.0.apk
+      - name: Publish GitHub Release with GST-OTP-Notifier-v1.1.apk
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test -f release-apk/GST-OTP-Notifier-v1.0.apk
+          test -f release-apk/GST-OTP-Notifier-v1.1.apk
           cat > notes_otp.md <<'EOF'
-          ## GST OTP Notifier Android App (v1.0)
+          ## GST OTP Notifier Android App (v1.1 — Instant Speed Fix)
 
-          - Direct installable APK: **`GST-OTP-Notifier-v1.0.apk`**
-          - Gmail IMAP se instant GST OTP detect karke notification + 1-tap Copy / Auto-Copy karta hai.
-          - Setup: App kholein → Gmail ID + Google 16-letter App Password daalein → Save & Start.
+          - Direct installable APK: **`GST-OTP-Notifier-v1.1.apk`**
+          - **Instant Push Fix:** IMAP IDLE event-thread deadlock/drop fixed — ab mail aate hi 1–2 second me notification pop-up + Copy aata hai.
+          - **25s Mobile 5G/4G Keepalive + Network Auto-Reconnect:** Jio/Airtel NAT socket drop aur Wi-Fi↔5G switch par turant reconnect.
+          - **Fast Batch Header Fetch (`FetchProfile`):** Single round-trip me headers read hote hain.
+          - **Broader GST OTP Parser (`DOTALL`):** Multi-line HTML emails, forwarded GST mails, aur sabhi EVC/Login/Validation OTP formats support.
+          - **Android 15 Status Bar Fix:** Top blue header ab clock/battery ke neeche overlap nahi hoga.
           EOF
           {
             echo '```'
-            sha256sum release-apk/GST-OTP-Notifier-v1.0.apk
-            ls -lh release-apk/GST-OTP-Notifier-v1.0.apk
+            sha256sum release-apk/GST-OTP-Notifier-v1.1.apk
+            ls -lh release-apk/GST-OTP-Notifier-v1.1.apk
             echo '```'
           } >> notes_otp.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" \
-            "release-apk/GST-OTP-Notifier-v1.0.apk" \
+            "release-apk/GST-OTP-Notifier-v1.1.apk" \
             --target "$GITHUB_SHA" \
-            --title "GST OTP Notifier Android v1.0" \
+            --title "GST OTP Notifier Android v1.1 (Instant OTP Fix)" \
             --notes-file notes_otp.md

@@ -1,17 +1,30 @@
 package com.adwik.gstotp;
 
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.core.app.ServiceCompat;
 
 import com.sun.mail.imap.IMAPFolder;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.Properties;
 import java.util.concurrent.Executors;
@@ -23,11 +36,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.mail.Address;
 import javax.mail.AuthenticationFailedException;
 import javax.mail.BodyPart;
+import javax.mail.FetchProfile;
 import javax.mail.Folder;
 import javax.mail.Message;
 import javax.mail.Multipart;
 import javax.mail.Session;
 import javax.mail.Store;
+import javax.mail.UIDFolder;
 import javax.mail.event.MessageCountAdapter;
 import javax.mail.event.MessageCountEvent;
 
@@ -38,20 +53,59 @@ public class ImapMonitorService extends Service {
     public static final String ACTION_CHECK_NOW = "com.adwik.gstotp.CHECK_NOW";
     public static final String BROADCAST_UPDATE = "com.adwik.gstotp.UPDATE";
 
+    private static final long KEEPALIVE_SECONDS = 25L;
+
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean forceCheckRequested = new AtomicBoolean(false);
+    private final AtomicBoolean mailArrived = new AtomicBoolean(false);
     private Thread workerThread;
     private volatile IMAPFolder activeFolder;
     private volatile Store activeStore;
     private OtpStore otpStore;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ScheduledExecutorService keepAliveExec = Executors.newSingleThreadScheduledExecutor();
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private volatile long lastNetworkSwitchMs = 0L;
 
     @Override
     public void onCreate() {
         super.onCreate();
         otpStore = new OtpStore(this);
         NotificationHelper.ensureChannels(this);
+        registerNetworkWatcher();
+    }
+
+    private void registerNetworkWatcher() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    long now = System.currentTimeMillis();
+                    if (running.get() && now - lastNetworkSwitchMs > 4000L) {
+                        lastNetworkSwitchMs = now;
+                        // Re-wake or reconnect immediately when network changes (5G <-> Wi-Fi)
+                        interruptIdle();
+                    }
+                }
+            };
+            cm.registerDefaultNetworkCallback(networkCallback);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void startForegroundCompat(Notification notif) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(
+                    this,
+                    NotificationHelper.SERVICE_NOTIF_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            );
+        } else {
+            startForeground(NotificationHelper.SERVICE_NOTIF_ID, notif);
+        }
     }
 
     @Override
@@ -66,8 +120,7 @@ public class ImapMonitorService extends Service {
             return START_NOT_STICKY;
         }
 
-        startForeground(
-                NotificationHelper.SERVICE_NOTIF_ID,
+        startForegroundCompat(
                 NotificationHelper.buildServiceNotification(this, "Connecting to Gmail...")
         );
 
@@ -84,7 +137,6 @@ public class ImapMonitorService extends Service {
         if (!running.get()) {
             startMonitoring();
         } else {
-            // Restart with potentially updated credentials
             stopMonitoring();
             startMonitoring();
         }
@@ -119,11 +171,11 @@ public class ImapMonitorService extends Service {
                 }
             } catch (Exception ignored) {
             }
-        }).start();
+        }, "GstImapWake").start();
     }
 
     private void monitorLoop() {
-        int backoffSec = 3;
+        int backoffSec = 2;
 
         while (running.get()) {
             String email = otpStore.getEmail();
@@ -143,8 +195,10 @@ public class ImapMonitorService extends Service {
                 props.put("mail.imaps.host", "imap.gmail.com");
                 props.put("mail.imaps.port", "993");
                 props.put("mail.imaps.ssl.enable", "true");
-                props.put("mail.imaps.timeout", "20000");
-                props.put("mail.imaps.connectiontimeout", "20000");
+                props.put("mail.imaps.timeout", "15000");
+                props.put("mail.imaps.connectiontimeout", "15000");
+                props.put("mail.imaps.writetimeout", "15000");
+                props.put("mail.imaps.fetchsize", "65536");
 
                 Session session = Session.getInstance(props);
                 Store store = session.getStore("imaps");
@@ -155,25 +209,27 @@ public class ImapMonitorService extends Service {
                 inbox.open(Folder.READ_ONLY);
                 activeFolder = inbox;
 
-                backoffSec = 3;
-                updateStatus("Listening · " + email);
+                backoffSec = 2;
+                updateStatus("Listening (Instant) · " + email);
 
-                // Initial scan (only last 15 mins on fresh start, or everything newer than lastUid)
-                scanRecentMessages(inbox, forceCheckRequested.getAndSet(false));
-
+                // Listener ONLY sets a flag — never fetches body/UID on JavaMail's event thread during IDLE!
                 inbox.addMessageCountListener(new MessageCountAdapter() {
                     @Override
                     public void messagesAdded(MessageCountEvent e) {
-                        for (Message msg : e.getMessages()) {
-                            processMessage(inbox, msg, false);
-                        }
+                        mailArrived.set(true);
                     }
                 });
 
-                // Keep IDLE fresh every 4 minutes so Gmail doesn't silently drop TCP
+                // Initial scan right after connect
+                boolean wasManual = forceCheckRequested.getAndSet(false);
+                scanRecentMessages(inbox, wasManual);
+                int lastCount = inbox.getMessageCount();
+
+                // 25-second keepalive defeats Jio/Airtel/Vi mobile NAT timeouts (usually 60-90s)
+                // and also forces a quick check even if an IDLE push packet was dropped by the carrier.
                 noopFuture = keepAliveExec.scheduleWithFixedDelay(() -> {
                     try {
-                        if (inbox.isOpen()) {
+                        if (running.get() && inbox.isOpen()) {
                             inbox.doCommand(protocol -> {
                                 protocol.simpleCommand("NOOP", null);
                                 return null;
@@ -181,13 +237,22 @@ public class ImapMonitorService extends Service {
                         }
                     } catch (Exception ignored) {
                     }
-                }, 4, 4, TimeUnit.MINUTES);
+                }, KEEPALIVE_SECONDS, KEEPALIVE_SECONDS, TimeUnit.SECONDS);
 
                 while (running.get() && inbox.isOpen()) {
-                    if (forceCheckRequested.getAndSet(false)) {
-                        scanRecentMessages(inbox, true);
-                    }
+                    // Block in IMAP IDLE until Gmail pushes * EXISTS (sub-second!) or 25s NOOP wakes it
                     inbox.idle(true);
+
+                    if (!running.get() || !inbox.isOpen()) break;
+
+                    boolean manual = forceCheckRequested.getAndSet(false);
+                    boolean arrived = mailArrived.getAndSet(false);
+                    int curCount = inbox.getMessageCount();
+
+                    if (manual || arrived || curCount != lastCount) {
+                        lastCount = curCount;
+                        scanRecentMessages(inbox, manual);
+                    }
                 }
 
             } catch (AuthenticationFailedException authEx) {
@@ -203,7 +268,7 @@ public class ImapMonitorService extends Service {
                 } catch (InterruptedException ie) {
                     break;
                 }
-                backoffSec = Math.min(backoffSec * 2, 30);
+                backoffSec = Math.min(backoffSec * 2, 15);
             } finally {
                 if (noopFuture != null) noopFuture.cancel(true);
                 closeConnectionQuietly();
@@ -212,49 +277,82 @@ public class ImapMonitorService extends Service {
     }
 
     private void scanRecentMessages(IMAPFolder inbox, boolean manualCheck) {
+        PowerManager.WakeLock wl = null;
         try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GstOtpNotifier:ScanLock");
+                wl.acquire(15_000L);
+            }
+
             int total = inbox.getMessageCount();
             if (total <= 0) return;
 
             long lastUid = otpStore.getLastSeenUid();
-            int lookback = manualCheck ? 15 : 10;
+            int lookback = manualCheck ? 20 : 12;
             int start = Math.max(1, total - lookback + 1);
             Message[] msgs = inbox.getMessages(start, total);
 
-            long maxUid = lastUid;
-            long cutoffMs = System.currentTimeMillis() - (manualCheck ? 30 * 60_000L : 10 * 60_000L);
+            // Batch-fetch ENVELOPE + UID in ONE single fast IMAP round-trip (<150ms)
+            FetchProfile fp = new FetchProfile();
+            fp.add(FetchProfile.Item.ENVELOPE);
+            fp.add(UIDFolder.FetchProfileItem.UID);
+            inbox.fetch(msgs, fp);
+
+            long maxProcessedUid = lastUid;
+            long cutoffMs = System.currentTimeMillis() - (manualCheck ? 60 * 60_000L : 15 * 60_000L);
+            int foundCount = 0;
 
             for (Message msg : msgs) {
                 long uid = inbox.getUID(msg);
-                if (uid > maxUid) maxUid = uid;
 
                 if (!manualCheck && lastUid > 0 && uid <= lastUid) {
                     continue;
                 }
 
-                Date received = msg.getReceivedDate();
-                if (received == null) received = msg.getSentDate();
-                if (received != null && received.getTime() < cutoffMs) {
-                    continue;
+                // For fresh start (lastUid == 0) or manual check, skip old emails outside window.
+                // For real-time arrivals (lastUid > 0 && uid > lastUid), NEVER drop by clock skew!
+                if (manualCheck || lastUid == 0) {
+                    Date received = msg.getReceivedDate();
+                    if (received == null) received = msg.getSentDate();
+                    if (received != null && received.getTime() < cutoffMs) {
+                        if (uid > maxProcessedUid) maxProcessedUid = uid;
+                        continue;
+                    }
                 }
 
-                processMessage(inbox, msg, manualCheck);
+                if (processMessage(msg, uid, manualCheck)) {
+                    foundCount++;
+                }
+
+                if (uid > maxProcessedUid) {
+                    maxProcessedUid = uid;
+                }
             }
 
-            if (maxUid > lastUid) {
-                otpStore.setLastSeenUid(maxUid);
+            if (maxProcessedUid > lastUid) {
+                otpStore.setLastSeenUid(maxProcessedUid);
+            }
+
+            if (manualCheck) {
+                final int hits = foundCount;
+                mainHandler.post(() -> Toast.makeText(
+                        getApplicationContext(),
+                        hits > 0 ? ("Found " + hits + " GST OTP!") : "No new GST OTP in last 60 min",
+                        Toast.LENGTH_SHORT
+                ).show());
             }
         } catch (Exception ignored) {
+        } finally {
+            try {
+                if (wl != null && wl.isHeld()) wl.release();
+            } catch (Exception ignored) {
+            }
         }
     }
 
-    private void processMessage(IMAPFolder inbox, Message msg, boolean manualCheck) {
+    private boolean processMessage(Message msg, long uid, boolean manualCheck) {
         try {
-            long uid = inbox.getUID(msg);
-            if (uid > otpStore.getLastSeenUid()) {
-                otpStore.setLastSeenUid(uid);
-            }
-
             String from = "";
             Address[] fromArr = msg.getFrom();
             if (fromArr != null && fromArr.length > 0) {
@@ -263,14 +361,17 @@ public class ImapMonitorService extends Service {
             String subject = msg.getSubject() != null ? msg.getSubject() : "";
 
             if (!GstOtpParser.isLikelyGstOtpEmail(from, subject)) {
-                return;
+                return false;
             }
 
             String body = extractText(msg);
             GstOtpParser.ParsedOtp parsed = GstOtpParser.parse(from, subject, body);
-            if (parsed == null) return;
+            if (parsed == null) return false;
 
-            Date date = msg.getReceivedDate() != null ? msg.getReceivedDate() : new Date();
+            Date date = msg.getReceivedDate();
+            if (date == null) date = msg.getSentDate();
+            if (date == null) date = new Date();
+
             OtpStore.OtpEntry entry = new OtpStore.OtpEntry(
                     parsed.otp,
                     parsed.clientName,
@@ -287,9 +388,11 @@ public class ImapMonitorService extends Service {
                 }
                 NotificationHelper.showOtpNotification(this, entry, copied);
                 notifyUi();
+                return true;
             }
         } catch (Exception ignored) {
         }
+        return false;
     }
 
     private boolean tryAutoCopy(String otp) {
@@ -318,6 +421,9 @@ public class ImapMonitorService extends Service {
             if (content instanceof Multipart) {
                 return extractFromMultipart((Multipart) content);
             }
+            if (content instanceof InputStream) {
+                return readStream((InputStream) content);
+            }
         } catch (Exception ignored) {
         }
         return "";
@@ -327,19 +433,36 @@ public class ImapMonitorService extends Service {
         String htmlFallback = "";
         for (int i = 0; i < mp.getCount(); i++) {
             BodyPart part = mp.getBodyPart(i);
-            String ct = part.getContentType().toLowerCase();
+            String ct = part.getContentType() != null ? part.getContentType().toLowerCase() : "";
+            Object c = part.getContent();
             if (ct.contains("text/plain")) {
-                Object c = part.getContent();
                 if (c instanceof String) return (String) c;
+                if (c instanceof InputStream) return readStream((InputStream) c);
             } else if (ct.contains("text/html")) {
-                Object c = part.getContent();
                 if (c instanceof String) htmlFallback = (String) c;
-            } else if (part.getContent() instanceof Multipart) {
-                String nested = extractFromMultipart((Multipart) part.getContent());
+                else if (c instanceof InputStream) htmlFallback = readStream((InputStream) c);
+            } else if (c instanceof Multipart) {
+                String nested = extractFromMultipart((Multipart) c);
                 if (!nested.isEmpty()) return nested;
             }
         }
         return htmlFallback;
+    }
+
+    private String readStream(InputStream is) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            int total = 0;
+            while ((n = is.read(buf)) != -1 && total < 256 * 1024) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private void closeConnectionQuietly() {
@@ -377,6 +500,13 @@ public class ImapMonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        try {
+            if (networkCallback != null) {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {
+        }
         stopMonitoring();
         keepAliveExec.shutdownNow();
         super.onDestroy();
