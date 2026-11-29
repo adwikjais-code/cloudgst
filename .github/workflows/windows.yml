@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.9
+  RELEASE_TAG: windows-v6.3.10
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.9)
+          ## CloudGST Windows PC App (v6.3.10)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,9 +113,9 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naya Update (v6.3.9):
-          - 🌐 **Clients Page par `🌐 Portal Login` Button:** Client Directory ke purane `Login` button ki jagah ab wahi **`🌐 Portal Login`** button hai (ID/Password auto-fill + `GSTR-1` & `GSTR-3B` Prepare Online shortcuts!).
-          - 🛡️ **Includes v6.3.8 Access Denied Fix.**
+          ### Naya Update (v6.3.10):
+          - 📤 **GSTR-1 JSON Upload Hardening:** Auto-upload pehle FY + Quarter + Month + SEARCH pakka karta hai, phir `GSTR-1` `PREPARE OFFLINE` click karta hai + AngularJS digest + already-filed detection + WAF-safe dashboard recovery.
+          - 🌐 **Includes v6.3.9 Clients Page `🌐 Portal Login` & v6.3.8 Access Denied Fix.**
           EOF
           {
             echo '```'
@@ -129,5 +129,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.9 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.10 (Setup + Portable .exe)" \
             --notes-file notes_win.md

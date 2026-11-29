@@ -14,6 +14,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -56,10 +58,12 @@ public class PortalLoginActivity extends Activity {
     private String targetMonTitle = ""; // e.g. "Oct"
     private String periodLabel = "";    // e.g. "October (2026-27)"
 
+    private static final int FILE_CHOOSER_REQ = 4109;
     private String prepTarget = "";
     private int prepRunSeq = 0;
     private int prepTries = 0;
     private int prepNoneTicks = 0;
+    private ValueCallback<Uri[]> fileChooserCallback = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -175,6 +179,42 @@ public class PortalLoginActivity extends Activity {
                     startActivity(new Intent(Intent.ACTION_VIEW, u));
                 } catch (Exception ignored) { }
                 return true;
+            }
+        });
+
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                if (fileChooserCallback != null) {
+                    try { fileChooserCallback.onReceiveValue(null); } catch (Exception ignored) { }
+                    fileChooserCallback = null;
+                }
+                fileChooserCallback = callback;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    startActivityForResult(Intent.createChooser(intent, "GSTR-1 JSON file chunein"), FILE_CHOOSER_REQ);
+                    return true;
+                } catch (Exception e) {
+                    try {
+                        Intent fallback = params != null ? params.createIntent() : new Intent(Intent.ACTION_GET_CONTENT);
+                        if (fallback.getType() == null) fallback.setType("*/*");
+                        startActivityForResult(fallback, FILE_CHOOSER_REQ);
+                        return true;
+                    } catch (Exception e2) {
+                        if (fileChooserCallback != null) {
+                            fileChooserCallback.onReceiveValue(null);
+                            fileChooserCallback = null;
+                        }
+                        Toast.makeText(PortalLoginActivity.this, "File picker khol nahi paye", Toast.LENGTH_SHORT).show();
+                        return false;
+                    }
+                }
             }
         });
 
@@ -436,9 +476,38 @@ public class PortalLoginActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == FILE_CHOOSER_REQ) {
+            ValueCallback<Uri[]> cb = fileChooserCallback;
+            fileChooserCallback = null;
+            if (cb != null) {
+                Uri[] results = null;
+                if (resultCode == RESULT_OK && data != null) {
+                    if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                        int n = data.getClipData().getItemCount();
+                        results = new Uri[n];
+                        for (int i = 0; i < n; i++) {
+                            results[i] = data.getClipData().getItemAt(i).getUri();
+                        }
+                    } else if (data.getData() != null) {
+                        results = new Uri[] { data.getData() };
+                    }
+                }
+                try { cb.onReceiveValue(results); } catch (Exception ignored) { }
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
     protected void onDestroy() {
         prepRunSeq++;
         handler.removeCallbacksAndMessages(null);
+        if (fileChooserCallback != null) {
+            try { fileChooserCallback.onReceiveValue(null); } catch (Exception ignored) { }
+            fileChooserCallback = null;
+        }
         if (web != null) {
             web.destroy();
             web = null;
