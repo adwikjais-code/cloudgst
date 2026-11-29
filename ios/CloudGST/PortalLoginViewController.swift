@@ -217,6 +217,9 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private var prepRunSeq = 0
     private var prepTicks = 0
     private var prepNoneTicks = 0
+    private var dlOpenedView = false
+    private var dlOpenedSummary = false
+    private var accessDeniedCount = 0
     private var prepWork: DispatchWorkItem?
     private var activeDownloadDestinations: [ObjectIdentifier: URL] = [:]
     private var activeDownloadSources: [ObjectIdentifier: WKWebView] = [:]
@@ -582,6 +585,9 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         prepTarget = nil
         prepTicks = 0
         prepNoneTicks = 0
+        dlOpenedView = false
+        dlOpenedSummary = false
+        accessDeniedCount = 0
         prepWork?.cancel()
         prepWork = nil
     }
@@ -678,25 +684,42 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
             case "OPENED_VIEW":
                 self.prepNoneTicks = 0
-                self.setStatusBanner("⬇️ \(target.label) page khul raha hai — PDF button dhoondh rahe hain...")
-                self.schedulePrepareStep(seq: seq, delay: 1.6)
+                self.dlOpenedView = true
+                self.setStatusBanner("⬇️ \(target.label) page khul raha hai — View Summary / PDF dhoondh rahe hain...")
+                self.schedulePrepareStep(seq: seq, delay: 1.8)
                 return
 
             case "OPENED_SUMMARY":
                 self.prepNoneTicks = 0
-                self.setStatusBanner("⬇️ Summary khul raha hai — PDF download kar rahe hain...")
-                self.schedulePrepareStep(seq: seq, delay: 1.6)
+                self.dlOpenedView = true
+                self.dlOpenedSummary = true
+                self.setStatusBanner("⬇️ Summary khul raha hai — DOWNLOAD (PDF) dhoondh rahe hain...")
+                self.schedulePrepareStep(seq: seq, delay: 1.8)
+                return
+
+            case "ACCESS_DENIED":
+                self.prepNoneTicks = 0
+                self.dlOpenedView = false
+                self.dlOpenedSummary = false
+                self.accessDeniedCount += 1
+                if self.accessDeniedCount >= 2 {
+                    self.cancelPrepare()
+                    self.setStatusBanner("⚠️ GST Portal ne Access Denied diya — Dashboard par 'Return Dashboard' khud tap karein", autoHideAfter: 6.0)
+                    return
+                }
+                self.setStatusBanner("⏳ Portal session refresh ho raha hai (Dashboard)...")
+                self.schedulePrepareStep(seq: seq, delay: 2.6)
                 return
 
             case "GOTO_CERT":
                 self.prepNoneTicks = 0
                 self.setStatusBanner("⬇️ View/Download Certificates khol rahe hain...")
-                self.schedulePrepareStep(seq: seq, delay: 1.6)
+                self.schedulePrepareStep(seq: seq, delay: 2.0)
                 return
 
             case "WAIT_CERT":
                 self.prepNoneTicks = 0
-                self.schedulePrepareStep(seq: seq, delay: 1.2)
+                self.schedulePrepareStep(seq: seq, delay: 1.3)
                 return
 
             case "SETTING":
@@ -770,13 +793,13 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             var bodyU = flat(D.body).toUpperCase();
             var isDash = href.indexOf('/dashboard') >= 0;
 
-            // 1) If GST WAF showed Access Denied (while user is still logged in) -> safely recover via Dashboard tab / auth dashboard
+            // 1) If GST WAF showed Access Denied (while user is still logged in) -> safely recover ONCE via Dashboard
             if (/ACCESS\\s+DENIED/i.test(bodyU)) {
               W.__cgPrepSearchedKey = '';
               var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-              if (dashNav) { dashNav.click(); return 'GOTO_DASH'; }
+              if (dashNav) { dashNav.click(); return 'ACCESS_DENIED'; }
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
-              return 'GOTO_DASH';
+              return 'ACCESS_DENIED';
             }
 
             // 2) Check if already on TARGET Prepare Online page
@@ -799,8 +822,6 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             );
             if (onOtherReturn) {
               W.__cgPrepSearchedKey = '';
-              var retDashLink = D.querySelector('a[href*="/returns/auth/dash"]');
-              if (retDashLink && vis(retDashLink)) { retDashLink.click(); return 'GOTO_DASH'; }
               var mainDash = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
               if (mainDash) { mainDash.click(); return 'GOTO_DASH'; }
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
@@ -906,17 +927,18 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               }
             }
 
-            // 5) On main post-login dashboard -> click Return Dashboard
-            var retLink = D.querySelector('a[href*="/returns/auth/dash"]');
-            if (retLink && vis(retLink)) {
-              retLink.click();
-              return 'GOTO_DASH';
-            }
-            var retBtn = Q('a, button, span, li').find(function(e){
+            // 5) On main post-login dashboard -> prefer the Dashboard RETURN DASHBOARD button (proper SSO handoff to return.gst.gov.in!)
+            if (D.readyState !== 'complete') return 'NONE';
+            var retBtn = Q('button, a').find(function(e){
               return vis(e) && /^RETURNS?\\s+DASHBOARD$/i.test(flat(e));
             });
             if (retBtn) {
               retBtn.click();
+              return 'GOTO_DASH';
+            }
+            var retLink = D.querySelector('a[href*="/returns/auth/dash"]');
+            if (retLink && vis(retLink)) {
+              retLink.click();
               return 'GOTO_DASH';
             }
 
@@ -930,10 +952,14 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
     private func buildDownloadReturnScript(is3b: Bool, period: TargetPeriod) -> String {
         let targetKey = "DL|\(prepRunSeq)|\(is3b ? "GSTR-3B" : "GSTR-1")|\(period.fyLabel)|\(period.monFull)"
+        let openedViewJS = dlOpenedView ? "true" : "false"
+        let openedSummaryJS = dlOpenedSummary ? "true" : "false"
         return """
         (function(){
           try {
             var IS3B = \(is3b ? "true" : "false");
+            var OPENED_VIEW = \(openedViewJS);
+            var OPENED_SUMMARY = \(openedSummaryJS);
             var FY = \(jsQuote(period.fyLabel));
             var MONF = \(jsQuote(period.monFull));
             var MONS = \(jsQuote(period.monShort));
@@ -953,9 +979,9 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             if (/ACCESS\\s+DENIED/i.test(bodyU)) {
               W.__cgDlSearchedKey = '';
               var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-              if (dashNav) { dashNav.click(); return 'GOTO_DASH'; }
+              if (dashNav) { dashNav.click(); return 'ACCESS_DENIED'; }
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
-              return 'GOTO_DASH';
+              return 'ACCESS_DENIED';
             }
 
             // Dismiss informational modals
@@ -977,15 +1003,15 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               } catch (_) { return true; }
             };
 
-            // 1) If we opened the Filed Return View/Summary page in this download run (or already on target month's GSTR-1 Summary page) -> click Download (PDF) / View Summary
+            // 1) If we opened the Filed Return View/Summary page in this run (tracked in NATIVE state so full page loads never wipe it!) -> click Download (PDF) / View Summary
             var alreadyOnG1Summary = !IS3B && !isDash && bs.some(function(b){
               return vis(b) && isEnabled(b) && /^DOWNLOAD\\s*\\(\\s*PDF\\s*\\)$/i.test(flat(b));
-            }) && (/GSTR-?1/i.test(bodyU) || /OUTWARD\\s+SUPPLIES/i.test(bodyU)) && (bodyU.indexOf(MONF) >= 0 || W.__cgDlOpenedViewKey === TKEY);
+            }) && (/GSTR-?1/i.test(bodyU) || /OUTWARD\\s+SUPPLIES/i.test(bodyU)) && (bodyU.indexOf(MONF) >= 0 || OPENED_VIEW);
 
-            var onTargetView = alreadyOnG1Summary || (!isDash && (W.__cgDlOpenedViewKey === TKEY) && (
+            var onTargetView = alreadyOnG1Summary || (!isDash && OPENED_VIEW && (
               IS3B
                 ? (href.indexOf('gstr3b') >= 0 || href.indexOf('return3b') >= 0 || /GSTR-?3B/i.test(bodyU))
-                : (href.indexOf('gstr1') >= 0 || href.indexOf('returns2') >= 0 || /GSTR-?1|OUTWARD\\s+SUPPLIES/i.test(bodyU))
+                : (href.indexOf('gstr1') >= 0 || href.indexOf('returns2') >= 0 || href.indexOf('summary') >= 0 || /GSTR-?1|OUTWARD\\s+SUPPLIES/i.test(bodyU))
             ));
             if (onTargetView) {
               if (!IS3B) {
@@ -1001,7 +1027,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                   g1PdfBtn.click();
                   return 'CLICKED_DOWNLOAD';
                 }
-                if (W.__cgDlSummaryKey !== TKEY) {
+                if (!OPENED_SUMMARY && W.__cgDlSummaryKey !== TKEY) {
                   var sumBtn = bs.find(function(b){
                     if (!vis(b) || !isEnabled(b)) return false;
                     return /^VIEW\\s+SUMMARY$/i.test(flat(b));
@@ -1016,7 +1042,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                     return 'OPENED_SUMMARY';
                   }
                 }
-                return 'OPENED_VIEW';
+                return OPENED_SUMMARY ? 'OPENED_SUMMARY' : 'OPENED_VIEW';
               } else {
                 // GSTR-3B Filed View page: click DOWNLOAD FILED GSTR-3B / DOWNLOAD (PDF)
                 var dl3b = bs.find(function(b){
@@ -1039,7 +1065,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               }
             }
 
-            // 2) If currently on another page (different return, certificates, profile, offline) -> go back to Returns Dashboard safely
+            // 2) If currently on another page (different return, certificates, profile, offline) -> go via main Dashboard (NEVER direct cross-app /returns/auth/dash from /returns2/ which triggers WAF Access Denied!)
             var onOtherSubPage = !isDash && (
               href.indexOf('/returns/auth/gstr') >= 0 ||
               href.indexOf('/returns2/') >= 0 ||
@@ -1050,8 +1076,6 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             );
             if (onOtherSubPage) {
               W.__cgDlSearchedKey = '';
-              var rdl = D.querySelector('a[href*="/returns/auth/dash"]');
-              if (rdl && vis(rdl)) { rdl.click(); return 'GOTO_DASH'; }
               var md = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
               if (md) { md.click(); return 'GOTO_DASH'; }
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
@@ -1165,11 +1189,12 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               }
             }
 
-            // 4) Main Dashboard -> click Return Dashboard
+            // 4) Main Dashboard -> prefer the Dashboard RETURN DASHBOARD button (proper SSO handoff!)
+            if (D.readyState !== 'complete') return 'NONE';
+            var retBtn = Q('button, a').find(function(e){ return vis(e) && /^RETURNS?\\s+DASHBOARD$/i.test(flat(e)); });
+            if (retBtn) { retBtn.click(); return 'GOTO_DASH'; }
             var retLink = D.querySelector('a[href*="/returns/auth/dash"]');
             if (retLink && vis(retLink)) { retLink.click(); return 'GOTO_DASH'; }
-            var retBtn = Q('a, button, span, li').find(function(e){ return vis(e) && /^RETURNS?\\s+DASHBOARD$/i.test(flat(e)); });
-            if (retBtn) { retBtn.click(); return 'GOTO_DASH'; }
 
             return 'NONE';
           } catch (e) {
@@ -1197,9 +1222,9 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             var bodyU = flat(D.body).toUpperCase();
             if (/ACCESS\\s+DENIED/i.test(bodyU)) {
               var dashNav = D.querySelector('a[href*="/services/auth/dashboard"]') || Q('a, button').find(function(e){ return vis(e) && /^DASHBOARD$/i.test(flat(e)); });
-              if (dashNav) { dashNav.click(); return 'GOTO_DASH'; }
+              if (dashNav) { dashNav.click(); return 'ACCESS_DENIED'; }
               location.href = 'https://services.gst.gov.in/services/auth/dashboard';
-              return 'GOTO_DASH';
+              return 'ACCESS_DENIED';
             }
 
             // Dismiss modals
