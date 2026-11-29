@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.Gravity;
@@ -182,6 +183,8 @@ public class PortalLoginActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
+        s.setSupportMultipleWindows(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
         portalCookieManager.setAcceptCookie(true);
         portalCookieManager.setAcceptThirdPartyCookies(web, true);
@@ -230,7 +233,7 @@ public class PortalLoginActivity extends Activity {
                     if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
                         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                     }
-                    startActivityForResult(Intent.createChooser(intent, "GSTR-1 JSON file chunein"), FILE_CHOOSER_REQ);
+                    startActivityForResult(Intent.createChooser(intent, "File chunein"), FILE_CHOOSER_REQ);
                     return true;
                 } catch (Exception e) {
                     try {
@@ -248,34 +251,54 @@ public class PortalLoginActivity extends Activity {
                     }
                 }
             }
+
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                try {
+                    final WebView popup = new WebView(PortalLoginActivity.this);
+                    if (PhoneLogin.multiProfileSupported()) {
+                        try { WebViewCompat.setProfile(popup, PORTAL_PROFILE); } catch (Throwable ignored) { }
+                    }
+                    WebSettings ps = popup.getSettings();
+                    ps.setJavaScriptEnabled(true);
+                    ps.setDomStorageEnabled(true);
+                    ps.setUserAgentString(view.getSettings().getUserAgentString());
+                    if (portalCookieManager != null) {
+                        portalCookieManager.setAcceptCookie(true);
+                        portalCookieManager.setAcceptThirdPartyCookies(popup, true);
+                    }
+                    popup.setDownloadListener((url, userAgent, disposition, mime, size) -> {
+                        handlePortalDownload(url, userAgent, disposition, mime);
+                        handler.postDelayed(() -> {
+                            try { popup.destroy(); } catch (Throwable ignored) { }
+                        }, 1500);
+                    });
+                    popup.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public void onPageFinished(WebView pv, String purl) {
+                            if (purl != null && (purl.startsWith("http://") || purl.startsWith("https://"))
+                                    && !purl.toLowerCase(Locale.US).contains("download")) {
+                                handler.postDelayed(() -> {
+                                    try {
+                                        if (web != null) web.loadUrl(purl);
+                                        pv.destroy();
+                                    } catch (Throwable ignored) { }
+                                }, 900);
+                            }
+                        }
+                    });
+                    WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                    transport.setWebView(popup);
+                    resultMsg.sendToTarget();
+                    return true;
+                } catch (Throwable t) {
+                    return false;
+                }
+            }
         });
 
-        web.setDownloadListener((url, userAgent, disposition, mime, size) -> {
-            if (url == null || url.isEmpty()) return;
-            final String fname = guessDownloadName(url, disposition, mime);
-            final String safeMime = (mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime;
-            if (url.startsWith("blob:")) {
-                captureBlobDownload(url, fname, safeMime);
-                return;
-            }
-            if (url.startsWith("data:")) {
-                saveDataUriDownload(url, fname, safeMime);
-                return;
-            }
-            Uri u = Uri.parse(url);
-            String scheme = u == null || u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.US);
-            if (!"https".equals(scheme) && !"http".equals(scheme)) {
-                Toast.makeText(PortalLoginActivity.this, "Invalid download URI scheme",
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
-            final String cookie = portalCookieManager != null ? portalCookieManager.getCookie(url) : "";
-            final String referer = web != null ? web.getUrl() : LOGIN_URL;
-            final String ua = (userAgent == null || userAgent.isEmpty())
-                    ? (web != null ? web.getSettings().getUserAgentString() : "") : userAgent;
-            Toast.makeText(PortalLoginActivity.this, "⬇️ Download ho raha hai: " + fname, Toast.LENGTH_SHORT).show();
-            new Thread(() -> downloadAuthenticatedUrl(url, ua, cookie, referer, fname, safeMime)).start();
-        });
+        web.setDownloadListener((url, userAgent, disposition, mime, size) ->
+                handlePortalDownload(url, userAgent, disposition, mime));
 
         // Har client ke liye fresh isolated portal session (purane client ke cookies clear)
         try {
@@ -286,6 +309,33 @@ public class PortalLoginActivity extends Activity {
         } catch (Throwable ignored) {
             web.loadUrl(LOGIN_URL);
         }
+    }
+
+    private void handlePortalDownload(String url, String userAgent, String disposition, String mime) {
+        if (url == null || url.isEmpty()) return;
+        final String fname = guessDownloadName(url, disposition, mime);
+        final String safeMime = (mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime;
+        if (url.startsWith("blob:")) {
+            captureBlobDownload(url, fname, safeMime);
+            return;
+        }
+        if (url.startsWith("data:")) {
+            saveDataUriDownload(url, fname, safeMime);
+            return;
+        }
+        Uri u = Uri.parse(url);
+        String scheme = u == null || u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.US);
+        if (!"https".equals(scheme) && !"http".equals(scheme)) {
+            Toast.makeText(PortalLoginActivity.this, "Invalid download URI scheme",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String cookie = portalCookieManager != null ? portalCookieManager.getCookie(url) : "";
+        final String referer = web != null ? web.getUrl() : LOGIN_URL;
+        final String ua = (userAgent == null || userAgent.isEmpty())
+                ? (web != null ? web.getSettings().getUserAgentString() : "") : userAgent;
+        Toast.makeText(PortalLoginActivity.this, "⬇️ Download ho raha hai: " + fname, Toast.LENGTH_SHORT).show();
+        new Thread(() -> downloadAuthenticatedUrl(url, ua, cookie, referer, fname, safeMime)).start();
     }
 
     private class PortalDownloadBridge {
@@ -375,10 +425,37 @@ public class PortalLoginActivity extends Activity {
     }
 
     private void saveBytesToDownloads(byte[] data, String fileName, String mime) throws Exception {
+        if (isPortalErrorJson(data)) {
+            runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
+                    "⚠️ Portal ne file nahi bheji (error response) — page refresh karke dobara download karein",
+                    Toast.LENGTH_LONG).show());
+            return;
+        }
         String safeMime = (mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime;
+        String finalName = fileName;
+        // Magic-bytes check: %PDF- -> .pdf, PK.. -> .zip (never save PDF as .json!)
+        if (data != null && data.length >= 5
+                && data[0] == '%' && data[1] == 'P' && data[2] == 'D' && data[3] == 'F' && data[4] == '-') {
+            safeMime = "application/pdf";
+            finalName = ensureExt(finalName, ".pdf", new String[]{".json", ".txt", ".bin", ".html", ".htm"});
+        } else if (data != null && data.length >= 4
+                && data[0] == 'P' && data[1] == 'K' && data[2] == 3 && data[3] == 4) {
+            if (!finalName.toLowerCase(Locale.US).endsWith(".xlsx") && !finalName.toLowerCase(Locale.US).endsWith(".docx")) {
+                safeMime = "application/zip";
+                finalName = ensureExt(finalName, ".zip", new String[]{".json", ".txt", ".bin"});
+            }
+        } else if (safeMime.toLowerCase(Locale.US).contains("pdf")) {
+            finalName = ensureExt(finalName, ".pdf", new String[]{".json", ".txt", ".bin", ".html", ".htm"});
+        } else if (safeMime.toLowerCase(Locale.US).contains("json")) {
+            finalName = ensureExt(finalName, ".json", new String[]{".txt", ".bin"});
+        } else if (safeMime.toLowerCase(Locale.US).contains("csv")) {
+            finalName = ensureExt(finalName, ".csv", new String[]{".txt", ".bin"});
+        }
+
+        final String savedName = finalName;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContentValues cv = new ContentValues();
-            cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+            cv.put(MediaStore.Downloads.DISPLAY_NAME, savedName);
             cv.put(MediaStore.Downloads.MIME_TYPE, safeMime);
             cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CloudGST");
             Uri outUri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
@@ -391,14 +468,45 @@ public class PortalLoginActivity extends Activity {
         } else {
             File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CloudGST");
             if (!dir.exists()) dir.mkdirs();
-            File f = new File(dir, fileName);
+            File f = new File(dir, savedName);
             try (FileOutputStream fos = new FileOutputStream(f)) {
                 fos.write(data);
                 fos.flush();
             }
         }
         runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
-                "✅ Downloads/CloudGST me save hua: " + fileName, Toast.LENGTH_LONG).show());
+                "✅ Downloads/CloudGST me save hua: " + savedName, Toast.LENGTH_LONG).show());
+    }
+
+    private boolean isPortalErrorJson(byte[] data) {
+        if (data == null || data.length == 0 || data.length > 4096) return false;
+        try {
+            String txt = new String(data, "UTF-8").trim();
+            if (!txt.startsWith("{") || !txt.endsWith("}")) return false;
+            String low = txt.toLowerCase(Locale.US);
+            if (low.contains("\"gstin\"") || low.contains("\"b2b\"") || low.contains("\"docdata\"") || low.contains("\"fp\"")) {
+                return false;
+            }
+            return low.contains("\"error\"") || low.contains("\"errorcode\"")
+                    || low.contains("\"status_cd\":\"0\"") || low.contains("\"status_cd\": \"0\"");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private String ensureExt(String name, String ext, String[] badExts) {
+        String low = name.toLowerCase(Locale.US);
+        if (low.endsWith(ext)) return name;
+        for (String bad : badExts) {
+            if (low.endsWith(bad)) {
+                return name.substring(0, name.length() - bad.length()) + ext;
+            }
+        }
+        int dot = name.lastIndexOf('.');
+        if (dot > 0 && (name.length() - dot) >= 2 && (name.length() - dot) <= 6) {
+            return name;
+        }
+        return name + ext;
     }
 
     private String guessDownloadName(String url, String disposition, String mime) {

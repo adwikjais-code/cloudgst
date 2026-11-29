@@ -96,6 +96,7 @@ function buildPrepareScript(targetType, period) {
 function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, iconPath }) {
   const period = resolveTargetPeriod(fp, periodLabel);
   const titleParts = [gstin, period.displayLabel].filter(Boolean);
+  const partName = "portal_win_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -104,7 +105,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     icon: iconPath || undefined,
     autoHideMenuBar: true,
     webPreferences: {
-      partition: "portal_win_" + Date.now() + "_" + Math.floor(Math.random() * 10000),
+      partition: partName,
       contextIsolation: true,
       nodeIntegration: false
     }
@@ -250,17 +251,58 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url && (url.startsWith("http://") || url.startsWith("https://"))) {
-      win.loadURL(url).catch(() => {});
-    }
+    try {
+      const parsed = new URL(url || "about:blank");
+      const host = (parsed.hostname || "").toLowerCase();
+      if (!url || url === "about:blank" || host === "gst.gov.in" || host.endsWith(".gst.gov.in")) {
+        // Preserve target="_blank" POST forms (GST Certificate PDF, Challan PDF, Filed Return PDF)
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            width: 1000,
+            height: 720,
+            autoHideMenuBar: true,
+            webPreferences: {
+              partition: partName,
+              contextIsolation: true,
+              nodeIntegration: false
+            }
+          }
+        };
+      }
+    } catch (_) {}
     return { action: "deny" };
   });
 
-  win.webContents.session.on("will-download", (_ev, item) => {
+  win.webContents.session.on("will-download", (_ev, item, webContents) => {
     try {
       const dlDir = app.getPath("downloads");
-      const clean = String(item.getFilename() || `GST_File_${Date.now()}`).replace(/[\\/:*?"<>|]/g, "_");
+      let clean = String(item.getFilename() || `GST_File_${Date.now()}`).replace(/[\\/:*?"<>|]/g, "_");
+      const mime = String(item.getMimeType() || "").toLowerCase();
+      const low = clean.toLowerCase();
+      if (mime.includes("pdf") && !low.endsWith(".pdf")) {
+        clean = clean.replace(/\.(json|txt|bin|html?)$/i, "") + ".pdf";
+      } else if (mime.includes("zip") && !low.endsWith(".zip") && !low.endsWith(".xlsx")) {
+        clean = clean.replace(/\.(json|txt|bin)$/i, "") + ".zip";
+      } else if (mime.includes("csv") && !low.endsWith(".csv")) {
+        clean = clean.replace(/\.(txt|bin)$/i, "") + ".csv";
+      } else if (mime.includes("json") && !low.endsWith(".json")) {
+        clean = clean.replace(/\.(txt|bin)$/i, "") + ".json";
+      }
       item.setSavePath(path.join(dlDir, clean));
+      setBarStatus(`⬇️ Saved: ${clean}`);
+      // Auto-close blank popup window created purely for a download
+      if (webContents && webContents.id !== win.webContents.id) {
+        const popWin = BrowserWindow.fromWebContents(webContents);
+        if (popWin && !popWin.isDestroyed()) {
+          setTimeout(() => {
+            try {
+              const u = String(webContents.getURL() || "");
+              if (!popWin.isDestroyed() && (!u || u === "about:blank")) popWin.close();
+            } catch (_) {}
+          }, 1200);
+        }
+      }
     } catch (_) {}
   });
 

@@ -2372,16 +2372,32 @@
         lines.push([c.sheetSr, c.category, c.clientType, c.client, c.id, c.gstin, c.firm, c.mobile, c.rDate, c.filed ? "FILED" : "PENDING", c.ptDate, c.dueMon, c.rov, c.reference, c.address, isInactive(c) ? "Inactive" : "Active"].map(escape).join(","));
       });
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      window.cloudGstDownloadBlob(blob, `GST_Clients_${rows.length}_records.csv`);
+      showToast(`${rows.length} clients ki CSV download ho gayi!`);
+    });
+
+    window.cloudGstDownloadBlob = function(blob, fileName) {
+      if (window.CloudGSTNative && typeof window.CloudGSTNative.saveBase64 === "function") {
+        try {
+          const fr = new FileReader();
+          fr.onload = () => {
+            const s = String(fr.result || "");
+            const b64 = s.indexOf(",") >= 0 ? s.slice(s.indexOf(",") + 1) : s;
+            window.CloudGSTNative.saveBase64(fileName, b64);
+          };
+          fr.readAsDataURL(blob);
+          return;
+        } catch (_) {}
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `GST_Clients_${rows.length}_records.csv`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast(`${rows.length} clients ki CSV download ho gayi!`);
-    });
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    };
 
     // Lock Screen & PIN
     document.getElementById("lockAppBtn").addEventListener("click", () => {
