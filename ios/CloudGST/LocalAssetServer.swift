@@ -175,7 +175,7 @@ final class LocalAssetServer {
 
             let fileURL = self.rootURL.appendingPathComponent(rawPath).standardizedFileURL
             // Guard against path traversal outside bundle app/
-            guard fileURL.path.hasPrefix(self.rootURL.path),
+            guard (fileURL.path == self.rootURL.path || fileURL.path.hasPrefix(self.rootURL.path + "/")),
                   FileManager.default.fileExists(atPath: fileURL.path),
                   let body = try? Data(contentsOf: fileURL) else {
                 let notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found"

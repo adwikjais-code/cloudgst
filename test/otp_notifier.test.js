@@ -77,27 +77,31 @@ test("GST OTP Notifier iOS / iPadOS v1.1: sessionGen lock, single DONE guard, ch
   assert.match(app, /wasBackgrounded/);
 });
 
-test("CloudGST iPad / iOS v6.3.28: Turbo Speed GST OTP Engine + Single-Packet Fetch + EVC-Click Turbo Burst + Portal Auto-Fill", () => {
+test("CloudGST iPad / iOS v6.3.29: Turbo Speed GST OTP Engine + Zero-Drop Receive Pump + Email/Mobile OTP Auto-Fill Fix", () => {
   const engine = fs.readFileSync(path.join(ROOT, "ios/CloudGST/GstOtpEngine.swift"), "utf8");
   const settings = fs.readFileSync(path.join(ROOT, "ios/CloudGST/OtpSettingsViewController.swift"), "utf8");
   const portal = fs.readFileSync(path.join(ROOT, "ios/CloudGST/PortalLoginViewController.swift"), "utf8");
   const mainVc = fs.readFileSync(path.join(ROOT, "ios/CloudGST/MainViewController.swift"), "utf8");
+  const server = fs.readFileSync(path.join(ROOT, "ios/CloudGST/LocalAssetServer.swift"), "utf8");
   const appDel = fs.readFileSync(path.join(ROOT, "ios/CloudGST/AppDelegate.swift"), "utf8");
   const plist = fs.readFileSync(path.join(ROOT, "ios/CloudGST/Info.plist"), "utf8");
   const proj = fs.readFileSync(path.join(ROOT, "ios/project.yml"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/ios.yml"), "utf8");
 
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.28"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"117"/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.29"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"118"/);
   assert.match(proj, /UserNotifications\.framework/);
   assert.match(proj, /BackgroundTasks\.framework/);
   assert.match(proj, /Security\.framework/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.28/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.29/);
   assert.match(wf, /runs-on:\s*macos-15-intel/);
   assert.match(plist, /com\.cloudgst\.app\.otp\.refresh/);
 
-  // Engine: Keychain, IMAP IDLE push, sessionGen guard, single DONE guard, Turbo Burst, Single-Packet 8KB fetch, skip NOOP on push, custom mailbox
+  // Engine: Keychain, continuous NSCondition receive pump (no orphaned NWConnection.receive), sessionGen guard, single DONE guard, Turbo Burst, Single-Packet 8KB fetch, skip NOOP on push, custom mailbox, trimmed INTERNALDATE, aligned base64 fallback, safe NSNumber lastSeenUid
   assert.match(engine, /kSecClassGenericPassword/);
+  assert.match(engine, /private let cond = NSCondition\(\)/);
+  assert.match(engine, /private func startReceiveLoop\(\)/);
+  assert.doesNotMatch(engine, /private func fillBuffer\(/);
   assert.match(engine, /private var sessionGen:\s*UInt64\s*=\s*0/);
   assert.match(engine, /sendIdleDoneIfNeeded/);
   assert.match(engine, /cloudGstOtpArrived/);
@@ -105,24 +109,31 @@ test("CloudGST iPad / iOS v6.3.28: Turbo Speed GST OTP Engine + Single-Packet Fe
   assert.match(engine, /BODY\.PEEK\[\]<0\.8192>/);
   assert.match(engine, /if !newMailSignaled/);
   assert.match(engine, /private func examineMailbox/);
+  assert.match(engine, /String\(tail\[\.\.<endQ\]\)\.trimmingCharacters\(in:\s*\.whitespaces\)/);
+  assert.match(engine, /let alignedLen = \(clean\.count \/ 4\) \* 4/);
+  assert.match(engine, /as\? NSNumber\)\?\.uint64Value \?\? 0/);
 
   // Settings sheet: credentials, custom Gmail folder/label & 1-tap Fill in Portal
   assert.match(settings, /onFillOtpInPortal/);
   assert.match(settings, /Auto-fill OTP in GST Portal/);
   assert.match(settings, /mailboxField/);
 
-  // PortalLoginViewController: OTP bar button, EVC click Turbo Trigger hook, Quick-Fill banner & safe AngularJS auto-fill
+  // PortalLoginViewController: OTP bar button, EVC click Turbo Trigger hook, Quick-Fill banner, Email/Mobile OTP exemption in isForbidden, safe AngularJS auto-fill
   assert.match(portal, /openOtpSettingsTapped/);
   assert.match(portal, /portalOtpTrigger/);
   assert.match(portal, /triggerTurboBurst\(seconds:\s*25\)/);
   assert.match(portal, /setupOtpQuickFillBanner/);
   assert.match(portal, /buildOtpAutoFillJS/);
+  assert.match(portal, /var isOtpHint = meta\.indexOf\('otp'\) >= 0/);
+  assert.match(portal, /\\\\bpan\\\\b/);
   assert.match(portal, /triggerHandler\('input'\)/);
   assert.match(portal, /Tap VALIDATE/);
 
-  // MainViewController wires floating OTP pill + lifecycle resume, AppDelegate configures notifications + BGTask
+  // MainViewController wires floating OTP pill + weak script proxy + lifecycle resume, LocalAssetServer path guard, AppDelegate configures notifications + BGTask
+  assert.match(mainVc, /MainScriptWeakProxy/);
   assert.match(mainVc, /setupOtpFloatingPill/);
   assert.match(mainVc, /GstOtpImapMonitor\.shared\.startIfEnabled\(\)/);
+  assert.match(server, /hasPrefix\(self\.rootURL\.path \+ "\/"\)/);
   assert.match(appDel, /GstOtpNotificationCenter\.shared\.configure\(\)/);
   assert.match(appDel, /GstOtpNotificationCenter\.shared\.registerBackgroundRefresh\(\)/);
 });

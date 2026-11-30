@@ -125,8 +125,8 @@ final class GstOtpStore {
     }
 
     var lastSeenUid: UInt64 {
-        get { UInt64(defaults.object(forKey: keyLastUid) as? UInt64 ?? UInt64(defaults.integer(forKey: keyLastUid))) }
-        set { defaults.set(newValue, forKey: keyLastUid) }
+        get { (defaults.object(forKey: keyLastUid) as? NSNumber)?.uint64Value ?? 0 }
+        set { defaults.set(NSNumber(value: newValue), forKey: keyLastUid) }
     }
 
     func saveCredentials(email rawEmail: String, appPassword rawPass: String) {
@@ -508,6 +508,15 @@ enum GstOtpParser {
                let s = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) {
                 return s
             }
+            // If single-packet <0.8192> truncated base64 mid-quantum, align to 4-char boundary
+            let alignedLen = (clean.count / 4) * 4
+            if alignedLen >= 4 {
+                let prefixStr = String(clean.prefix(alignedLen))
+                if let data = Data(base64Encoded: prefixStr),
+                   let s = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) {
+                    return s
+                }
+            }
         } else if encoding.contains("quoted-printable") {
             return decodeQuotedPrintable(body)
         }
@@ -668,10 +677,10 @@ private enum GstImapError: Error {
 private final class GstImapSocket {
     private let conn: NWConnection
     private let queue = DispatchQueue(label: "com.cloudgst.app.otp.imap.socket")
-    private let stateLock = NSLock()
+    private let cond = NSCondition()
     private var buffer = Data()
     private var closed = false
-    private var connectError: Error?
+    private var streamError: Error?
 
     init(host: String, port: UInt16) throws {
         let params = NWParameters.tls
@@ -695,29 +704,31 @@ private final class GstImapSocket {
             guard let self = self else { return }
             switch state {
             case .ready:
-                self.stateLock.lock()
-                if !signaled {
-                    signaled = true
+                self.cond.lock()
+                let shouldSignal = !signaled
+                if shouldSignal { signaled = true }
+                self.cond.unlock()
+                if shouldSignal {
+                    self.startReceiveLoop()
                     readySem.signal()
                 }
-                self.stateLock.unlock()
             case .failed(let err):
-                self.stateLock.lock()
+                self.cond.lock()
                 self.closed = true
-                self.connectError = err
-                if !signaled {
-                    signaled = true
-                    readySem.signal()
-                }
-                self.stateLock.unlock()
+                if self.streamError == nil { self.streamError = err }
+                let shouldSignal = !signaled
+                if shouldSignal { signaled = true }
+                self.cond.broadcast()
+                self.cond.unlock()
+                if shouldSignal { readySem.signal() }
             case .cancelled:
-                self.stateLock.lock()
+                self.cond.lock()
                 self.closed = true
-                if !signaled {
-                    signaled = true
-                    readySem.signal()
-                }
-                self.stateLock.unlock()
+                let shouldSignal = !signaled
+                if shouldSignal { signaled = true }
+                self.cond.broadcast()
+                self.cond.unlock()
+                if shouldSignal { readySem.signal() }
             default:
                 break
             }
@@ -725,15 +736,39 @@ private final class GstImapSocket {
         conn.start(queue: queue)
 
         if readySem.wait(timeout: .now() + 12) == .timedOut {
-            conn.cancel()
+            close()
             throw GstImapError.timeout
         }
-        stateLock.lock()
-        let err = connectError
+        cond.lock()
+        let err = streamError
         let isClosed = closed
-        stateLock.unlock()
+        cond.unlock()
         if let err = err { throw err }
         if isClosed { throw GstImapError.connectionClosed }
+    }
+
+    /// Single persistent receive pump so IDLE timeouts NEVER leave orphaned NWConnection.receive callbacks
+    /// that could consume and discard subsequent server bytes (e.g. `* EXISTS` or `OK IDLE terminated`).
+    private func startReceiveLoop() {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, err in
+            guard let self = self else { return }
+            self.cond.lock()
+            if let data = data, !data.isEmpty {
+                self.buffer.append(data)
+            }
+            if let err = err {
+                if self.streamError == nil { self.streamError = err }
+                self.closed = true
+            } else if isComplete {
+                self.closed = true
+            }
+            let keepGoing = !self.closed
+            self.cond.broadcast()
+            self.cond.unlock()
+            if keepGoing {
+                self.startReceiveLoop()
+            }
+        }
     }
 
     func send(_ text: String) throws {
@@ -750,32 +785,11 @@ private final class GstImapSocket {
         if let err = sendErr { throw err }
     }
 
-    private func fillBuffer(timeoutSec: Double) throws {
-        let sem = DispatchSemaphore(value: 0)
-        var recvData: Data?
-        var recvErr: Error?
-        var isComplete = false
-
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, err in
-            recvData = data
-            recvErr = err
-            isComplete = complete
-            sem.signal()
-        }
-
-        if sem.wait(timeout: .now() + timeoutSec) == .timedOut {
-            throw GstImapError.timeout
-        }
-        if let err = recvErr { throw err }
-        if let data = recvData, !data.isEmpty {
-            buffer.append(data)
-        } else if isComplete {
-            throw GstImapError.connectionClosed
-        }
-    }
-
     func readLine(timeoutSec: Double = 12) throws -> String {
         let crlf = Data([0x0D, 0x0A])
+        let deadline = Date().addingTimeInterval(max(0.05, timeoutSec))
+        cond.lock()
+        defer { cond.unlock() }
         while true {
             if let range = buffer.range(of: crlf) {
                 let lineData = buffer.subdata(in: 0..<range.lowerBound)
@@ -784,13 +798,37 @@ private final class GstImapSocket {
                     ?? String(data: lineData, encoding: .isoLatin1)
                     ?? ""
             }
-            try fillBuffer(timeoutSec: timeoutSec)
+            if let err = streamError { throw err }
+            if closed { throw GstImapError.connectionClosed }
+            if !cond.wait(until: deadline) {
+                if let range = buffer.range(of: crlf) {
+                    let lineData = buffer.subdata(in: 0..<range.lowerBound)
+                    buffer.removeSubrange(0..<range.upperBound)
+                    return String(data: lineData, encoding: .utf8)
+                        ?? String(data: lineData, encoding: .isoLatin1)
+                        ?? ""
+                }
+                if let err = streamError { throw err }
+                if closed { throw GstImapError.connectionClosed }
+                throw GstImapError.timeout
+            }
         }
     }
 
     func readExact(_ count: Int, timeoutSec: Double = 20) throws -> Data {
+        guard count > 0 else { return Data() }
+        let deadline = Date().addingTimeInterval(max(0.05, timeoutSec))
+        cond.lock()
+        defer { cond.unlock() }
         while buffer.count < count {
-            try fillBuffer(timeoutSec: timeoutSec)
+            if let err = streamError { throw err }
+            if closed { throw GstImapError.connectionClosed }
+            if !cond.wait(until: deadline) {
+                if buffer.count >= count { break }
+                if let err = streamError { throw err }
+                if closed { throw GstImapError.connectionClosed }
+                throw GstImapError.timeout
+            }
         }
         let chunk = buffer.subdata(in: 0..<count)
         buffer.removeSubrange(0..<count)
@@ -798,9 +836,10 @@ private final class GstImapSocket {
     }
 
     func close() {
-        stateLock.lock()
+        cond.lock()
         closed = true
-        stateLock.unlock()
+        cond.broadcast()
+        cond.unlock()
         conn.cancel()
     }
 }
@@ -1397,7 +1436,7 @@ final class GstOtpImapMonitor {
         guard let r = text.range(of: "INTERNALDATE \"", options: .caseInsensitive) else { return nil }
         let tail = text[r.upperBound...]
         guard let endQ = tail.firstIndex(of: "\"") else { return nil }
-        let dateStr = String(tail[..<endQ])
+        let dateStr = String(tail[..<endQ]).trimmingCharacters(in: .whitespaces)
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "d-MMM-yyyy HH:mm:ss Z"

@@ -1918,6 +1918,9 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         evaluateOtpFill(js: js, targets: targets, idx: 0) { [weak self] status in
             guard let self = self else { return }
             if status == "filled" || status == "filled_split" {
+                if self.prepTarget == nil {
+                    self.setStatusBanner(nil)
+                }
                 self.showOtpBanner(
                     text: "✅ OTP \(entry.otp) Auto-Filled · \(entry.clientName) — Tap VALIDATE",
                     bgColor: UIColor(red: 0x06 / 255.0, green: 0x5F / 255.0, blue: 0x46 / 255.0, alpha: 1.0),
@@ -1971,8 +1974,9 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
           }
           function isForbidden(el) {
             var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('ng-model') || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
-            if (meta.indexOf('captcha') >= 0 || meta.indexOf('user_pass') >= 0 || meta.indexOf('username') >= 0 || meta.indexOf('gstin') >= 0 || meta.indexOf('search') >= 0 || meta.indexOf('pan') >= 0 || meta.indexOf('mobile') >= 0 || meta.indexOf('email') >= 0) return true;
-            if (meta.indexOf('password') >= 0 && meta.indexOf('one time') < 0 && meta.indexOf('otp') < 0 && meta.indexOf('evc') < 0) return true;
+            var isOtpHint = meta.indexOf('otp') >= 0 || meta.indexOf('evc') >= 0 || meta.indexOf('one time') >= 0;
+            if (meta.indexOf('captcha') >= 0 || meta.indexOf('user_pass') >= 0 || meta.indexOf('username') >= 0 || meta.indexOf('gstin') >= 0 || meta.indexOf('search') >= 0) return true;
+            if (!isOtpHint && (/\\bpan\\b/.test(meta) || meta.indexOf('mobile') >= 0 || meta.indexOf('email') >= 0 || meta.indexOf('password') >= 0)) return true;
             return false;
           }
           function setVal(el, v) {
