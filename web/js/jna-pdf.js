@@ -41,6 +41,30 @@ class JnaPdf {
     this.op(`${this.n(x)} ${this.n(y + r - k)} ${this.n(x + r - k)} ${this.n(y)} ${this.n(x + r)} ${this.n(y)} c`);
     this.op(mode || 'F');
   }
+  qr(x, y, sizePt, text) {
+    if (typeof generateQrMatrix !== "function") return false;
+    const mat = generateQrMatrix(text);
+    if (!mat) return false;
+    const quiet = 2;
+    const total = mat.size + quiet * 2;
+    const cell = sizePt / total;
+    this.setFill(1, 1, 1);
+    this.rect(x, y, sizePt, sizePt, "F");
+    this.setFill(0.05, 0.08, 0.16);
+    for (let r = 0; r < mat.size; r++) {
+      let c = 0;
+      while (c < mat.size) {
+        if (!mat.modules[r * mat.size + c]) { c++; continue; }
+        let run = 1;
+        while (c + run < mat.size && mat.modules[r * mat.size + c + run]) run++;
+        const px = x + (c + quiet) * cell;
+        const py = y + sizePt - (r + quiet + 1) * cell;
+        this.rect(px, py, run * cell + 0.05, cell + 0.05, "F");
+        c += run;
+      }
+    }
+    return true;
+  }
   clean(s) {
     return String(s === null || s === undefined ? "" : s)
       .replace(/[\u0080-\u009F]/g, "")
@@ -518,4 +542,478 @@ function buildEtsyPdfReport(opts) {
   const bytes = doc.build({ title: "Etsy Order-Wise Sales & GST Statement — " + (opts.client || "") });
   return new Blob([bytes], { type: "application/pdf" });
 }
+
+/* =====================================================================================
+   OFFLINE PURE-JS QR CODE GENERATOR (ISO/IEC 18004, Byte Mode, Level M, Versions 1–10)
+   100% offline — zero CDN / API dependency. Used for Dynamic UPI QR Fee Bills & Previews.
+   ===================================================================================== */
+const _QR_GF_EXP = new Uint8Array(512);
+const _QR_GF_LOG = new Uint8Array(256);
+(function initQrGf() {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    _QR_GF_EXP[i] = x;
+    _QR_GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) _QR_GF_EXP[i] = _QR_GF_EXP[i - 255];
+})();
+
+function _qrGfMul(a, b) {
+  if (a === 0 || b === 0) return 0;
+  return _QR_GF_EXP[_QR_GF_LOG[a] + _QR_GF_LOG[b]];
+}
+
+function _qrRsGenPoly(ecLen) {
+  let poly = [1];
+  for (let i = 0; i < ecLen; i++) {
+    const next = new Array(poly.length + 1).fill(0);
+    const factor = _QR_GF_EXP[i];
+    for (let j = 0; j < poly.length; j++) {
+      next[j] ^= poly[j];
+      next[j + 1] ^= _qrGfMul(poly[j], factor);
+    }
+    poly = next;
+  }
+  return poly;
+}
+
+function _qrRsEncode(data, ecLen) {
+  const gen = _qrRsGenPoly(ecLen);
+  const rem = new Uint8Array(ecLen);
+  for (let i = 0; i < data.length; i++) {
+    const factor = data[i] ^ rem[0];
+    for (let j = 0; j < ecLen - 1; j++) rem[j] = rem[j + 1];
+    rem[ecLen - 1] = 0;
+    if (factor !== 0) {
+      for (let j = 0; j < ecLen; j++) rem[j] ^= _qrGfMul(gen[j + 1], factor);
+    }
+  }
+  return rem;
+}
+
+// Level M specifications for Versions 1..10: [dataCodewords, ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data, alignCenters]
+const _QR_VER_M = [
+  null,
+  [16,  10, 1, 16, 0,  0, []],
+  [28,  16, 1, 28, 0,  0, [6, 18]],
+  [44,  26, 1, 44, 0,  0, [6, 22]],
+  [64,  18, 2, 32, 0,  0, [6, 26]],
+  [86,  24, 2, 43, 0,  0, [6, 30]],
+  [108, 16, 4, 27, 0,  0, [6, 34]],
+  [124, 18, 4, 31, 0,  0, [6, 22, 38]],
+  [154, 22, 2, 38, 2, 39, [6, 24, 42]],
+  [182, 22, 3, 36, 2, 37, [6, 26, 46]],
+  [216, 26, 4, 43, 1, 44, [6, 28, 50]]
+];
+
+function _qrBitLen(n) {
+  let b = 0;
+  while (n > 0) { b++; n >>>= 1; }
+  return b;
+}
+
+function _qrFormatBitsM(mask) {
+  const data = (0 << 3) | (mask & 7); // EC Level M = 00
+  let d = data << 10;
+  while (_qrBitLen(d) >= 11) d ^= 0x537 << (_qrBitLen(d) - 11);
+  return ((data << 10) | d) ^ 0x5412;
+}
+
+function _qrVersionBits(ver) {
+  let d = ver << 12;
+  while (_qrBitLen(d) >= 13) d ^= 0x1f25 << (_qrBitLen(d) - 13);
+  return (ver << 12) | d;
+}
+
+function generateQrMatrix(text) {
+  const str = String(text || "");
+  if (!str) return null;
+  const bytes = typeof TextEncoder !== "undefined"
+    ? new TextEncoder().encode(str)
+    : Uint8Array.from(unescape(encodeURIComponent(str)), c => c.charCodeAt(0));
+
+  // Pick smallest version 1..10 at Level M that fits byte-mode header + payload
+  let ver = 0;
+  for (let v = 1; v <= 10; v++) {
+    const capBits = _QR_VER_M[v][0] * 8;
+    const countBits = v >= 10 ? 16 : 8;
+    if (4 + countBits + bytes.length * 8 <= capBits) { ver = v; break; }
+  }
+  if (!ver) return null;
+
+  const spec = _QR_VER_M[ver];
+  const dataCw = spec[0], ecLen = spec[1], g1B = spec[2], g1D = spec[3], g2B = spec[4], g2D = spec[5], align = spec[6];
+  const countBits = ver >= 10 ? 16 : 8;
+
+  // Build data bit stream
+  const bits = [];
+  const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+  pushBits(0b0100, 4); // Byte mode
+  pushBits(bytes.length, countBits);
+  for (let i = 0; i < bytes.length; i++) pushBits(bytes[i], 8);
+  const maxBits = dataCw * 8;
+  const termLen = Math.min(4, maxBits - bits.length);
+  for (let i = 0; i < termLen; i++) bits.push(0);
+  while (bits.length % 8 !== 0) bits.push(0);
+
+  const cw = new Uint8Array(dataCw);
+  let byteIdx = 0;
+  for (let i = 0; i < bits.length; i += 8) {
+    let v = 0;
+    for (let b = 0; b < 8; b++) v = (v << 1) | bits[i + b];
+    cw[byteIdx++] = v;
+  }
+  const padBytes = [0xec, 0x11];
+  let padI = 0;
+  while (byteIdx < dataCw) cw[byteIdx++] = padBytes[padI++ & 1];
+
+  // Split into RS blocks & interleave data + EC codewords
+  const dataBlocks = [];
+  const ecBlocks = [];
+  let off = 0;
+  for (let b = 0; b < g1B; b++) {
+    const blk = cw.subarray(off, off + g1D);
+    off += g1D;
+    dataBlocks.push(blk);
+    ecBlocks.push(_qrRsEncode(blk, ecLen));
+  }
+  for (let b = 0; b < g2B; b++) {
+    const blk = cw.subarray(off, off + g2D);
+    off += g2D;
+    dataBlocks.push(blk);
+    ecBlocks.push(_qrRsEncode(blk, ecLen));
+  }
+  const finalBytes = [];
+  const maxD = Math.max(g1D, g2D);
+  for (let i = 0; i < maxD; i++) {
+    for (let b = 0; b < dataBlocks.length; b++) {
+      if (i < dataBlocks[b].length) finalBytes.push(dataBlocks[b][i]);
+    }
+  }
+  for (let i = 0; i < ecLen; i++) {
+    for (let b = 0; b < ecBlocks.length; b++) finalBytes.push(ecBlocks[b][i]);
+  }
+
+  const size = ver * 4 + 17;
+  const base = new Uint8Array(size * size);
+  const isFunc = new Uint8Array(size * size);
+  const setFn = (r, c, dark) => {
+    if (r < 0 || c < 0 || r >= size || c >= size) return;
+    base[r * size + c] = dark ? 1 : 0;
+    isFunc[r * size + c] = 1;
+  };
+
+  // Finder patterns + separators
+  const drawFinder = (tr, tc) => {
+    for (let dr = -1; dr <= 7; dr++) {
+      for (let dc = -1; dc <= 7; dc++) {
+        const r = tr + dr, c = tc + dc;
+        if (r < 0 || c < 0 || r >= size || c >= size) continue;
+        const dist = Math.max(Math.abs(dr - 3), Math.abs(dc - 3));
+        setFn(r, c, dist !== 2 && dist !== 4);
+      }
+    }
+  };
+  drawFinder(0, 0);
+  drawFinder(0, size - 7);
+  drawFinder(size - 7, 0);
+
+  // Timing patterns
+  for (let i = 8; i < size - 8; i++) {
+    setFn(6, i, (i & 1) === 0);
+    setFn(i, 6, (i & 1) === 0);
+  }
+
+  // Alignment patterns (V2+)
+  for (let i = 0; i < align.length; i++) {
+    for (let j = 0; j < align.length; j++) {
+      const ar = align[i], ac = align[j];
+      if ((ar <= 8 && ac <= 8) || (ar <= 8 && ac >= size - 9) || (ar >= size - 9 && ac <= 8)) continue;
+      for (let dr = -2; dr <= 2; dr++) {
+        for (let dc = -2; dc <= 2; dc++) {
+          setFn(ar + dr, ac + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+        }
+      }
+    }
+  }
+
+  // Reserve format info cells & dark module
+  for (let i = 0; i <= 8; i++) {
+    if (i !== 6) { setFn(8, i, 0); setFn(i, 8, 0); }
+  }
+  for (let i = size - 8; i < size; i++) {
+    setFn(8, i, 0);
+    setFn(i, 8, 0);
+  }
+  setFn(4 * ver + 9, 8, 1);
+
+  // Version info (V7+)
+  if (ver >= 7) {
+    const vBits = _qrVersionBits(ver);
+    for (let i = 0; i < 18; i++) {
+      const dark = ((vBits >>> i) & 1) === 1;
+      const a = Math.floor(i / 3), b = size - 11 + (i % 3);
+      setFn(a, b, dark);
+      setFn(b, a, dark);
+    }
+  }
+
+  // Place data bits in standard upward/downward zigzag
+  let bitCursor = 0;
+  const totalDataBits = finalBytes.length * 8;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    const upward = (((right + 1) & 2) === 0);
+    for (let vert = 0; vert < size; vert++) {
+      const r = upward ? (size - 1 - vert) : vert;
+      for (let j = 0; j < 2; j++) {
+        const c = right - j;
+        if (isFunc[r * size + c]) continue;
+        let dark = 0;
+        if (bitCursor < totalDataBits) {
+          dark = (finalBytes[bitCursor >>> 3] >>> (7 - (bitCursor & 7))) & 1;
+          bitCursor++;
+        }
+        base[r * size + c] = dark;
+      }
+    }
+  }
+
+  // Format placement helper
+  const applyFormat = (mod, mask) => {
+    const f = _qrFormatBitsM(mask);
+    for (let i = 0; i <= 5; i++) mod[i * size + 8] = (f >>> i) & 1;
+    mod[7 * size + 8] = (f >>> 6) & 1;
+    mod[8 * size + 8] = (f >>> 7) & 1;
+    mod[8 * size + 7] = (f >>> 8) & 1;
+    for (let i = 9; i < 15; i++) mod[8 * size + (14 - i)] = (f >>> i) & 1;
+    for (let i = 0; i < 8; i++) mod[8 * size + (size - 1 - i)] = (f >>> i) & 1;
+    for (let i = 8; i < 15; i++) mod[(size - 15 + i) * size + 8] = (f >>> i) & 1;
+  };
+
+  // Mask evaluator (ISO penalty rules 1–4)
+  const maskBit = (m, r, c) => {
+    switch (m) {
+      case 0: return ((r + c) % 2) === 0;
+      case 1: return (r % 2) === 0;
+      case 2: return (c % 3) === 0;
+      case 3: return ((r + c) % 3) === 0;
+      case 4: return ((Math.floor(r / 2) + Math.floor(c / 3)) % 2) === 0;
+      case 5: return ((r * c) % 2 + (r * c) % 3) === 0;
+      case 6: return ((((r * c) % 2) + ((r * c) % 3)) % 2) === 0;
+      default: return ((((r + c) % 2) + ((r * c) % 3)) % 2) === 0;
+    }
+  };
+
+  const penalty = (mod) => {
+    let score = 0;
+    // Rule 1: horizontal & vertical runs
+    for (let r = 0; r < size; r++) {
+      let runC = 1, runR = 1;
+      for (let i = 1; i < size; i++) {
+        if (mod[r * size + i] === mod[r * size + i - 1]) runC++;
+        else { if (runC >= 5) score += 3 + (runC - 5); runC = 1; }
+        if (mod[i * size + r] === mod[(i - 1) * size + r]) runR++;
+        else { if (runR >= 5) score += 3 + (runR - 5); runR = 1; }
+      }
+      if (runC >= 5) score += 3 + (runC - 5);
+      if (runR >= 5) score += 3 + (runR - 5);
+    }
+    // Rule 2: 2x2 blocks
+    for (let r = 0; r < size - 1; r++) {
+      for (let c = 0; c < size - 1; c++) {
+        const v = mod[r * size + c];
+        if (v === mod[r * size + c + 1] && v === mod[(r + 1) * size + c] && v === mod[(r + 1) * size + c + 1]) score += 3;
+      }
+    }
+    // Rule 4: dark balance
+    let darkCount = 0;
+    for (let i = 0; i < mod.length; i++) darkCount += mod[i];
+    const pct = Math.abs((darkCount * 100) / mod.length - 50);
+    score += Math.floor(pct / 5) * 10;
+    return score;
+  };
+
+  let bestMask = 0, bestScore = Infinity, bestMod = null;
+  for (let m = 0; m < 8; m++) {
+    const mod = new Uint8Array(base);
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (!isFunc[r * size + c] && maskBit(m, r, c)) mod[r * size + c] ^= 1;
+      }
+    }
+    applyFormat(mod, m);
+    const sc = penalty(mod);
+    if (sc < bestScore) { bestScore = sc; bestMask = m; bestMod = mod; }
+  }
+  return { size, version: ver, mask: bestMask, modules: bestMod };
+}
+
+function buildUpiUri(opts) {
+  const pa = String((opts && opts.upiId) || "").trim().replace(/\s+/g, "").replace(/[^a-zA-Z0-9._@-]/g, "");
+  if (!pa || !pa.includes("@")) return "";
+  const pn = String((opts && opts.payeeName) || JNA_BRAND.name).trim().slice(0, 45);
+  const amtNum = Number((opts && opts.amount) || 0);
+  const tn = String((opts && opts.note) || "GST Consultancy Fee").replace(/[^\w\s.\-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 50);
+  const params = [
+    "pa=" + pa,
+    "pn=" + encodeURIComponent(pn)
+  ];
+  if (amtNum > 0) params.push("am=" + amtNum.toFixed(2));
+  params.push("cu=INR");
+  if (tn) params.push("tn=" + encodeURIComponent(tn));
+  return "upi://pay?" + params.join("&");
+}
+
+function renderQrSvg(text, pxSize) {
+  const mat = generateQrMatrix(text);
+  if (!mat) return "";
+  const px = Number(pxSize) || 168;
+  const quiet = 2;
+  const total = mat.size + quiet * 2;
+  let paths = "";
+  for (let r = 0; r < mat.size; r++) {
+    let c = 0;
+    while (c < mat.size) {
+      if (!mat.modules[r * mat.size + c]) { c++; continue; }
+      let run = 1;
+      while (c + run < mat.size && mat.modules[r * mat.size + c + run]) run++;
+      paths += `M${c + quiet},${r + quiet}h${run}v1h-${run}z`;
+      c += run;
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges" role="img" aria-label="UPI QR Code"><rect width="${total}" height="${total}" fill="#ffffff"/><path d="${paths}" fill="#0f172a"/></svg>`;
+}
+
+if (typeof window !== "undefined") {
+  window.generateQrMatrix = generateQrMatrix;
+  window.buildUpiUri = buildUpiUri;
+  window.renderQrSvg = renderQrSvg;
+}
+
+/* =====================================================================================
+   REPORT: Branded Fee Bill / Payment Reminder PDF with Dynamic Scannable UPI QR Code
+   opts = { client, firm, gstin, mobile, ptDate, amount, rows: [[label, val]], upiId, payeeName, billDate, billNo, note }
+   ===================================================================================== */
+function buildFeeBillPdf(opts) {
+  const doc = new JnaPdf();
+  const W = doc.W, H = doc.H, M = 36, CW = W - 2 * M;
+  const NAVY = [0.07, 0.15, 0.36], BLUE = [0.16, 0.35, 0.62], GOLD = [0.82, 0.64, 0.31];
+  const SOFT = [0.94, 0.96, 0.99], LINE = [0.82, 0.86, 0.91], MUTED = [0.38, 0.43, 0.51];
+  const GREEN = [0.05, 0.48, 0.30];
+
+  doc.newPage();
+
+  // Royal Navy Blue Header matching J&A Theme (#12265C)
+  doc.setFill(...NAVY); doc.rect(0, H - 112, W, 112, "F");
+  doc.setStroke(...GOLD); doc.setLineWidth(1.6); doc.roundRect(M + 1, H - 80, 58, 58, 29, "S");
+  doc.setLineWidth(0.7); doc.roundRect(M + 5.5, H - 75.5, 49, 49, 24.5, "S");
+  doc.text("J&A", M + 30, H - 57.5, 19, { bold: true, color: [1, 1, 1], align: "center" });
+  const tx = M + 80;
+  doc.text(JNA_BRAND.name, tx, H - 38, 16, { bold: true, color: [1, 1, 1] });
+  doc.text(JNA_BRAND.tag, tx, H - 53, 8.4, { color: [0.8, 0.85, 0.93] });
+  doc.text("Mob: " + JNA_BRAND.mobile, tx, H - 68, 8.4, { color: [0.8, 0.85, 0.93] });
+  doc.text("GT Road, Padav Gopiganj", W - M, H - 38, 8.4, { align: "right", bold: true, color: [1, 1, 1] });
+  doc.text("Beside INDUSIND Bank", W - M, H - 53, 8, { align: "right", color: [0.87, 0.91, 0.96] });
+  doc.text("Dist. Bhadohi, Uttar Pradesh", W - M, H - 68, 7.5, { align: "right", color: [0.7, 0.78, 0.89] });
+
+  // Title ribbon
+  doc.setFill(...SOFT); doc.rect(M, H - 147, CW, 24, "F");
+  doc.setStroke(...LINE); doc.setLineWidth(0.6); doc.rect(M, H - 147, CW, 24, "S");
+  doc.setFill(...NAVY); doc.rect(M, H - 147, 3.5, 24, "F");
+  doc.text("GST CONSULTANCY FEE BILL / PAYMENT REQUEST", M + 12, H - 137, 9.8, { bold: true, color: NAVY, spacing: 0.25 });
+  doc.text(String(opts.billDate || ""), W - M - 10, H - 137, 8.5, { align: "right", bold: true, color: BLUE });
+
+  // Client Details Box
+  let y = H - 172;
+  doc.setFill(...SOFT); doc.roundRect(M, y - 92, CW, 96, 8, "F");
+  doc.setStroke(...LINE); doc.setLineWidth(0.5); doc.roundRect(M, y - 92, CW, 96, 8, "S");
+  doc.text("BILL TO (CLIENT)", M + 14, y - 14, 7, { bold: true, color: MUTED, spacing: 0.35 });
+  doc.text(String(opts.client || "-"), M + 14, y - 30, 12, { bold: true, color: NAVY });
+  doc.text(String(opts.firm || "-"), M + 14, y - 46, 9.2, { bold: true, color: BLUE });
+  doc.text("GSTIN: " + String(opts.gstin || "-") + "   |   Mob: " + String(opts.mobile || "-"), M + 14, y - 64, 8, { color: MUTED });
+  doc.text("Paid Till (PT Date): " + String(opts.ptDate || "-"), M + 14, y - 79, 8.2, { bold: true, color: NAVY });
+
+  if (opts.billNo) {
+    doc.text("REF NO.", W - M - 14, y - 14, 7, { bold: true, color: MUTED, align: "right", spacing: 0.35 });
+    doc.text(String(opts.billNo), W - M - 14, y - 30, 10, { bold: true, color: NAVY, align: "right" });
+  }
+
+  // Fee Breakdown Table
+  y -= 114;
+  doc.setFill(...NAVY); doc.rect(M, y - 22, CW, 22, "F");
+  doc.text("PARTICULARS / FEE BREAKDOWN", M + 12, y - 14, 7.6, { bold: true, color: [1, 1, 1], spacing: 0.3 });
+  doc.text("AMOUNT / STATUS", W - M - 12, y - 14, 7.6, { bold: true, color: [1, 1, 1], align: "right", spacing: 0.3 });
+  y -= 24;
+
+  const rows = Array.isArray(opts.rows) && opts.rows.length
+    ? opts.rows
+    : [["GST Consultancy Fee Pending", "Rs. " + Number(opts.amount || 0).toLocaleString("en-IN")]];
+  rows.forEach((r, idx) => {
+    const rowH = 26;
+    if (idx % 2 === 1) { doc.setFill(0.98, 0.99, 1); doc.rect(M, y - rowH, CW, rowH, "F"); }
+    doc.setStroke(...LINE); doc.setLineWidth(0.4); doc.line(M, y - rowH, W - M, y - rowH);
+    doc.text(String(r[0] || ""), M + 12, y - 16, 8.6, { color: NAVY });
+    doc.text(String(r[1] || ""), W - M - 12, y - 16, 8.8, { bold: true, color: NAVY, align: "right" });
+    y -= rowH;
+  });
+
+  // Total Payable Highlight Bar
+  y -= 10;
+  const amt = Math.max(0, Number(opts.amount || 0));
+  doc.setFill(...NAVY); doc.roundRect(M, y - 40, CW, 40, 7, "F");
+  doc.text("TOTAL AMOUNT PAYABLE", M + 16, y - 24, 9, { bold: true, color: [1, 1, 1], spacing: 0.35 });
+  doc.text("Rs. " + amt.toLocaleString("en-IN"), W - M - 16, y - 25, 16, { bold: true, color: [1, 1, 1], align: "right" });
+  y -= 58;
+
+  // Dynamic UPI QR Payment Box (100% Offline Vector QR)
+  const upiUri = buildUpiUri({
+    upiId: opts.upiId,
+    payeeName: opts.payeeName || JNA_BRAND.name,
+    amount: amt,
+    note: opts.note || ("GST Fee " + String(opts.client || "").replace(/\*/g, "").trim())
+  });
+
+  if (upiUri) {
+    const boxH = 178;
+    doc.setFill(0.96, 0.99, 0.97);
+    doc.roundRect(M, y - boxH, CW, boxH, 10, "F");
+    doc.setStroke(0.65, 0.85, 0.74); doc.setLineWidth(1.0);
+    doc.roundRect(M, y - boxH, CW, boxH, 10, "S");
+
+    // Left instructions column
+    const lx = M + 18;
+    doc.text("SCAN & PAY INSTANTLY VIA UPI", lx, y - 26, 10.5, { bold: true, color: GREEN, spacing: 0.3 });
+    doc.text("Exact payable amount is pre-filled in this QR code.", lx, y - 44, 8.4, { color: MUTED });
+    doc.text("Payee Name:  " + String(opts.payeeName || JNA_BRAND.name), lx, y - 68, 8.8, { bold: true, color: NAVY });
+    doc.text("UPI ID:  " + String(opts.upiId || ""), lx, y - 86, 9.2, { bold: true, color: BLUE });
+    doc.text("Amount Locked:  Rs. " + amt.toLocaleString("en-IN"), lx, y - 104, 9.6, { bold: true, color: GREEN });
+    doc.text("Supported Apps: PhonePe | Google Pay | Paytm | BHIM", lx, y - 130, 8, { color: MUTED });
+    doc.text("Payment ke baad screenshot WhatsApp par bhej dein.", lx, y - 148, 8.2, { bold: true, color: NAVY });
+
+    // Right QR vector box
+    const qrSize = 144;
+    const qrX = W - M - qrSize - 16;
+    const qrY = y - boxH + 17;
+    doc.setStroke(...LINE); doc.setLineWidth(0.8);
+    doc.rect(qrX - 3, qrY - 3, qrSize + 6, qrSize + 6, "S");
+    doc.qr(qrX, qrY, qrSize, upiUri);
+    y -= (boxH + 18);
+  } else {
+    doc.setFill(...SOFT); doc.roundRect(M, y - 54, CW, 54, 8, "F");
+    doc.text("Please clear the pending GST consultancy fee at your earliest convenience.", W / 2, y - 24, 9, { align: "center", bold: true, color: NAVY });
+    doc.text("For UPI / Bank details, contact " + JNA_BRAND.mobile + ".", W / 2, y - 40, 8.2, { align: "center", color: MUTED });
+    y -= 72;
+  }
+
+  // Footer
+  doc.setStroke(...LINE); doc.setLineWidth(0.6); doc.line(M, 44, W - M, 44);
+  doc.text("Computer generated GST Consultancy Fee Bill.", M, 33, 7, { color: MUTED });
+  doc.text(JNA_BRAND.name + "  |  " + JNA_BRAND.mobile + "  |  " + JNA_BRAND.shortAddr, W / 2, 22, 6.5, { align: "center", color: MUTED });
+
+  return new Blob([doc.build({ title: "GST Fee Bill — " + (opts.client || "") })], { type: "application/pdf" });
+}
+
 

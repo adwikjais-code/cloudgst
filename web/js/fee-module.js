@@ -27,8 +27,27 @@
       nilUnpaid: 0,
       etsy: 500,     // Active (Sale) Month when 6M Nil is NOT Paid (₹500)
       regular: 500,
-      apne: 0
+      apne: 0,
+      upiId: "",
+      upiName: "JAISWAL & ASSOCIATES"
     };
+    const UPI_LOCAL_KEY = "cg_upi_config_v1";
+    function getUpiConfig() {
+      let local = null;
+      try { const raw = localStorage.getItem(UPI_LOCAL_KEY); if (raw) local = JSON.parse(raw); } catch (_) {}
+      const upiId = String((defaultFeeRates && defaultFeeRates.upiId) || (local && local.upiId) || "").trim();
+      const upiName = String((defaultFeeRates && defaultFeeRates.upiName) || (local && local.upiName) || "JAISWAL & ASSOCIATES").trim();
+      return { upiId, upiName };
+    }
+    function setUpiConfigLocal(upiId, upiName) {
+      const cleanId = String(upiId || "").trim().replace(/\s+/g, "");
+      const cleanName = String(upiName || "JAISWAL & ASSOCIATES").trim() || "JAISWAL & ASSOCIATES";
+      defaultFeeRates.upiId = cleanId;
+      defaultFeeRates.upiName = cleanName;
+      safeStorageSet(UPI_LOCAL_KEY, JSON.stringify({ upiId: cleanId, upiName: cleanName }));
+      saveFeeState();
+    }
+    window.getUpiConfig = getUpiConfig;
     let customClientFees = {}; // { [clientKey]: number } optional custom override
     let clientFeeProfiles = {}; // { [clientKey]: { sixMonthPaid: boolean, nilDueMon: number, activeDueMon: number } }
     let feeLedger = [];
@@ -367,6 +386,19 @@
       if (legend) {
         legend.innerHTML = `<b>🟢 6M Paid:</b> Nil = ₹0, Active = <b>₹${defaultFeeRates.activePaid}/M</b> &nbsp;|&nbsp; <b>🔴 6M Unpaid (PT Delay):</b> Active na ho to <b>6M Nil Pkg (₹${Number(defaultFeeRates.sixMonthPkg || 1200).toLocaleString("en-IN")})</b>, Active ho to <b>₹${defaultFeeRates.etsy}/M</b>`;
       }
+      const cfg = getUpiConfig();
+      const upiInp = document.getElementById("upiIdInput");
+      const upiNameInp = document.getElementById("upiPayeeNameInput");
+      const upiBadge = document.getElementById("upiStatusBadge");
+      if (upiInp) upiInp.value = cfg.upiId;
+      if (upiNameInp) upiNameInp.value = cfg.upiName;
+      if (upiBadge) {
+        upiBadge.textContent = cfg.upiId ? "✓ Active" : "Setup";
+        upiBadge.className = cfg.upiId
+          ? "px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800"
+          : "px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800";
+      }
+      if (typeof renderUpiPreviewBox === "function") renderUpiPreviewBox();
     }
 
     function loadFeeState() {
@@ -375,13 +407,17 @@
         if (r) {
           const parsed = JSON.parse(r);
           if (parsed && typeof parsed === "object") {
+            let localUpi = null;
+            try { localUpi = JSON.parse(localStorage.getItem(UPI_LOCAL_KEY) || "null"); } catch (_) {}
             defaultFeeRates = {
               sixMonthPkg: Number(parsed.sixMonthPkg ?? 1200),
               activePaid: Number(parsed.activePaid ?? 300),
               nilUnpaid: 0,
               etsy: Number(parsed.etsy ?? 500),
               regular: Number(parsed.regular ?? 500),
-              apne: Number(parsed.apne ?? 0)
+              apne: Number(parsed.apne ?? 0),
+              upiId: String(parsed.upiId || (localUpi && localUpi.upiId) || "").trim(),
+              upiName: String(parsed.upiName || (localUpi && localUpi.upiName) || "JAISWAL & ASSOCIATES").trim()
             };
           }
         }
@@ -864,10 +900,11 @@
                  </button>
                </div>`
             : `<div class="flex items-center justify-center gap-1.5 flex-wrap">
-                 <button type="button" data-openpay-sr="${c.sr}" class="open-fee-pay-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs transition">
+                 <button type="button" data-openpay-sr="${cgEsc(c.sr)}" class="open-fee-pay-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs transition">
                    💵 Pay
                  </button>
-                 <button type="button" data-feewa-sr="${c.sr}" title="Send Detailed Fee Structure Reminder on WhatsApp" class="fee-wa-remind-btn inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition">
+                 ${fb.totalPending > 0 ? `<button type="button" data-billqr-sr="${cgEsc(c.sr)}" title="Dynamic UPI QR Fee Bill PDF banayein (exact ₹${fb.totalPending.toLocaleString('en-IN')} locked)" class="fee-bill-qr-btn px-2 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition">📱 Bill+QR</button>` : ""}
+                 <button type="button" data-feewa-sr="${cgEsc(c.sr)}" title="Send Detailed Fee Structure Reminder on WhatsApp" class="fee-wa-remind-btn inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition">
                    ${WA_ICON_SVG}
                  </button>
                </div>`;
@@ -942,6 +979,12 @@
       tbody.querySelectorAll(".open-fee-pay-btn").forEach(btn => {
         btn.addEventListener("click", () => {
           openFeePaymentModal(parseInt(btn.getAttribute("data-openpay-sr"), 10));
+        });
+      });
+
+      tbody.querySelectorAll(".fee-bill-qr-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          openClientFeeBillQrPdf(parseInt(btn.getAttribute("data-billqr-sr"), 10));
         });
       });
 
@@ -1604,15 +1647,155 @@
           `_(नोट: 6 महीने का Nil Filing पैकेज ₹${defaultFeeRates.sixMonthPkg} का है; Active (Sale) माह में 6M पैकेज Paid होने पर ₹${defaultFeeRates.activePaid} और Unpaid होने पर ₹${defaultFeeRates.etsy} शुल्क लगता है)_`;
       }
 
+      const upiCfg = getUpiConfig();
+      const dueAmtForUpi = fb.sixMonthPaid ? Math.max(1, fb.activeDueMon) * fb.activeRate : fb.totalPending;
+      const upiWaLine = (upiCfg.upiId && dueAmtForUpi > 0)
+        ? `\n📲 *UPI Payment:* \`${upiCfg.upiId}\` (${upiCfg.upiName}) — Amount: *₹${dueAmtForUpi.toLocaleString("en-IN")}*\n`
+        : "";
+
       const msg =
         `नमस्ते ${nm} जी${firm} 🙏\n\n` +
         `आपकी GST रिटर्न फाइलिंग सेवाओं का शुल्क (Fee) विवरण नीचे दिया गया है:\n` +
-        breakdownLines + `\n\n` +
+        breakdownLines + `\n` +
+        upiWaLine + `\n` +
         `कृपया सुविधा अनुसार जल्द से जल्द भुगतान कर दें और स्क्रीनशॉट इसी नंबर पर भेज दें ताकि आपकी GST फाइलिंग समय पर होती रहे।\n\n` +
         `धन्यवाद 🙏\n- Tax Consultancy`;
       window.open("https://wa.me/" + ph + "?text=" + encodeURIComponent(msg), "_blank", "noopener,noreferrer");
       showToast(`💬 ${c.client} ke liye Fee WhatsApp reminder khola gaya!`);
     }
+
+    function openClientFeeBillQrPdf(sr) {
+      const c = clients.find(x => x.sr === Number(sr));
+      if (!c) return;
+      const fb = getClientFeeBreakdown(c);
+      if (fb.isFreeApne) {
+        showToast(`🆓 ${c.client} Free Account (Apne) hai — iska bill ₹0 hai!`);
+        return;
+      }
+      const amt = fb.totalPending > 0 ? fb.totalPending : (fb.sixMonthPaid ? fb.activeRate : fb.pkgRate);
+      const upi = getUpiConfig();
+      const rows = [];
+      if (fb.sixMonthPaid) {
+        rows.push(["6-Month Nil Filing Package (PT: " + (c.ptDate || "-") + ")", "PAID"]);
+        if (fb.activeDueMon > 0) {
+          const mTxt = fb.saleMonths.length ? " (" + fb.saleMonths.join(", ") + ")" : "";
+          rows.push(["Active Sale Months: " + fb.activeDueMon + " Mon @ Rs. " + fb.activeRate + "/M" + mTxt, "Rs. " + fb.activeFee.toLocaleString("en-IN")]);
+        }
+      } else {
+        rows.push(["Paid Till Status (PT: " + (c.ptDate || "-") + ")", fb.delayMon + " Month(s) Delay"]);
+        if (fb.activeDueMon > 0) {
+          const mTxt = fb.saleMonths.length ? " (" + fb.saleMonths.join(", ") + ")" : "";
+          rows.push(["Active Sale Months (Nil Unpaid @ Rs. " + fb.activeRate + "/M)" + mTxt, "Rs. " + fb.activeFee.toLocaleString("en-IN")]);
+        } else {
+          rows.push(["6-Month Nil Filing Package", "Rs. " + fb.pkgRate.toLocaleString("en-IN")]);
+        }
+      }
+      const billDate = formatDdmmyyyyMon(new Date());
+      const billNo = "JNA-" + String(c.sheetSr || c.sr || "0") + "-" + String(Date.now()).slice(-4);
+      const cleanName = String(c.client || "Client").replace(/\*/g, "").trim();
+      const blob = buildFeeBillPdf({
+        client: cleanName,
+        firm: c.firm || "-",
+        gstin: c.gstin || "-",
+        mobile: c.mobile || "-",
+        ptDate: c.ptDate || "-",
+        amount: amt,
+        rows: rows,
+        upiId: upi.upiId,
+        payeeName: upi.upiName,
+        billDate: billDate,
+        billNo: billNo,
+        note: "GST Fee " + cleanName
+      });
+      const safeFile = cleanName.replace(/[^a-z0-9_-]+/gi, "_");
+      const upiLine = upi.upiId ? `\n📲 UPI ID: *${upi.upiId}* (Amount: *₹${amt.toLocaleString("en-IN")}*)` : "";
+      const waMsg = `नमस्ते ${cleanName} जी 🙏\n\n${JNA_BRAND.name} की तरफ से आपका GST कंसल्टेंसी फ़ीस बिल (*₹${amt.toLocaleString("en-IN")}*) Dynamic UPI QR कोड के साथ PDF में संलग्न है।${upiLine}\n\nQR स्कैन करके सीधे पेमेंट कर दें और स्क्रीनशॉट भेज दें।\nधन्यवाद 🙏`;
+      openPdfActionSheet({
+        blob: blob,
+        fileName: `Fee_Bill_QR_${safeFile}_${amt}.pdf`,
+        mobile: c.mobile || "",
+        clientName: cleanName,
+        contextLabel: `${cleanName} • Fee Bill ₹${amt.toLocaleString("en-IN")}${upi.upiId ? " + UPI QR" : " (UPI ID setup karein)"}`,
+        whatsappMessage: waMsg
+      });
+      if (!upi.upiId) {
+        showToast("💡 Tip: '📱 UPI QR Setup' me apni UPI ID dalein taaki PDF me scannable QR code print ho!");
+      }
+    }
+    window.openClientFeeBillQrPdf = openClientFeeBillQrPdf;
+
+    function renderUpiPreviewBox() {
+      const box = document.getElementById("upiQrLivePreview");
+      const caption = document.getElementById("upiQrLiveCaption");
+      if (!box) return;
+      const upiId = (document.getElementById("upiIdInput")?.value || getUpiConfig().upiId || "").trim();
+      const upiName = (document.getElementById("upiPayeeNameInput")?.value || getUpiConfig().upiName || "JAISWAL & ASSOCIATES").trim();
+      if (!upiId || !upiId.includes("@")) {
+        box.innerHTML = `<div class="text-[11px] text-slate-400 text-center px-3 py-6">UPI ID dalein (jaise <span class="font-mono text-slate-600">name@okicici</span>) — live scannable QR yahan dikhega!</div>`;
+        if (caption) caption.textContent = "Test QR (₹1,200 sample)";
+        return;
+      }
+      const uri = typeof buildUpiUri === "function"
+        ? buildUpiUri({ upiId, payeeName: upiName, amount: 1200, note: "GST Fee Sample" })
+        : "";
+      const svg = (uri && typeof renderQrSvg === "function") ? renderQrSvg(uri, 140) : "";
+      if (svg) {
+        box.innerHTML = `<div class="inline-block p-1.5 bg-white rounded-xl border border-slate-200 shadow-2xs">${svg}</div>`;
+        if (caption) caption.textContent = `✓ Live QR Ready • ${upiId} (Sample ₹1,200)`;
+      }
+    }
+
+    (function wireUpiSettingsPanel() {
+      const btn = document.getElementById("toggleUpiSettingsBtn");
+      const panel = document.getElementById("upiSettingsPanel");
+      const closeBtn = document.getElementById("closeUpiSettingsBtn");
+      const saveBtn = document.getElementById("saveUpiConfigBtn");
+      const idInp = document.getElementById("upiIdInput");
+      const nameInp = document.getElementById("upiPayeeNameInput");
+      if (!btn || !panel) return;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isOpen = !panel.classList.contains("hidden");
+        panel.classList.toggle("hidden", isOpen);
+        btn.setAttribute("aria-expanded", String(!isOpen));
+        if (!isOpen) {
+          const cfg = getUpiConfig();
+          if (idInp) idInp.value = cfg.upiId;
+          if (nameInp) nameInp.value = cfg.upiName;
+          renderUpiPreviewBox();
+        }
+      });
+      if (closeBtn) closeBtn.addEventListener("click", () => { panel.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); });
+      if (idInp) idInp.addEventListener("input", renderUpiPreviewBox);
+      if (nameInp) nameInp.addEventListener("input", renderUpiPreviewBox);
+      document.addEventListener("click", (e) => {
+        const wrap = document.getElementById("upiSettingsWrap");
+        if (wrap && !wrap.contains(e.target) && !panel.classList.contains("hidden")) {
+          panel.classList.add("hidden");
+          btn.setAttribute("aria-expanded", "false");
+        }
+      });
+      if (saveBtn) saveBtn.addEventListener("click", async () => {
+        const idVal = (idInp?.value || "").trim().replace(/\s+/g, "");
+        const nmVal = (nameInp?.value || "JAISWAL & ASSOCIATES").trim() || "JAISWAL & ASSOCIATES";
+        if (idVal && !idVal.includes("@")) {
+          showToast("❌ Valid UPI ID dalein (e.g. yourname@okicici ya 9140000950@ybl)");
+          return;
+        }
+        setUpiConfigLocal(idVal, nmVal);
+        applyFeeRateInputsToUi();
+        panel.classList.add("hidden");
+        btn.setAttribute("aria-expanded", "false");
+        const syncRes = await pushFeeDataToSheet({ silent: true });
+        if (idVal) {
+          showToast(syncRes && syncRes.ok
+            ? `✅ UPI QR (${idVal}) save & Sheet synced! Ab har Fee Bill PDF me Dynamic QR print hoga.`
+            : `✅ UPI QR (${idVal}) save ho gaya! Har Fee Bill PDF me Dynamic QR ready hai.`);
+        } else {
+          showToast("ℹ️ UPI ID hata di gayi.");
+        }
+      });
+    })();
 
     function sendReferenceConsolidatedWa(groupKey, groupLabel, defaultPhone) {
       const activeList = clients.filter(c => !isInactive(c) && matchesRefGroup(c.reference, groupKey) && getClientPendingFee(c) > 0);

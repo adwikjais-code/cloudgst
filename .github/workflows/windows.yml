@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.25
+  RELEASE_TAG: windows-v6.3.26
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.25)
+          ## CloudGST Windows PC App (v6.3.26)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,10 +113,9 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naya Speed & Security Update (v6.3.25):
-          - ⚡ **Instant Login / Fast Smart Sync:** Har login par poora data re-sync nahi hoga — 0ms cached load + 3-min smart cooldown + server `notModified` fast path (~150ms) + 6-hour ROV throttle!
-          - 🔐 **Encrypted Passwords at Rest + Zero Hardcoded PII:** Portal passwords AES-GCM encrypted rehte hain; koi hardcoded client data repo me nahi.
-          - 🛡️ **Security & Bug Fixes:** Delete-reset bug fix, XSS HTML escaping across all modules, offline `⬇️ Download .json` button, aur WinAnsi PDF byte encoding fix.
+          ### Naya Productivity Update (v6.3.26):
+          - 📣 **WhatsApp Queue Mode ("Send & Next →"):** 100% Free official `wa.me` queue — Fee Due, Etsy Statement, Pending, Filed, aur Custom Broadcast 1-click Send & Next flow!
+          - 📱 **Dynamic UPI QR Fee Bill PDF:** 100% Offline scannable UPI QR Code (0% commission) — har client ke `📱 Bill+QR` PDF me exact pending ₹ amount auto-filled!
           EOF
           {
             echo '```'
@@ -130,5 +129,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.25 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.26 (Setup + Portable .exe)" \
             --notes-file notes_win.md

@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#12265C" />
   <title>GST Client &amp; Filing Tracker</title>
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.25" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.3.25" />
-  <script src="vendor/pdf.min.js?v=6.3.25"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.26" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.3.26" />
+  <script src="vendor/pdf.min.js?v=6.3.26"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -239,7 +239,12 @@
       <div class="px-5 py-3.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex items-center gap-2">
           <span class="font-bold text-slate-800 text-sm">Client Directory</span>
-          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200"><span id="visibleClientCount">77</span> visible</span>
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200"><span id="visibleClientCount">0</span> visible</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="openWaQueueTrackerBtn" type="button" title="1-click personalized WhatsApp Queue Mode (Send & Next ->) — 100% Free" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs transition">
+            <span>📣 WA Queue</span>
+          </button>
         </div>
       </div>
 
@@ -276,6 +281,45 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
+          <button id="openWaQueueFeeBtn" type="button" title="Fee Due Clients ko fast Send & Next WhatsApp reminders bhejein" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition">
+            <span>📣 Fee WA Queue</span>
+          </button>
+
+          <!-- Dynamic UPI QR Settings Dropdown (100% Offline QR, 0% Commission) -->
+          <div id="upiSettingsWrap" class="relative">
+            <button id="toggleUpiSettingsBtn" type="button" aria-expanded="false" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition">
+              <span>📱 UPI QR Setup</span>
+              <span id="upiStatusBadge" class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Setup</span>
+            </button>
+
+            <div id="upiSettingsPanel" class="hidden absolute left-0 sm:left-auto sm:right-0 mt-2 w-80 max-w-[92vw] rounded-2xl bg-white border border-slate-200 shadow-2xl p-4 z-40 space-y-3 text-xs text-slate-800">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <div>
+                  <span class="font-bold text-slate-900 text-xs">📱 Dynamic UPI QR Fee Bill Setup</span>
+                  <div class="text-[10px] text-slate-500">100% Free &amp; Offline • Har Bill PDF me exact ₹ amount locked QR</div>
+                </div>
+                <button id="closeUpiSettingsBtn" type="button" class="text-slate-400 hover:text-slate-700 text-xs font-bold px-1.5 py-0.5 rounded">✕</button>
+              </div>
+              <div class="space-y-2.5">
+                <div>
+                  <label for="upiIdInput" class="block text-[10px] font-semibold text-slate-600 uppercase">Your UPI ID (VPA)</label>
+                  <input id="upiIdInput" type="text" placeholder="e.g. yourname@okicici ya 9140000950@ybl" class="w-full mt-1 rounded-lg bg-slate-50 border border-slate-300 px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900" />
+                </div>
+                <div>
+                  <label for="upiPayeeNameInput" class="block text-[10px] font-semibold text-slate-600 uppercase">Payee / Business Name</label>
+                  <input id="upiPayeeNameInput" type="text" value="JAISWAL &amp; ASSOCIATES" placeholder="JAISWAL &amp; ASSOCIATES" class="w-full mt-1 rounded-lg bg-slate-50 border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-900" />
+                </div>
+                <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-center space-y-1">
+                  <div id="upiQrLivePreview" class="flex justify-center"></div>
+                  <div id="upiQrLiveCaption" class="text-[10px] font-semibold text-emerald-700">Test QR (₹1,200 sample)</div>
+                </div>
+              </div>
+              <button id="saveUpiConfigBtn" type="button" class="w-full py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition">
+                💾 Save UPI QR &amp; Sync Sheet
+              </button>
+            </div>
+          </div>
+
           <button id="syncActiveMonthsFromMasterBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 transition">
             🛍️ Sync Active (Sale) Months from Master Etsy
           </button>
@@ -6562,6 +6606,100 @@ function removeNoticeTrigger() {
     </div>
   </div>
 
+  <!-- ===================== WHATSAPP QUEUE MODE MODAL ("Send & Next ->") ===================== -->
+  <div id="waQueueModalOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm sm:text-base font-extrabold flex items-center gap-2">
+            <span>📣 WhatsApp Queue Mode</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">100% Free • Send &amp; Next</span>
+          </h3>
+          <p class="text-[11px] text-slate-300 mt-0.5">Personalized messages har client ke liye ready — bas Send &amp; Next dabate jayein!</p>
+        </div>
+        <button id="closeWaQueueModalBtn" type="button" class="text-slate-300 hover:text-white text-lg font-bold px-2 py-0.5 rounded-lg">✕</button>
+      </div>
+
+      <div class="p-4 sm:p-5 overflow-y-auto space-y-3.5 flex-1">
+        <!-- Preset Selector Strip -->
+        <div id="waQueuePresetStrip" class="flex flex-wrap items-center gap-1.5"></div>
+
+        <!-- Optional Sub-Filter for Fee Due -->
+        <div id="waQueueFeeSubWrap" class="flex flex-wrap items-center justify-between gap-2 bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-2 text-xs">
+          <span class="font-bold text-amber-900">💰 Fee Due Filter:</span>
+          <select id="waQueueFeeSubSelect" class="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-800">
+            <option value="ALL_DUE">Sabhi Pending Fee Clients (Highest Due First)</option>
+            <option value="CRITICAL_2M">Sirf Critical Delay (&ge; 2 Months Due)</option>
+          </select>
+        </div>
+
+        <!-- Optional Custom Message Builder -->
+        <div id="waQueueCustomWrap" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-bold text-slate-700">🎯 Audience:</span>
+            <select id="waQueueCustomAudienceSelect" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800">
+              <option value="ALL_ACTIVE">All Active Clients</option>
+              <option value="ETSY">Only Etsy Clients</option>
+              <option value="REGULAR">Only Regular Clients</option>
+              <option value="FEE_DUE">Only Fee Due Clients</option>
+              <option value="PENDING">Only Return Pending Clients</option>
+              <option value="TABLE_FILTERED">Current Filtered Table List</option>
+            </select>
+          </div>
+          <div class="flex flex-wrap items-center gap-1 text-[10px]">
+            <span class="font-semibold text-slate-500 mr-1">Auto-Fill Tags:</span>
+            <button type="button" data-token="{client}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{client}</button>
+            <button type="button" data-token="{firm}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{firm}</button>
+            <button type="button" data-token="{gstin}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{gstin}</button>
+            <button type="button" data-token="{due}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{due}</button>
+            <button type="button" data-token="{ptDate}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{ptDate}</button>
+            <button type="button" data-token="{month}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{month}</button>
+            <button type="button" data-token="{upi}" class="waq-chip-btn px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold hover:bg-emerald-100">{upi}</button>
+          </div>
+          <textarea id="waQueueCustomTplInput" rows="3" class="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Apna custom message likhein..."></textarea>
+        </div>
+
+        <!-- Progress Strip -->
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
+            <span id="waQueueStatsText">0 Clients</span>
+            <button id="waQueueResetSentBtn" type="button" class="text-[11px] font-bold text-slate-500 hover:text-indigo-600 underline">🔄 Reset Today's Sent</button>
+          </div>
+          <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden border border-slate-200">
+            <div id="waQueueProgressBar" class="h-full bg-emerald-500 transition-all duration-300" style="width:0%"></div>
+          </div>
+        </div>
+
+        <!-- Active Client Card -->
+        <div id="waQueueCurrentCard" class="rounded-xl bg-slate-50 border border-slate-200 p-3.5"></div>
+
+        <!-- Editable Message Preview -->
+        <div>
+          <label for="waQueueMessageInput" class="block text-[11px] font-bold text-slate-600 mb-1">💬 Message Preview (Edit bhi kar sakte hain):</label>
+          <textarea id="waQueueMessageInput" rows="5" class="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+        </div>
+
+        <!-- Primary Action Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class="flex items-center gap-1.5">
+            <button id="waQueuePrevBtn" type="button" class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 disabled:opacity-40 transition">⬅️ Prev</button>
+            <button id="waQueueSkipBtn" type="button" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 disabled:opacity-40 transition">⏭️ Skip</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="waQueueBillQrBtn" type="button" class="hidden px-3.5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs transition">📱 Bill + QR PDF</button>
+            <button id="waQueueSendNextBtn" type="button" class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold bg-[#25D366] hover:bg-emerald-500 text-white shadow-sm disabled:opacity-40 transition">💬 Send &amp; Next →</button>
+          </div>
+        </div>
+
+        <!-- Clickable Queue Roster -->
+        <div class="pt-2 border-t border-slate-100 space-y-1.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Queue List (Kisi bhi client par click karke jump karein):</div>
+          <div id="waQueueRosterList" class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden Row Etsy File Input -->
   <input id="rowEtsyFileInput" type="file" class="hidden" />
   <!-- Hidden Row Document Upload Input (multiple files -> client Drive > Documents) -->
@@ -6582,15 +6720,16 @@ function removeNoticeTrigger() {
   </div>
 
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/jna-pdf.js?v=6.3.25"></script>
-  <script src="js/initial-data.js?v=6.3.25"></script>
-  <script src="js/tracker-and-sync.js?v=6.3.25"></script>
-  <script src="js/etsy-parser.js?v=6.3.25"></script>
-  <script src="js/fee-module.js?v=6.3.25"></script>
-  <script src="js/json-generator.js?v=6.3.25"></script>
-  <script src="js/master-etsy.js?v=6.3.25"></script>
-  <script src="js/ui-helpers.js?v=6.3.25"></script>
-  <script src="js/gstr2b-parser.js?v=6.3.25"></script>
-  <script src="js/portal-module.js?v=6.3.25"></script>
+  <script src="js/jna-pdf.js?v=6.3.26"></script>
+  <script src="js/initial-data.js?v=6.3.26"></script>
+  <script src="js/tracker-and-sync.js?v=6.3.26"></script>
+  <script src="js/etsy-parser.js?v=6.3.26"></script>
+  <script src="js/fee-module.js?v=6.3.26"></script>
+  <script src="js/wa-queue.js?v=6.3.26"></script>
+  <script src="js/json-generator.js?v=6.3.26"></script>
+  <script src="js/master-etsy.js?v=6.3.26"></script>
+  <script src="js/ui-helpers.js?v=6.3.26"></script>
+  <script src="js/gstr2b-parser.js?v=6.3.26"></script>
+  <script src="js/portal-module.js?v=6.3.26"></script>
 </body>
 </html>
