@@ -38,6 +38,11 @@ import java.util.Locale;
 public class MainActivity extends AppCompatActivity {
 
     private static final int REQ_NOTIF_PERM = 101;
+    private static volatile boolean foregroundActive = false;
+
+    public static boolean isForeground() {
+        return foregroundActive;
+    }
 
     private OtpStore store;
     private TextView tvStatus;
@@ -45,7 +50,6 @@ public class MainActivity extends AppCompatActivity {
     private Button btnToggleService;
     private Button btnToggleSettings;
     private Button btnBattery;
-    private Button btnNotifAccess;
     private LinearLayout layoutSettingsBody;
     private EditText etEmail;
     private EditText etAppPassword;
@@ -284,17 +288,26 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        foregroundActive = true;
         IntentFilter filter = new IntentFilter(ImapMonitorService.BROADCAST_UPDATE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(updateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(updateReceiver, filter);
         }
+        // If service is supposed to be enabled (e.g. after reboot or Android 15 6h pause), auto-resume cleanly
+        if (store.isServiceEnabled() && !store.getEmail().isEmpty() && !store.getAppPassword().isEmpty()
+                && !ImapMonitorService.isMonitorRunning()) {
+            Intent svc = new Intent(this, ImapMonitorService.class);
+            svc.setAction(ImapMonitorService.ACTION_START);
+            ContextCompat.startForegroundService(this, svc);
+        }
         refreshUi();
     }
 
     @Override
     protected void onPause() {
+        foregroundActive = false;
         super.onPause();
         try {
             unregisterReceiver(updateReceiver);

@@ -1,0 +1,78 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.resolve(__dirname, "..");
+
+test("GST OTP Notifier Android v1.4: Android 15 FGS safety, Keystore encryption, sessionGen lock, honest auto-copy & parser fixes", () => {
+  const manifest = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/AndroidManifest.xml"), "utf8");
+  const gradle = fs.readFileSync(path.join(ROOT, "otp-notifier/app/build.gradle"), "utf8");
+  const svc = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/ImapMonitorService.java"), "utf8");
+  const store = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/OtpStore.java"), "utf8");
+  const parser = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/GstOtpParser.java"), "utf8");
+  const boot = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/BootReceiver.java"), "utf8");
+  const notif = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/NotificationHelper.java"), "utf8");
+  const main = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/MainActivity.java"), "utf8");
+
+  assert.match(gradle, /versionCode\s+5/);
+  assert.match(gradle, /versionName\s+"1\.4"/);
+  assert.match(manifest, /FOREGROUND_SERVICE_SPECIAL_USE/);
+  assert.match(manifest, /PROPERTY_SPECIAL_USE_FGS_SUBTYPE/);
+
+  // Android 15 FGS timeout + specialUse + sessionGen zombie-thread guard + honest auto-copy + socket error propagation
+  assert.match(svc, /FOREGROUND_SERVICE_TYPE_SPECIAL_USE/);
+  assert.match(svc, /public void onTimeout\(int startId, int fgsType\)/);
+  assert.match(svc, /sessionGen\.incrementAndGet\(\)/);
+  assert.match(svc, /!MainActivity\.isForeground\(\)/);
+  assert.match(svc, /scanRecentMessages\(IMAPFolder inbox, boolean manualCheck\)\s+throws Exception/);
+  assert.match(svc, /catch \(FolderClosedException \| StoreClosedException connEx\)/);
+
+  // Android Keystore AES-256-GCM password encryption + seamless migration
+  assert.match(store, /AndroidKeyStore/);
+  assert.match(store, /AES\/GCM\/NoPadding/);
+  assert.match(store, /ENC_PREFIX\s*=\s*"enc:v1:"/);
+
+  // Parser loops all matches + uppercase hex EVC support + stronger client name filter
+  assert.match(parser, /while\s*\(m\.find\(\)\)/);
+  assert.match(parser, /isAllUppercaseHexLetters/);
+  assert.match(parser, /startsWith\("thank you"\)/);
+
+  // BootReceiver try/catch + action allowlist, NotificationHelper getForegroundService, clean MainActivity
+  assert.match(boot, /ACTION_BOOT_COMPLETED/);
+  assert.match(boot, /catch\s*\(Exception/);
+  assert.match(notif, /getForegroundService/);
+  assert.doesNotMatch(main, /btnNotifAccess/);
+  assert.match(main, /public static boolean isForeground\(\)/);
+});
+
+test("GST OTP Notifier iOS / iPadOS v1.1: sessionGen lock, single DONE guard, checkNow toast callbacks, parser fixes & macos-15-intel runner", () => {
+  const imap = fs.readFileSync(path.join(ROOT, "otp-notifier-ios/GstOtpNotifier/ImapClient.swift"), "utf8");
+  const parser = fs.readFileSync(path.join(ROOT, "otp-notifier-ios/GstOtpNotifier/GstOtpParser.swift"), "utf8");
+  const app = fs.readFileSync(path.join(ROOT, "otp-notifier-ios/GstOtpNotifier/GstOtpNotifierApp.swift"), "utf8");
+  const proj = fs.readFileSync(path.join(ROOT, "otp-notifier-ios/project.yml"), "utf8");
+  const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/otp-notifier-ios.yml"), "utf8");
+
+  assert.match(proj, /MARKETING_VERSION:\s*"1\.1"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"2"/);
+  assert.match(wf, /runs-on:\s*macos-15-intel/);
+  assert.match(wf, /RELEASE_TAG:\s*otp-notifier-ios-v1\.1/);
+
+  // No duplicate connections, lock-protected DONE, and real hits delivered to Check button completion
+  assert.match(imap, /private var sessionGen:\s*UInt64\s*=\s*0/);
+  assert.match(imap, /private var idleDoneSent\s*=\s*false/);
+  assert.match(imap, /private func sendIdleDoneIfNeeded/);
+  assert.match(imap, /manualCheckCompletions\.append\(cb\)/);
+  assert.match(imap, /finishManualCallbacks\(with:/);
+  assert.match(imap, /if !alreadyRunning \{\s*start\(\)\s*\}/);
+
+  // Parser loops all matches + uppercase hex EVC + greeting filters
+  assert.match(parser, /regex\.matches\(in:\s*text/);
+  assert.match(parser, /unicodeScalars\.allSatisfy/);
+  assert.match(parser, /hasPrefix\("thank you"\)/);
+
+  // App only runs resume checkNow after returning from background
+  assert.match(app, /wasBackgrounded/);
+});

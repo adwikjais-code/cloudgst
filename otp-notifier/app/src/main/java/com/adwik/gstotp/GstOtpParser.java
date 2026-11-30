@@ -1,6 +1,9 @@
 package com.adwik.gstotp;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -64,6 +67,13 @@ public final class GstOtpParser {
             "in\\s+reference\\s+to\\s+(?:the\\s+)?([^.\\r\\n]{4,70})",
             Pattern.CASE_INSENSITIVE
     );
+
+    private static final Set<String> COMMON_6CHAR_WORDS = new HashSet<>(Arrays.asList(
+            "PLEASE", "REGARD", "SYSTEM", "NUMBER", "PORTAL", "VALIDA", "VERIFY", "ONLINE",
+            "HEREBY", "ISSUED", "RETURN", "FILING", "ACCESS", "SUBMIT", "ACTIVE", "STATUS",
+            "FACADE", "DECADE", "DEFACE", "EFFACE", "BEADED", "CABBED", "DABBED", "ACCEDE",
+            "DEEDED", "FEEDED", "BEEFED", "BADDED"
+    ));
 
     private GstOtpParser() {}
 
@@ -137,13 +147,23 @@ public final class GstOtpParser {
 
     private static String matchOtp(Pattern pattern, String text) {
         Matcher m = pattern.matcher(text);
-        if (m.find()) {
+        while (m.find()) {
             String candidate = m.group(1);
-            if (candidate != null && candidate.length() == 6 && hasAtLeastOneDigit(candidate) && !isCommonWord(candidate)) {
+            if (isValidOtpCandidate(candidate)) {
                 return candidate;
             }
         }
         return null;
+    }
+
+    private static boolean isValidOtpCandidate(String candidate) {
+        if (candidate == null || candidate.length() != 6) return false;
+        String up = candidate.toUpperCase(Locale.ROOT);
+        if (COMMON_6CHAR_WORDS.contains(up)) return false;
+        if (hasAtLeastOneDigit(candidate)) return true;
+        // GST EVC OTPs can occasionally be 6 uppercase hex letters with no digits (e.g., FADEBC).
+        // Require original text to be ALL UPPERCASE [A-F]{6} so lowercase English words like "hereby" are rejected.
+        return isAllUppercaseHexLetters(candidate);
     }
 
     private static boolean hasAtLeastOneDigit(String s) {
@@ -153,11 +173,12 @@ public final class GstOtpParser {
         return false;
     }
 
-    private static boolean isCommonWord(String s) {
-        String up = s.toUpperCase(Locale.ROOT);
-        return up.equals("PLEASE") || up.equals("REGARD") || up.equals("SYSTEM")
-                || up.equals("NUMBER") || up.equals("PORTAL") || up.equals("VALIDA")
-                || up.equals("VERIFY") || up.equals("ONLINE");
+    private static boolean isAllUppercaseHexLetters(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 'A' || c > 'F') return false;
+        }
+        return true;
     }
 
     private static String extractClientName(String text) {
@@ -177,9 +198,24 @@ public final class GstOtpParser {
     private static String cleanName(String raw) {
         if (raw == null) return "";
         String n = raw.replaceAll("[,.:]+$", "").trim();
+        if (n.length() < 2) return "";
         String lower = n.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("this mail") || lower.startsWith("your ")
-                || lower.contains("applicant") || lower.contains("taxpayer")) {
+        if (lower.startsWith("this mail")
+                || lower.startsWith("this email")
+                || lower.startsWith("your ")
+                || lower.startsWith("thank you")
+                || lower.startsWith("thanks")
+                || lower.startsWith("greetings")
+                || lower.startsWith("please ")
+                || lower.startsWith("we have")
+                || lower.startsWith("with reference")
+                || lower.startsWith("in reference")
+                || lower.startsWith("otp ")
+                || lower.startsWith("one time password")
+                || lower.contains("applicant")
+                || lower.contains("taxpayer")
+                || lower.contains("electronic verification")
+                || lower.contains("one time password")) {
             return "";
         }
         return n;

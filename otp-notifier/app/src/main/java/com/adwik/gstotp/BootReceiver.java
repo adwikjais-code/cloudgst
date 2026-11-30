@@ -10,11 +10,22 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
+                && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            return;
+        }
         OtpStore store = new OtpStore(context);
         if (store.isServiceEnabled() && !store.getEmail().isEmpty() && !store.getAppPassword().isEmpty()) {
-            Intent svc = new Intent(context, ImapMonitorService.class);
-            svc.setAction(ImapMonitorService.ACTION_START);
-            ContextCompat.startForegroundService(context, svc);
+            try {
+                Intent svc = new Intent(context, ImapMonitorService.class);
+                svc.setAction(ImapMonitorService.ACTION_START);
+                ContextCompat.startForegroundService(context, svc);
+            } catch (Exception e) {
+                // On strict OEM / Android 15 boot restrictions, avoid crashing;
+                // service will resume immediately when the user opens the app.
+                store.setStatus("Tap Start to resume after reboot");
+            }
         }
     }
 }

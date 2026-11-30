@@ -54,10 +54,18 @@ public final class NotificationHelper {
 
         Intent checkIntent = new Intent(context, ImapMonitorService.class);
         checkIntent.setAction(ImapMonitorService.ACTION_CHECK_NOW);
-        PendingIntent checkPi = PendingIntent.getService(
-                context, 1, checkIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
+        PendingIntent checkPi;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            checkPi = PendingIntent.getForegroundService(
+                    context, 1, checkIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+        } else {
+            checkPi = PendingIntent.getService(
+                    context, 1, checkIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+        }
 
         return new NotificationCompat.Builder(context, CHANNEL_SERVICE)
                 .setSmallIcon(R.drawable.ic_otp_notif)

@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: otp-notifier-v1.3
+  RELEASE_TAG: otp-notifier-v1.4
 
 jobs:
   build:
@@ -40,39 +40,40 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p release-apk
-          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.3.apk
+          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.4.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GST-OTP-Notifier-v1.3-APK
-          path: release-apk/GST-OTP-Notifier-v1.3.apk
+          name: GST-OTP-Notifier-v1.4-APK
+          path: release-apk/GST-OTP-Notifier-v1.4.apk
           retention-days: 90
 
-      - name: Publish GitHub Release with GST-OTP-Notifier-v1.3.apk
+      - name: Publish GitHub Release with GST-OTP-Notifier-v1.4.apk
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test -f release-apk/GST-OTP-Notifier-v1.3.apk
+          test -f release-apk/GST-OTP-Notifier-v1.4.apk
           cat > notes_otp.md <<'EOF'
-          ## GST OTP Notifier Android App (v1.3 — Play Protect Safe + Turbo IMAP)
+          ## GST OTP Notifier Android App (v1.4 — Stability, Security & Parser Bug Fixes)
 
-          - Direct installable APK: **`GST-OTP-Notifier-v1.3.apk`**
-          - **Play Protect Safe:** Removed Notification Listener permission so Android/Google Play Protect installs cleanly without blocking.
-          - **Turbo 1-Mail UID Fetch:** `getMessagesByUID(lastUid + 1, LASTUID)` fetches ONLY the 1 brand-new email (10x faster, single packet `partialfetch=false`).
-          - **8-Second Fast Keepalive + UIDNext Sync:** Instant IMAP IDLE push (~0.5–1s) + 8-second mobile 5G/4G NAT keepalive + instant Wi-Fi/5G reconnect.
-          - **Android 15 Status Bar Fix + Multi-line GST OTP Parser.**
+          - Direct installable APK: **`GST-OTP-Notifier-v1.4.apk`**
+          - **Android 15 FGS Reliability:** Uses `specialUse` foreground service + `onTimeout()` handler + safe `BootReceiver` so the monitor does not hit Android 15's 6-hour `dataSync` crash or boot-restart block.
+          - **Zero Duplicate IMAP Connections:** Monotonic session generation eliminates overlapping worker threads on restart/re-sync, and broken sockets reconnect immediately instead of hanging silently.
+          - **Honest Auto-Copy on Android 10–15:** Notification shows `"Auto-copied"` only when clipboard write actually succeeded (otherwise `"Tap Copy to use"` via 1-tap Copy trampoline).
+          - **Android Keystore AES-256-GCM Encryption:** Gmail App Password is now encrypted at rest (auto-migrates existing v1.3 credentials seamlessly).
+          - **Smarter GST OTP Parser:** Scans all regex matches (no early false-positive skip), supports all-uppercase hex EVC OTPs (e.g. `FADEBC`), and filters generic greeting lines out of client names.
           EOF
           {
             echo '```'
-            sha256sum release-apk/GST-OTP-Notifier-v1.3.apk
-            ls -lh release-apk/GST-OTP-Notifier-v1.3.apk
+            sha256sum release-apk/GST-OTP-Notifier-v1.4.apk
+            ls -lh release-apk/GST-OTP-Notifier-v1.4.apk
             echo '```'
           } >> notes_otp.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" \
-            "release-apk/GST-OTP-Notifier-v1.3.apk" \
+            "release-apk/GST-OTP-Notifier-v1.4.apk" \
             --target "$GITHUB_SHA" \
-            --title "GST OTP Notifier Android v1.3 (Play Protect Safe + Turbo IMAP)" \
+            --title "GST OTP Notifier Android v1.4 (Android 15 Fix + Encrypted Storage + Parser Fix)" \
             --notes-file notes_otp.md

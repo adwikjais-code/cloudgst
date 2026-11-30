@@ -12,11 +12,11 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: otp-notifier-ios-v1.0
+  RELEASE_TAG: otp-notifier-ios-v1.1
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -75,45 +75,44 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package GST-OTP-Notifier-v1.0.ipa & verify
+      - name: Package GST-OTP-Notifier-v1.1.ipa & verify
         run: |
           APP_PATH="otp-notifier-ios/build/Build/Products/Release-iphoneos/GSTOTPNotifier.app"
           test -d "$APP_PATH"
-          rm -rf Payload GST-OTP-Notifier-v1.0.ipa
+          rm -rf Payload GST-OTP-Notifier-v1.1.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/GSTOTPNotifier.app
-          zip -r9 GST-OTP-Notifier-v1.0.ipa Payload
-          ls -lh GST-OTP-Notifier-v1.0.ipa
+          zip -r9 GST-OTP-Notifier-v1.1.ipa Payload
+          ls -lh GST-OTP-Notifier-v1.1.ipa
 
-      - name: Publish GitHub Release with GST-OTP-Notifier-v1.0.ipa
+      - name: Publish GitHub Release with GST-OTP-Notifier-v1.1.ipa
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test -f GST-OTP-Notifier-v1.0.ipa
+          test -f GST-OTP-Notifier-v1.1.ipa
           cat > notes_otp_ios.md <<'EOF'
-          ## GST OTP Notifier — iPad / iPhone App (v1.0 IPA)
+          ## GST OTP Notifier — iPad / iPhone App (v1.1 IPA — Stability & Parser Bug Fixes)
 
-          ### iPad 10 par SideStore se install kaise karein:
-          1. iPad par Safari me **`GST-OTP-Notifier-v1.0.ipa`** download karein.
+          ### iPad 10 par SideStore se install / update kaise karein:
+          1. iPad par Safari me **`GST-OTP-Notifier-v1.1.ipa`** download karein.
           2. **`LocalDevVPN`** Connect karein.
-          3. **`SideStore`** → **My Apps** → **`+`** → Downloads se **`GST-OTP-Notifier-v1.0.ipa`** select karein.
+          3. **`SideStore`** → **My Apps** → **`+`** → Downloads se **`GST-OTP-Notifier-v1.1.ipa`** select karein (seedha update ho jayega, Keychain credentials safe rahenge!).
 
-          ### Features:
-          - ⚡ **Instant IMAP IDLE Push (~1 sec):** Split View / Slide Over me CloudGST ke bagal me khula rakhein — mail aate hi instant OTP banner + sound + Auto-Copy to Clipboard (`Cmd+V` se seedha paste!).
-          - 🔐 **iOS Keychain Storage:** Gmail App Password securely Keychain me save hota hai.
-          - 📩 **Full GST OTP Parser:** EVC, Login, REG-01, GSTR-1/3B, HTML/Base64/Quoted-Printable aur forwarded GST emails sab support.
-          - 🔄 **Split View & Slide Over Ready + Background App Refresh.**
+          ### Bug Fixes (v1.1):
+          - 🛡️ **No Duplicate IMAP Connections / Split View Drops:** `startIfEnabled()` ab already-active IMAP IDLE connection ko reset nahi karta, aur session generation lock se zombie threads band ho gaye.
+          - ⚡ **Fixed Double `DONE` Protocol Error + `Check` Toast Feedback:** Manual `Check` button ab hamesha exact result toast (`Found X GST OTP!` / `No new GST OTP`) dikhata hai bina Gmail IDLE disconnect kiye.
+          - 📩 **Smarter GST OTP Parser:** Saare regex matches scan karta hai (pehle word par skip nahi hoga), all-uppercase hex EVC OTPs (e.g. `FADEBC`) support karta hai, aur client name se generic greeting lines filter karta hai.
           EOF
           {
             echo '```'
-            shasum -a 256 GST-OTP-Notifier-v1.0.ipa
-            ls -lh GST-OTP-Notifier-v1.0.ipa
+            shasum -a 256 GST-OTP-Notifier-v1.1.ipa
+            ls -lh GST-OTP-Notifier-v1.1.ipa
             echo '```'
           } >> notes_otp_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" \
-            "GST-OTP-Notifier-v1.0.ipa" \
+            "GST-OTP-Notifier-v1.1.ipa" \
             --target "$GITHUB_SHA" \
-            --title "GST OTP Notifier iPad / iPhone v1.0 (IPA)" \
+            --title "GST OTP Notifier iPad / iPhone v1.1 (IPA)" \
             --notes-file notes_otp_ios.md

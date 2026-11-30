@@ -160,42 +160,68 @@ final class ImapMonitor: ObservableObject {
     private let store = OtpStore.shared
     private let stateLock = NSLock()
     private var running = false
+    private var sessionGen: UInt64 = 0
     private var workerThread: Thread?
     private weak var activeSocket: ImapSocket?
     private var inIdle = false
+    private var idleDoneSent = false
     private var manualCheckPending = false
+    private var manualCheckCompletions: [(Int) -> Void] = []
     private var tagCounter = 0
 
     private init() {}
 
+    /// Starts monitoring ONLY if enabled and not already running (prevents Split View / onAppear reconnect thrashing).
     func startIfEnabled() {
-        if store.isServiceEnabled && !store.email.isEmpty && !store.appPassword.isEmpty {
+        guard store.isServiceEnabled, !store.email.isEmpty, !store.appPassword.isEmpty else { return }
+        stateLock.lock()
+        let alreadyRunning = running
+        stateLock.unlock()
+        if !alreadyRunning {
             start()
         }
     }
 
     func start() {
-        stop(updateUiStatus: false)
         store.setServiceEnabled(true)
         stateLock.lock()
+        sessionGen += 1
+        let myGen = sessionGen
         running = true
+        let oldSock = activeSocket
+        activeSocket = nil
+        inIdle = false
+        idleDoneSent = false
         let t = Thread { [weak self] in
-            self?.monitorLoop()
+            self?.monitorLoop(gen: myGen)
         }
-        t.name = "GstImapWorker"
+        t.name = "GstImapWorker-\(myGen)"
         workerThread = t
         stateLock.unlock()
+
+        oldSock?.close()
         t.start()
     }
 
     func stop(updateUiStatus: Bool = true) {
         stateLock.lock()
+        sessionGen += 1
         running = false
         let sock = activeSocket
         activeSocket = nil
         inIdle = false
+        idleDoneSent = false
+        let pendingCallbacks = manualCheckCompletions
+        manualCheckCompletions.removeAll()
+        manualCheckPending = false
         stateLock.unlock()
+
         sock?.close()
+        if !pendingCallbacks.isEmpty {
+            DispatchQueue.main.async {
+                for cb in pendingCallbacks { cb(0) }
+            }
+        }
         if updateUiStatus {
             store.setServiceEnabled(false)
             store.setStatus("Stopped")
@@ -205,19 +231,25 @@ final class ImapMonitor: ObservableObject {
     func checkNow(completion: ((Int) -> Void)? = nil) {
         stateLock.lock()
         let isRunning = running
-        let sock = activeSocket
-        let idleNow = inIdle
-        manualCheckPending = true
-        stateLock.unlock()
-
         if isRunning {
-            if idleNow, let sock = sock {
+            manualCheckPending = true
+            if let cb = completion {
+                manualCheckCompletions.append(cb)
+            }
+            let shouldWake = inIdle && !idleDoneSent
+            let sock = activeSocket
+            if shouldWake && sock != nil {
+                idleDoneSent = true
+            }
+            stateLock.unlock()
+
+            if shouldWake, let sock = sock {
                 DispatchQueue.global(qos: .userInitiated).async {
                     try? sock.send("DONE\r\n")
                 }
             }
-            completion?(-1)
         } else {
+            stateLock.unlock()
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let hits = self?.oneShotCheck(manual: true) ?? 0
                 DispatchQueue.main.async {
@@ -248,11 +280,28 @@ final class ImapMonitor: ObservableObject {
         }
     }
 
-    private func isStillRunning() -> Bool {
+    private func isStillRunning(gen: UInt64) -> Bool {
         stateLock.lock()
-        let r = running
+        let r = running && sessionGen == gen
         stateLock.unlock()
         return r
+    }
+
+    private func sendIdleDoneIfNeeded(_ s: ImapSocket) throws {
+        stateLock.lock()
+        let needSend = !idleDoneSent
+        if needSend { idleDoneSent = true }
+        stateLock.unlock()
+        if needSend {
+            try s.send("DONE\r\n")
+        }
+    }
+
+    private func finishManualCallbacks(with hits: Int, callbacks: [(Int) -> Void]) {
+        guard !callbacks.isEmpty else { return }
+        DispatchQueue.main.async {
+            for cb in callbacks { cb(hits) }
+        }
     }
 
     private func nextTag() -> String {
@@ -263,9 +312,9 @@ final class ImapMonitor: ObservableObject {
         return String(format: "A%04d", n)
     }
 
-    private func monitorLoop() {
+    private func monitorLoop(gen: UInt64) {
         var backoffSec: Double = 2
-        while isStillRunning() {
+        while isStillRunning(gen: gen) {
             let email = store.email
             let pass = store.appPassword
             if email.isEmpty || pass.isEmpty {
@@ -280,6 +329,11 @@ final class ImapMonitor: ObservableObject {
                 let s = try ImapSocket(host: "imap.gmail.com", port: 993)
                 sock = s
                 stateLock.lock()
+                guard running && sessionGen == gen else {
+                    stateLock.unlock()
+                    s.close()
+                    break
+                }
                 activeSocket = s
                 stateLock.unlock()
 
@@ -288,15 +342,21 @@ final class ImapMonitor: ObservableObject {
                 var (exists, uidNext) = try examineInbox(s)
 
                 backoffSec = 2
-                store.setStatus("Listening (Instant) · \(email)")
+                if isStillRunning(gen: gen) {
+                    store.setStatus("Listening (Instant) · \(email)")
+                }
 
                 stateLock.lock()
                 let initialManual = manualCheckPending
                 manualCheckPending = false
+                let initialCallbacks = manualCheckCompletions
+                manualCheckCompletions.removeAll()
                 stateLock.unlock()
-                _ = try scanInbox(s, exists: exists, manual: initialManual)
 
-                while isStillRunning() {
+                let initHits = try scanInbox(s, exists: exists, manual: initialManual)
+                finishManualCallbacks(with: initHits, callbacks: initialCallbacks)
+
+                while isStillRunning(gen: gen) {
                     let idleTag = nextTag()
                     try s.send("\(idleTag) IDLE\r\n")
                     let cont = try s.readLine(timeoutSec: 10)
@@ -306,56 +366,47 @@ final class ImapMonitor: ObservableObject {
 
                     stateLock.lock()
                     inIdle = true
+                    idleDoneSent = false
                     stateLock.unlock()
 
                     var newMailSignaled = false
-                    var doneSent = false
 
                     // Wait up to 10s in IDLE — Gmail pushes `* N EXISTS` in <1s!
                     let deadline = Date().addingTimeInterval(10)
-                    while isStillRunning() {
+                    while isStillRunning(gen: gen) {
                         stateLock.lock()
                         let wantsManual = manualCheckPending
+                        let alreadyDone = idleDoneSent
                         stateLock.unlock()
-                        if wantsManual {
-                            if !doneSent {
-                                doneSent = true
-                                try s.send("DONE\r\n")
-                            }
+                        if wantsManual || alreadyDone {
+                            try sendIdleDoneIfNeeded(s)
                             break
                         }
 
                         let remaining = deadline.timeIntervalSinceNow
                         if remaining <= 0 {
-                            if !doneSent {
-                                doneSent = true
-                                try s.send("DONE\r\n")
-                            }
+                            try sendIdleDoneIfNeeded(s)
                             break
                         }
 
                         do {
                             let line = try s.readLine(timeoutSec: min(remaining, 10))
                             if line.hasPrefix("\(idleTag) ") {
-                                doneSent = true
+                                stateLock.lock()
+                                idleDoneSent = true
+                                stateLock.unlock()
                                 break
                             }
                             if let parsedExists = parseExistsLine(line) {
                                 if parsedExists != exists {
                                     exists = parsedExists
                                     newMailSignaled = true
-                                    if !doneSent {
-                                        doneSent = true
-                                        try s.send("DONE\r\n")
-                                    }
+                                    try sendIdleDoneIfNeeded(s)
                                     break
                                 }
                             }
                         } catch ImapError.timeout {
-                            if !doneSent {
-                                doneSent = true
-                                try s.send("DONE\r\n")
-                            }
+                            try sendIdleDoneIfNeeded(s)
                             break
                         }
                     }
@@ -363,6 +414,8 @@ final class ImapMonitor: ObservableObject {
                     stateLock.lock()
                     inIdle = false
                     stateLock.unlock()
+
+                    if !isStillRunning(gen: gen) { break }
 
                     // Drain until IDLE tagged completion
                     while true {
@@ -388,21 +441,32 @@ final class ImapMonitor: ObservableObject {
                     stateLock.lock()
                     let manualNow = manualCheckPending
                     manualCheckPending = false
+                    let callbacksNow = manualCheckCompletions
+                    manualCheckCompletions.removeAll()
                     stateLock.unlock()
 
                     if manualNow || newMailSignaled {
-                        _ = try scanInbox(s, exists: exists, manual: manualNow)
-                    } else if uidNext == 0 {
-                        let (_, nextU) = try examineInbox(s)
-                        uidNext = nextU
+                        let hits = try scanInbox(s, exists: exists, manual: manualNow)
+                        finishManualCallbacks(with: hits, callbacks: callbacksNow)
+                    } else {
+                        finishManualCallbacks(with: 0, callbacks: callbacksNow)
+                        if uidNext == 0 {
+                            let (_, nextU) = try examineInbox(s)
+                            uidNext = nextU
+                        }
                     }
                 }
             } catch ImapError.authFailed {
-                store.setStatus("Login failed — check Gmail & 16-digit App Password")
-                store.setServiceEnabled(false)
-                stateLock.lock()
-                running = false
-                stateLock.unlock()
+                if isStillRunning(gen: gen) {
+                    store.setStatus("Login failed — check Gmail & 16-digit App Password")
+                    store.setServiceEnabled(false)
+                    stateLock.lock()
+                    running = false
+                    let cbs = manualCheckCompletions
+                    manualCheckCompletions.removeAll()
+                    stateLock.unlock()
+                    finishManualCallbacks(with: 0, callbacks: cbs)
+                }
                 sock?.close()
                 break
             } catch {
@@ -410,8 +474,12 @@ final class ImapMonitor: ObservableObject {
                 stateLock.lock()
                 if activeSocket === sock { activeSocket = nil }
                 inIdle = false
+                idleDoneSent = false
+                let cbs = manualCheckCompletions
+                manualCheckCompletions.removeAll()
                 stateLock.unlock()
-                if !isStillRunning() { break }
+                finishManualCallbacks(with: 0, callbacks: cbs)
+                if !isStillRunning(gen: gen) { break }
                 store.setStatus("Reconnecting in \(Int(backoffSec))s...")
                 Thread.sleep(forTimeInterval: backoffSec)
                 backoffSec = min(backoffSec * 2, 10)
