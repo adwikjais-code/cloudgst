@@ -77,7 +77,7 @@ test("GST OTP Notifier iOS / iPadOS v1.1: sessionGen lock, single DONE guard, ch
   assert.match(app, /wasBackgrounded/);
 });
 
-test("CloudGST iPad / iOS v6.3.30: Turbo Speed GST OTP Engine + No Repeat Old OTP on App Open + 10-Min Freshness Guard", () => {
+test("CloudGST iPad / iOS v6.3.31: Turbo Speed GST OTP Engine + No Repeat Old OTP on App Open + 10-Min Freshness Guard", () => {
   const engine = fs.readFileSync(path.join(ROOT, "ios/CloudGST/GstOtpEngine.swift"), "utf8");
   const settings = fs.readFileSync(path.join(ROOT, "ios/CloudGST/OtpSettingsViewController.swift"), "utf8");
   const portal = fs.readFileSync(path.join(ROOT, "ios/CloudGST/PortalLoginViewController.swift"), "utf8");
@@ -88,12 +88,12 @@ test("CloudGST iPad / iOS v6.3.30: Turbo Speed GST OTP Engine + No Repeat Old OT
   const proj = fs.readFileSync(path.join(ROOT, "ios/project.yml"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/ios.yml"), "utf8");
 
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.30"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"119"/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.31"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"120"/);
   assert.match(proj, /UserNotifications\.framework/);
   assert.match(proj, /BackgroundTasks\.framework/);
   assert.match(proj, /Security\.framework/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.30/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.31/);
   assert.match(wf, /runs-on:\s*macos-15-intel/);
   assert.match(plist, /com\.cloudgst\.app\.otp\.refresh/);
 
@@ -141,4 +141,51 @@ test("CloudGST iPad / iOS v6.3.30: Turbo Speed GST OTP Engine + No Repeat Old OT
   assert.match(server, /hasPrefix\(self\.rootURL\.path \+ "\/"\)/);
   assert.match(appDel, /GstOtpNotificationCenter\.shared\.configure\(\)/);
   assert.match(appDel, /GstOtpNotificationCenter\.shared\.registerBackgroundRefresh\(\)/);
+});
+
+test("CloudGST Android v6.3.31: Built-in Turbo GST OTP Engine, Keystore AES-GCM, Foreground Service, Portal Auto-Fill & No Repeat Old OTP", () => {
+  const engine = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/GstOtpEngine.java"), "utf8");
+  const svc = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/GstOtpService.java"), "utf8");
+  const rx = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/GstOtpCopyReceiver.java"), "utf8");
+  const dlg = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/GstOtpSettingsDialog.java"), "utf8");
+  const mainAct = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/MainActivity.java"), "utf8");
+  const portalAct = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/PortalLoginActivity.java"), "utf8");
+  const manifest = fs.readFileSync(path.join(ROOT, "android/app/src/main/AndroidManifest.xml"), "utf8");
+  const gradle = fs.readFileSync(path.join(ROOT, "android/app/build.gradle"), "utf8");
+  const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/android.yml"), "utf8");
+
+  assert.match(gradle, /versionCode\s+119/);
+  assert.match(gradle, /versionName\s+'6\.3\.31'/);
+  assert.match(wf, /RELEASE_TAG:\s*android-v6\.3\.31/);
+
+  // Manifest: Android 13+ notifications + Android 14/15 specialUse FGS + Copy Receiver
+  assert.match(manifest, /POST_NOTIFICATIONS/);
+  assert.match(manifest, /FOREGROUND_SERVICE_SPECIAL_USE/);
+  assert.match(manifest, /android:name="\.GstOtpService"/);
+  assert.match(manifest, /android:name="\.GstOtpCopyReceiver"/);
+
+  // Engine: Keystore AES-256-GCM, Turbo Burst, Single-Packet 8KB fetch, wakeAndCheckNewMail, 10-min freshness, isNew-only dispatch
+  assert.match(engine, /AndroidKeyStore/);
+  assert.match(engine, /AES\/GCM\/NoPadding/);
+  assert.match(engine, /BODY\.PEEK\[\]<0\.8192>/);
+  assert.match(engine, /public void triggerTurboBurst\(int seconds\)/);
+  assert.match(engine, /public void wakeAndCheckNewMail\(\)/);
+  assert.match(engine, /OTP_FRESHNESS_MS\s*=\s*10L \* 60L \* 1000L/);
+  assert.match(engine, /if \(isNew\)/);
+  assert.doesNotMatch(engine, /if \(isNew \|\| manual\)/);
+
+  // Service + Copy Receiver + Settings Dialog
+  assert.match(svc, /FOREGROUND_SERVICE_TYPE_SPECIAL_USE/);
+  assert.match(svc, /public void onTimeout\(int startId\)/);
+  assert.match(rx, /copyToClipboard/);
+  assert.match(dlg, /Auto-fill OTP in GST Portal/);
+  assert.match(dlg, /onFillOtpInPortal/);
+
+  // MainActivity floating pill + silent foreground resume sync; PortalLoginActivity EVC hook + auto-fill banner
+  assert.match(mainAct, /addFloatingOtpPill\(\)/);
+  assert.match(mainAct, /wakeAndCheckNewMail\(\)/);
+  assert.match(portalAct, /CloudGSTPortalOtp/);
+  assert.match(portalAct, /triggerTurboBurst\(25\)/);
+  assert.match(portalAct, /autoFillOtpInPortal/);
+  assert.match(portalAct, /injectOtpDetectorHook/);
 });

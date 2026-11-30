@@ -69,6 +69,7 @@
     let activeDueFilter = "ALL";
     let activeRefFilter = "ALL";
     let activeStatusFilter = "ALL";
+    let excludeRovFilter = false;
     let showInactive = false;
     const isInactive = c => String(c.status || "").toLowerCase() === "inactive";
     let toastTimer = null;
@@ -1905,7 +1906,7 @@
         c.gstin.toLowerCase().includes(q) || c.id.toLowerCase().includes(q) ||
         c.reference.toLowerCase().includes(q) || c.mobile.toLowerCase().includes(q) ||
         c.address.toLowerCase().includes(q));
-      if (showInactive) return clients.filter(c => isInactive(c) && matchesSearch(c));
+      if (showInactive) return clients.filter(c => isInactive(c) && (!excludeRovFilter || !(Number(c.rov || 0) > 0)) && matchesSearch(c));
       const tabFiltered = clients.filter(c => !isInactive(c) && (activeTab === "ALL" || c.category === activeTab));
       return tabFiltered.filter(c => {
         if (activeClientType === "ETSY" && c.clientType !== "Etsy Client") return false;
@@ -1919,6 +1920,7 @@
         if (activeStatusFilter === "FILED" && !c.filed) return false;
         if (activeStatusFilter === "NOTICE" && !hasActiveNotice(c)) return false;
         if (activeStatusFilter === "ROV" && !(Number(c.rov || 0) > 0)) return false;
+        if (excludeRovFilter && Number(c.rov || 0) > 0) return false;
         if (!q) return true;
         return (
           c.client.toLowerCase().includes(q) ||
@@ -1975,6 +1977,8 @@
       // Quick filter counts (Notices Center active count / ROV Balance)
       const noticeCountEl = document.getElementById("quickNoticeCount");
       const rovCountEl = document.getElementById("quickRovCount");
+      const withoutRovCountEl = document.getElementById("quickWithoutRovCount");
+      const withoutRovBtn = document.getElementById("filterWithoutRovBtn");
       const totalActiveNotices = getNoticeCenterItems().active.length;
       if (noticeCountEl) {
         noticeCountEl.textContent = totalActiveNotices;
@@ -1982,7 +1986,14 @@
           ? "inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold bg-rose-600 text-white animate-pulse"
           : "inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold bg-purple-600 text-white";
       }
-      if (rovCountEl) rovCountEl.textContent = tabFiltered.filter(c => Number(c.rov || 0) > 0).length;
+      const rovPositiveCount = tabFiltered.filter(c => Number(c.rov || 0) > 0).length;
+      if (rovCountEl) rovCountEl.textContent = rovPositiveCount;
+      if (withoutRovCountEl) withoutRovCountEl.textContent = tabFiltered.length - rovPositiveCount;
+      if (withoutRovBtn) {
+        withoutRovBtn.className = excludeRovFilter
+          ? "px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-600 text-white border border-rose-600 ring-2 ring-offset-1 ring-rose-500 shadow-xs transition"
+          : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 text-rose-800 border border-rose-200/80 hover:bg-rose-100 transition";
+      }
 
       document.querySelectorAll(".status-quick-btn").forEach(b => {
         const q = b.getAttribute("data-quick");
@@ -2998,11 +3009,26 @@
           return;
         }
         activeStatusFilter = activeStatusFilter === v ? "ALL" : v;
+        if (activeStatusFilter === "ROV") excludeRovFilter = false;
         renderApp();
         if (activeStatusFilter === "ROV") showToast("💵 Sirf ROV Balance wale clients");
         else showToast("📋 Sabhi clients");
       });
     });
+    // Independent "W ROV" (Without ROV) filter toggle — layers on top of ANY active filter
+    const filterWithoutRovBtn = document.getElementById("filterWithoutRovBtn");
+    if (filterWithoutRovBtn) {
+      filterWithoutRovBtn.addEventListener("click", () => {
+        excludeRovFilter = !excludeRovFilter;
+        if (excludeRovFilter && activeStatusFilter === "ROV") {
+          activeStatusFilter = "ALL";
+        }
+        renderApp();
+        showToast(excludeRovFilter
+          ? "🚫 W ROV ON — ROV wale clients current filter se hat gaye"
+          : "✅ W ROV OFF — ROV wale clients wapas dikh rahe hain");
+      });
+    }
     document.getElementById("clearAllFiltersBtn").addEventListener("click", () => {
       showInactive = false;
       activeTab = "ALL";
@@ -3010,6 +3036,7 @@
       activeDueFilter = "ALL";
       activeRefFilter = "ALL";
       activeStatusFilter = "ALL";
+      excludeRovFilter = false;
       searchQuery = "";
       document.getElementById("searchInput").value = "";
       document.getElementById("refFilterSelect").value = "ALL";

@@ -306,8 +306,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 115, "versionCode must be >= 115 to upgrade cleanly over v6.3.25 (114)");
-  assert.match(gradle, /versionName\s+'6\.3\.26'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 119, "versionCode must be >= 119 to upgrade cleanly over v6.3.26 (115)");
+  assert.match(gradle, /versionName\s+'6\.3\.31'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -754,4 +754,18 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
   const xrefIdx = txt.indexOf("\nxref\n");
   const startXref = Number(txt.match(/startxref\n(\d+)\n%%EOF/)[1]);
   assert.equal(startXref, xrefIdx + 1, "Fee Bill PDF startxref must match exact byte position of xref");
+});
+
+test("v6.3.31 Client Page 'W ROV' (Without ROV) independent filter layers on top of ANY active filter", () => {
+  const html = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
+  const builtHtml = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
+  const tracker = fs.readFileSync(path.join(ROOT, "web", "js", "tracker-and-sync.js"), "utf8");
+
+  assert.match(html, /id="filterWithoutRovBtn"/);
+  assert.match(html, /W ROV/);
+  assert.match(html, /id="quickWithoutRovCount"/);
+  assert.match(builtHtml, /id="filterWithoutRovBtn"/);
+  assert.match(tracker, /let excludeRovFilter = false;/);
+  assert.match(tracker, /if \(excludeRovFilter && Number\(c\.rov \|\| 0\) > 0\) return false;/);
+  assert.match(tracker, /filterWithoutRovBtn\.addEventListener\("click"/);
 });

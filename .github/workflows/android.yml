@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.26
+  RELEASE_TAG: android-v6.3.31
 
 jobs:
   build:
@@ -111,25 +111,26 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.26)
+          ## CloudGST Android APK (v6.3.31 — Built-in Turbo GST OTP Auto-Fill + W ROV Filter)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.26.apk** download karein.
+          1. Neeche **CloudGST-v6.3.31.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya Productivity Update (v6.3.26):
-          - 📣 **WhatsApp Queue Mode ("Send & Next →"):** 100% Free official `wa.me` queue — Fee Due, Etsy Statement, Pending, Filed, aur Custom Broadcast 1-click Send & Next flow!
-          - 📱 **Dynamic UPI QR Fee Bill PDF:** 100% Offline scannable UPI QR Code (0% commission) — har client ke `📱 Bill+QR` PDF me exact pending ₹ amount auto-filled!
+          Naye Features (v6.3.31):
+          - 🔑 **Built-in Turbo GST OTP Auto-Fill (Android):** Ab iPad ki tarah CloudGST Android ke andar hi floating **`🔑 OTP`** pill + Foreground background Gmail IMAP IDLE listener (~1 sec Turbo Push) + AES-256-GCM Keystore encrypted App Password + GST Portal me **1-tap & automatic EVC / Email OTP / Mobile OTP Auto-Fill**! (No repeat old OTP on app open — strict 10-min freshness guard).
+          - 🚫 **`W ROV` Filter Button (Client Page):** Kisi bhi active filter (`Pending`, `Filed`, `PAID`, `Apne`, `Etsy`, `Regular`, `Due`, `Reference`, `Search`) ke upar **`🚫 W ROV`** dabate hi ROV Balance wale clients turant filter out ho jayenge!
+          - 📅 **Packed Monthly Auto-Untick Apps Script:** Latest `APPS_SCRIPT_AppSync.gs` (har mahine 1 tarikh IST ko automatic `FILLING STATUS` untick) app ke andar Copy Apps Script me packed hai.
           EOF
-          cp CloudGST.apk CloudGST-v6.3.26.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_26.zip" app)
-          ls -lh "CloudGST-v6.3.26.apk" "CloudGST_web_v6_3_26.zip"
+          cp CloudGST.apk CloudGST-v6.3.31.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_31.zip" app)
+          ls -lh "CloudGST-v6.3.31.apk" "CloudGST_web_v6_3_31.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.26.apk" "CloudGST.apk" "CloudGST_web_v6_3_26.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.31.apk" "CloudGST.apk" "CloudGST_web_v6_3_31.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.26 (APK + Web Bundle)" \
+            --title "CloudGST Android v6.3.31 (Built-in Turbo GST OTP + W ROV Filter)" \
             --notes-file notes.md
