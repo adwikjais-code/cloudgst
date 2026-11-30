@@ -219,23 +219,32 @@ enum GstOtpParser {
         return ParsedOtp(otp: foundOtp, clientName: clientName, formRef: formRef)
     }
 
+    private static let commonSixCharWords: Set<String> = [
+        "PLEASE", "REGARD", "SYSTEM", "NUMBER", "PORTAL", "VALIDA", "VERIFY", "ONLINE",
+        "HEREBY", "ISSUED", "RETURN", "FILING", "ACCESS", "SUBMIT", "ACTIVE", "STATUS",
+        "FACADE", "DECADE", "DEFACE", "EFFACE", "BEADED", "CABBED", "DABBED", "ACCEDE",
+        "DEEDED", "FEEDED", "BEEFED", "BADDED"
+    ]
+
     private static func matchOtp(_ regex: NSRegularExpression, in text: String) -> String? {
         let ns = text as NSString
-        guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
-            return nil
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        for m in matches {
+            let candidate = ns.substring(with: m.range(at: 1))
+            if isValidOtpCandidate(candidate) {
+                return candidate
+            }
         }
-        let candidate = ns.substring(with: m.range(at: 1))
-        guard candidate.count == 6,
-              candidate.contains(where: { $0.isNumber }),
-              !isCommonWord(candidate) else {
-            return nil
-        }
-        return candidate
+        return nil
     }
 
-    private static func isCommonWord(_ s: String) -> Bool {
-        let up = s.uppercased()
-        return ["PLEASE", "REGARD", "SYSTEM", "NUMBER", "PORTAL", "VALIDA", "VERIFY", "ONLINE"].contains(up)
+    private static func isValidOtpCandidate(_ candidate: String) -> Bool {
+        guard candidate.count == 6 else { return false }
+        let up = candidate.uppercased()
+        if commonSixCharWords.contains(up) { return false }
+        if candidate.contains(where: { $0.isNumber }) { return true }
+        // Allow all-uppercase 6-char hex EVC OTPs (e.g., FADEBC) while rejecting lowercase English words
+        return candidate.unicodeScalars.allSatisfy { $0.value >= 65 && $0.value <= 70 }
     }
 
     private static func extractClientName(_ text: String) -> String {
@@ -254,9 +263,24 @@ enum GstOtpParser {
     private static func cleanName(_ raw: String) -> String {
         let n = raw.replacingOccurrences(of: "[,.:]+$", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard n.count >= 2 else { return "" }
         let lower = n.lowercased()
-        if lower.hasPrefix("this mail") || lower.hasPrefix("your ")
-            || lower.contains("applicant") || lower.contains("taxpayer") {
+        if lower.hasPrefix("this mail")
+            || lower.hasPrefix("this email")
+            || lower.hasPrefix("your ")
+            || lower.hasPrefix("thank you")
+            || lower.hasPrefix("thanks")
+            || lower.hasPrefix("greetings")
+            || lower.hasPrefix("please ")
+            || lower.hasPrefix("we have")
+            || lower.hasPrefix("with reference")
+            || lower.hasPrefix("in reference")
+            || lower.hasPrefix("otp ")
+            || lower.hasPrefix("one time password")
+            || lower.contains("applicant")
+            || lower.contains("taxpayer")
+            || lower.contains("electronic verification")
+            || lower.contains("one time password") {
             return ""
         }
         return n

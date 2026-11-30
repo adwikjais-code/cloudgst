@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct GstOtpNotifierApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @State private var wasBackgrounded = false
     private static let bgTaskId = "com.adwik.gstotp.refresh"
 
     init() {
@@ -18,10 +19,12 @@ struct GstOtpNotifierApp: App {
                     switch phase {
                     case .active:
                         ImapMonitor.shared.startIfEnabled()
-                        if OtpStore.shared.isServiceEnabled {
+                        if wasBackgrounded && OtpStore.shared.isServiceEnabled {
+                            wasBackgrounded = false
                             ImapMonitor.shared.checkNow()
                         }
                     case .background:
+                        wasBackgrounded = true
                         Self.scheduleBackgroundRefresh()
                     default:
                         break
