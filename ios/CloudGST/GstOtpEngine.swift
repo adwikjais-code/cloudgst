@@ -862,6 +862,7 @@ final class GstOtpImapMonitor {
     private var inIdle = false
     private var idleDoneSent = false
     private var manualCheckPending = false
+    private var silentSyncPending = false
     private var manualCheckCompletions: [(Int) -> Void] = []
     private var turboBurstUntil: Date = .distantPast
     private var tagCounter = 0
@@ -929,6 +930,7 @@ final class GstOtpImapMonitor {
         activeSocket = nil
         inIdle = false
         idleDoneSent = false
+        silentSyncPending = false
         let t = Thread { [weak self] in
             self?.monitorLoop(gen: myGen)
         }
@@ -951,6 +953,7 @@ final class GstOtpImapMonitor {
         let pendingCallbacks = manualCheckCompletions
         manualCheckCompletions.removeAll()
         manualCheckPending = false
+        silentSyncPending = false
         stateLock.unlock()
 
         sock?.close()
@@ -962,6 +965,32 @@ final class GstOtpImapMonitor {
         if updateUiStatus {
             store.setServiceEnabled(false)
             store.setStatus("Stopped")
+        }
+    }
+
+    /// Silent incremental sync for app foreground resume — checks ONLY genuinely new emails
+    /// (`UID > lastSeenUid` within 10 min) without ever re-notifying or re-copying old OTPs.
+    func wakeAndCheckNewMail() {
+        guard store.isServiceEnabled, store.hasCredentials else { return }
+        stateLock.lock()
+        let isRunning = running
+        if isRunning {
+            silentSyncPending = true
+            let shouldWake = inIdle && !idleDoneSent
+            let sock = activeSocket
+            if shouldWake && sock != nil {
+                idleDoneSent = true
+            }
+            stateLock.unlock()
+
+            if shouldWake, let sock = sock {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    try? sock.send("DONE\r\n")
+                }
+            }
+        } else {
+            stateLock.unlock()
+            startIfEnabled()
         }
     }
 
@@ -1089,6 +1118,7 @@ final class GstOtpImapMonitor {
                 stateLock.lock()
                 let initialManual = manualCheckPending
                 manualCheckPending = false
+                silentSyncPending = false
                 let initialCallbacks = manualCheckCompletions
                 manualCheckCompletions.removeAll()
                 stateLock.unlock()
@@ -1118,9 +1148,10 @@ final class GstOtpImapMonitor {
                     while isStillRunning(gen: gen) {
                         stateLock.lock()
                         let wantsManual = manualCheckPending
+                        let wantsSilent = silentSyncPending
                         let alreadyDone = idleDoneSent
                         stateLock.unlock()
-                        if wantsManual || alreadyDone {
+                        if wantsManual || wantsSilent || alreadyDone {
                             try sendIdleDoneIfNeeded(s)
                             break
                         }
@@ -1182,11 +1213,13 @@ final class GstOtpImapMonitor {
                     stateLock.lock()
                     let manualNow = manualCheckPending
                     manualCheckPending = false
+                    let silentNow = silentSyncPending
+                    silentSyncPending = false
                     let callbacksNow = manualCheckCompletions
                     manualCheckCompletions.removeAll()
                     stateLock.unlock()
 
-                    if manualNow || newMailSignaled {
+                    if manualNow || silentNow || newMailSignaled {
                         let hits = try scanInbox(s, exists: exists, manual: manualNow)
                         if hits > 0 { clearTurboBurst() }
                         finishManualCallbacks(with: hits, callbacks: callbacksNow)
@@ -1341,18 +1374,18 @@ final class GstOtpImapMonitor {
             fetchCmd = "FETCH \(start):\(exists) (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
         }
 
-        let itemsList = try fetchWithLiterals(s, fetchCmd)
+        let itemsList = try fetchWithLiterals(s, fetchCmd).sorted { $0.uid < $1.uid }
         var maxProcessedUid = lastUid
-        let cutoffDate = Date().addingTimeInterval(manual ? -3600 : -900)
+        // GST OTPs are only valid for 10 minutes — ALWAYS enforce freshness cutoff across all scan modes
+        // so reopening the app after hours/days never blasts expired OTPs into the clipboard.
+        let cutoffDate = Date().addingTimeInterval(-600)
         var foundCount = 0
 
         for item in itemsList {
             if !manual && lastUid > 0 && item.uid <= lastUid { continue }
-            if manual || lastUid == 0 {
-                if let d = item.internalDate, d < cutoffDate {
-                    if item.uid > maxProcessedUid { maxProcessedUid = item.uid }
-                    continue
-                }
+            if let d = item.internalDate, d < cutoffDate {
+                if item.uid > maxProcessedUid { maxProcessedUid = item.uid }
+                continue
             }
 
             let rawNormalized = item.literal.replacingOccurrences(of: "\r\n", with: "\n")
@@ -1393,7 +1426,7 @@ final class GstOtpImapMonitor {
                         emailUid: item.uid
                     )
                     let isNew = store.addOtpIfNew(entry)
-                    if isNew || manual {
+                    if isNew {
                         GstOtpNotificationCenter.shared.dispatchOtpArrival(entry)
                         foundCount += 1
                     }

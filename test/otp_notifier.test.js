@@ -77,7 +77,7 @@ test("GST OTP Notifier iOS / iPadOS v1.1: sessionGen lock, single DONE guard, ch
   assert.match(app, /wasBackgrounded/);
 });
 
-test("CloudGST iPad / iOS v6.3.29: Turbo Speed GST OTP Engine + Zero-Drop Receive Pump + Email/Mobile OTP Auto-Fill Fix", () => {
+test("CloudGST iPad / iOS v6.3.30: Turbo Speed GST OTP Engine + No Repeat Old OTP on App Open + 10-Min Freshness Guard", () => {
   const engine = fs.readFileSync(path.join(ROOT, "ios/CloudGST/GstOtpEngine.swift"), "utf8");
   const settings = fs.readFileSync(path.join(ROOT, "ios/CloudGST/OtpSettingsViewController.swift"), "utf8");
   const portal = fs.readFileSync(path.join(ROOT, "ios/CloudGST/PortalLoginViewController.swift"), "utf8");
@@ -88,16 +88,16 @@ test("CloudGST iPad / iOS v6.3.29: Turbo Speed GST OTP Engine + Zero-Drop Receiv
   const proj = fs.readFileSync(path.join(ROOT, "ios/project.yml"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/ios.yml"), "utf8");
 
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.29"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"118"/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.30"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"119"/);
   assert.match(proj, /UserNotifications\.framework/);
   assert.match(proj, /BackgroundTasks\.framework/);
   assert.match(proj, /Security\.framework/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.29/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.30/);
   assert.match(wf, /runs-on:\s*macos-15-intel/);
   assert.match(plist, /com\.cloudgst\.app\.otp\.refresh/);
 
-  // Engine: Keychain, continuous NSCondition receive pump (no orphaned NWConnection.receive), sessionGen guard, single DONE guard, Turbo Burst, Single-Packet 8KB fetch, skip NOOP on push, custom mailbox, trimmed INTERNALDATE, aligned base64 fallback, safe NSNumber lastSeenUid
+  // Engine: Keychain, continuous NSCondition receive pump, sessionGen guard, single DONE guard, Turbo Burst, Single-Packet 8KB fetch, skip NOOP on push, custom mailbox, trimmed INTERNALDATE, aligned base64 fallback, safe NSNumber lastSeenUid
   assert.match(engine, /kSecClassGenericPassword/);
   assert.match(engine, /private let cond = NSCondition\(\)/);
   assert.match(engine, /private func startReceiveLoop\(\)/);
@@ -106,6 +106,11 @@ test("CloudGST iPad / iOS v6.3.29: Turbo Speed GST OTP Engine + Zero-Drop Receiv
   assert.match(engine, /sendIdleDoneIfNeeded/);
   assert.match(engine, /cloudGstOtpArrived/);
   assert.match(engine, /func triggerTurboBurst/);
+  assert.match(engine, /func wakeAndCheckNewMail\(\)/);
+  assert.match(engine, /Date\(\)\.addingTimeInterval\(-600\)/);
+  assert.doesNotMatch(engine, /if isNew \|\| manual/);
+  assert.match(mainVc, /wakeAndCheckNewMail\(\)/);
+  assert.doesNotMatch(mainVc, /GstOtpImapMonitor\.shared\.checkNow\(\)/);
   assert.match(engine, /BODY\.PEEK\[\]<0\.8192>/);
   assert.match(engine, /if !newMailSignaled/);
   assert.match(engine, /private func examineMailbox/);
