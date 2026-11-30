@@ -23,6 +23,12 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private var pageFinished = false
     private var lastAutoRecoverAt: TimeInterval = 0
     private var navRetryCount = 0
+    private var wasBackgrounded = false
+
+    private var otpPillBtn: UIButton?
+    private var otpPillDot: UIView?
+    private var otpStateObserver: NSObjectProtocol?
+    private var otpArrivedObserver: NSObjectProtocol?
 
     private let slotDataStores: [WKWebsiteDataStore] = (0..<maxSlots).map { _ in WKWebsiteDataStore.nonPersistent() }
     private var phoneLogins: [PhoneLogin?] = Array(repeating: nil, count: maxSlots)
@@ -30,19 +36,29 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private var uploadBuffers: [String] = Array(repeating: "", count: maxSlots)
     private var pendingShares: [PendingShareFile] = []
 
+    deinit {
+        if let obs = otpStateObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = otpArrivedObserver { NotificationCenter.default.removeObserver(obs) }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0x12 / 255.0, green: 0x26 / 255.0, blue: 0x5C / 255.0, alpha: 1.0)
         setupWebView()
+        setupOtpFloatingPill()
+        setupOtpObservers()
         if needsLock() {
             showLockScreen()
         } else {
             startServerAndLoad()
+            GstOtpImapMonitor.shared.startIfEnabled()
         }
     }
 
     func onAppDidEnterBackground() {
+        wasBackgrounded = true
         server?.pauseForBackground()
+        GstOtpNotificationCenter.shared.scheduleBackgroundRefresh()
     }
 
     func onAppWillEnterForeground() {
@@ -50,6 +66,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         server?.ensureRunning(forceRestart: true) { [weak self] indexURL in
             self?.verifyWebViewHealth(indexURL: indexURL)
         }
+        GstOtpImapMonitor.shared.startIfEnabled()
     }
 
     func onAppDidBecomeActive() {
@@ -60,6 +77,11 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                 self?.verifyWebViewHealth(indexURL: indexURL)
             }
+        }
+        GstOtpImapMonitor.shared.startIfEnabled()
+        if wasBackgrounded && GstOtpStore.shared.isServiceEnabled && GstOtpStore.shared.hasCredentials {
+            wasBackgrounded = false
+            GstOtpImapMonitor.shared.checkNow()
         }
     }
 
@@ -800,6 +822,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                     self.lockView?.removeFromSuperview()
                     self.lockView = nil
                     self.startServerAndLoad()
+                    GstOtpImapMonitor.shared.startIfEnabled()
                     if self.pageFinished {
                         self.webView.evaluateJavaScript("(window.cloudGstNativeUnlocked&&window.cloudGstNativeUnlocked())", completionHandler: nil)
                         self.flushPendingSharesToWeb()
@@ -922,5 +945,92 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             }
             return "application/octet-stream"
         }
+    }
+
+    // MARK: - Built-in GST OTP Floating Pill & Settings Sheet (iPad / iOS)
+
+    private func setupOtpFloatingPill() {
+        let btn = UIButton(type: .system)
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        btn.backgroundColor = UIColor(red: 0x0F / 255.0, green: 0x17 / 255.0, blue: 0x2A / 255.0, alpha: 0.90)
+        btn.setTitle("   🔑 OTP", for: .normal)
+        btn.setTitleColor(.white, for: .normal)
+        btn.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
+        btn.layer.cornerRadius = 16
+        btn.layer.borderWidth = 1
+        btn.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
+        btn.layer.shadowColor = UIColor.black.cgColor
+        btn.layer.shadowOpacity = 0.22
+        btn.layer.shadowOffset = CGSize(width: 0, height: 2)
+        btn.layer.shadowRadius = 6
+        btn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        btn.addTarget(self, action: #selector(openOtpSettingsTapped), for: .touchUpInside)
+
+        let dot = UIView()
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.layer.cornerRadius = 4
+        dot.isUserInteractionEnabled = false
+        btn.addSubview(dot)
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: 8),
+            dot.heightAnchor.constraint(equalToConstant: 8),
+            dot.leadingAnchor.constraint(equalTo: btn.leadingAnchor, constant: 10),
+            dot.centerYAnchor.constraint(equalTo: btn.centerYAnchor)
+        ])
+
+        view.addSubview(btn)
+        NSLayoutConstraint.activate([
+            btn.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            btn.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -14),
+            btn.heightAnchor.constraint(equalToConstant: 32)
+        ])
+
+        otpPillBtn = btn
+        otpPillDot = dot
+        refreshOtpPillStyle()
+    }
+
+    private func setupOtpObservers() {
+        otpStateObserver = NotificationCenter.default.addObserver(
+            forName: .cloudGstOtpStateChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshOtpPillStyle()
+        }
+
+        otpArrivedObserver = NotificationCenter.default.addObserver(
+            forName: .cloudGstOtpArrived,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self = self, let entry = note.object as? GstOtpEntry else { return }
+            // Only show main-screen toast if GST Portal modal isn't currently presented on top
+            if self.presentedViewController == nil {
+                let suffix = GstOtpStore.shared.isAutoCopyEnabled ? " (Copied!)" : ""
+                self.showToast("🔑 GST OTP: \(entry.otp) · \(entry.clientName)\(suffix)")
+            }
+        }
+    }
+
+    private func refreshOtpPillStyle() {
+        let store = GstOtpStore.shared
+        let st = store.status
+        if st.hasPrefix("Listening") {
+            otpPillDot?.backgroundColor = UIColor(red: 0x22 / 255.0, green: 0xC5 / 255.0, blue: 0x5E / 255.0, alpha: 1.0)
+        } else if st.hasPrefix("Login failed") {
+            otpPillDot?.backgroundColor = UIColor(red: 0xEF / 255.0, green: 0x44 / 255.0, blue: 0x44 / 255.0, alpha: 1.0)
+        } else if store.isServiceEnabled {
+            otpPillDot?.backgroundColor = UIColor(red: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0, alpha: 1.0)
+        } else {
+            otpPillDot?.backgroundColor = UIColor(red: 0x94 / 255.0, green: 0xA3 / 255.0, blue: 0xB8 / 255.0, alpha: 1.0)
+        }
+    }
+
+    @objc private func openOtpSettingsTapped() {
+        let vc = OtpSettingsViewController()
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true)
     }
 }
