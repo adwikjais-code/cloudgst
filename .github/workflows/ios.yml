@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.25
+  RELEASE_TAG: ios-v6.3.26
 
 jobs:
   build:
@@ -122,22 +122,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.25)
+          ## CloudGST iPad / iPhone IPA (v6.3.26)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Speed & Security Update (v6.3.25):
-          - ⚡ **Instant Login / Fast Smart Sync:** Ek baar sync hone ke baad har login par poora Google Sheet aur Drive dobara scan nahi hoga! Cached data 0ms me khulta hai, 3-min smart cooldown + server `notModified` fast path (~150ms), aur auto ROV sync sirf 6 ghante me ek baar chalta hai.
-          - 🔐 **Encrypted Passwords at Rest + Zero Hardcoded PII:** Portal passwords ab `localStorage` me hamesha AES-GCM (`enc:v1:` / `enc:d1:`) encrypted rehte hain, aur koi hardcoded client list/contacts repo me nahi hai.
-          - 🛡️ **Full Security & Bug Fixes:** Delete-reset bug fix, XSS HTML escaping (`cgEsc`) across all modules, offline `⬇️ Download .json` button, `jna-pdf.js` WinAnsi byte encoding fix, aur dynamic `#totalCount`.
+          ### Naya Productivity Update (v6.3.26):
+          - 📣 **WhatsApp Queue Mode ("Send & Next →"):** 100% Free official `wa.me` queue! Fee Due, Etsy Statement, Return Pending, Return Filed, ya Custom Broadcast ke liye personalized messages 1 click me bhejein — har Send ke baad agla client turant ready!
+          - 📱 **Dynamic UPI QR Fee Bill PDF:** 100% Offline scannable UPI QR Code (0% commission)! Ek baar `📱 UPI QR Setup` me apni UPI ID save karein — har unpaid client ke `📱 Bill+QR` PDF me unka exact pending ₹ amount locked scannable QR banega!
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.25 (IPA)" \
+            --title "CloudGST iPad / iPhone v6.3.26 (IPA)" \
             --notes-file notes_ios.md

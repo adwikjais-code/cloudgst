@@ -306,8 +306,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 114, "versionCode must be >= 114 to upgrade cleanly over v6.3.24 (113)");
-  assert.match(gradle, /versionName\s+'6\.3\.25'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 115, "versionCode must be >= 115 to upgrade cleanly over v6.3.25 (114)");
+  assert.match(gradle, /versionName\s+'6\.3\.26'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -596,7 +596,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.25/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.26/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -678,4 +678,80 @@ test("v6.3.25 audit & Fast Smart Sync regressions: zero hardcoded PII, delete-re
   assert.match(trackerJs, /ageMs\s*<\s*180000/, "background sync must skip full pull during 3-minute cooldown");
   assert.match(masterJs, /ROV_AUTO_INTERVAL_MS\s*=\s*6\s*\*\s*60\s*\*\s*60\s*\*\s*1000/, "auto ROV pull must be throttled to >=6 hours");
   assert.match(masterJs, /180000/, "periodic background poll must use 3-minute interval");
+});
+
+test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 18004 Dynamic UPI QR Fee Bill PDF", () => {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const builtHtml = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
+  const waQueueJs = fs.readFileSync(path.join(WEB_DIR, "js", "wa-queue.js"), "utf8");
+  const feeJs = fs.readFileSync(path.join(WEB_DIR, "js", "fee-module.js"), "utf8");
+  const pdfJs = fs.readFileSync(path.join(WEB_DIR, "js", "jna-pdf.js"), "utf8");
+
+  // 1. UI elements for WhatsApp Queue & UPI QR Setup present in web & built bundle
+  for (const id of [
+    "openWaQueueTrackerBtn", "openWaQueueFeeBtn", "waQueueModalOverlay",
+    "waQueuePresetStrip", "waQueueCurrentCard", "waQueueMessageInput",
+    "waQueueSendNextBtn", "waQueueBillQrBtn", "waQueueRosterList",
+    "toggleUpiSettingsBtn", "upiSettingsPanel", "upiIdInput",
+    "upiPayeeNameInput", "upiQrLivePreview", "saveUpiConfigBtn"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
+    assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
+  }
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.26/, "index.html must load js/wa-queue.js");
+  assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
+  assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
+  assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
+
+  // 2. Verify ISO/IEC 18004 QR math, NPCI UPI URI literal @, SVG, and Fee Bill PDF xref accuracy
+  const vm = require("vm");
+  const sb = {
+    window: {},
+    Blob: class FakeBlob {
+      constructor(parts, o) {
+        this.buf = Buffer.concat(parts.map(p => Buffer.from(p)));
+        this.type = o && o.type;
+      }
+    }
+  };
+  vm.runInNewContext(
+    pdfJs + "\nwindow.__rs=_qrRsEncode;window.__mul=_qrGfMul;window.__exp=_QR_GF_EXP;window.__fmt=_qrFormatBitsM;window.__ver=_qrVersionBits;window.__bill=buildFeeBillPdf;",
+    sb
+  );
+
+  // Reed-Solomon zero-syndrome check
+  const sampleData = Uint8Array.from([0x40, 0xd2, 0x75, 0x47, 0x76, 0x17, 0x32, 0x06, 0x27, 0x26, 0x96, 0xc6, 0xc6, 0x96, 0x70, 0xec]);
+  const ec = sb.window.__rs(sampleData, 10);
+  const full = Uint8Array.from([...sampleData, ...ec]);
+  for (let root = 0; root < 10; root++) {
+    const x = sb.window.__exp[root];
+    let val = 0;
+    for (let i = 0; i < full.length; i++) val = sb.window.__mul(val, x) ^ full[i];
+    assert.equal(val, 0, `RS syndrome at root ${root} must be 0`);
+  }
+
+  // ISO Table C.1 Format Info (Level M) & Table D.1 Version Info (V7..V10)
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(m => sb.window.__fmt(m)), [0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0]);
+  assert.deepEqual([7, 8, 9, 10].map(v => sb.window.__ver(v)), [0x07C94, 0x085BC, 0x09A99, 0x0A4D3]);
+
+  // NPCI UPI URI keeps literal @ in pa= and locks exact 2-decimal amount
+  const uri = sb.window.buildUpiUri({ upiId: "adwik@okicici", payeeName: "J&A Tax Consultancy", amount: 1500, note: "GST Fee Rahul" });
+  assert.ok(uri.startsWith("upi://pay?pa=adwik@okicici&"), "UPI URI must preserve literal @ in pa=");
+  assert.ok(uri.includes("&am=1500.00&cu=INR"), "UPI URI must lock exact amount in INR");
+
+  // SVG preview & Dynamic UPI QR Fee Bill PDF generation
+  const svg = sb.window.renderQrSvg(uri, 150);
+  assert.ok(svg.startsWith("<svg ") && svg.includes("<path d="), "renderQrSvg must return valid crisp SVG");
+
+  const billPdf = sb.window.__bill({
+    client: "RAHUL SHARMA", firm: "RAHUL EXPORTS", gstin: "09ABCDE1234F1Z5", mobile: "9876543210",
+    ptDate: "31-Dec-2025", amount: 1500, billDate: "27-Nov-2026", billNo: "JNA-1-1234",
+    upiId: "adwik@okicici", payeeName: "JAISWAL & ASSOCIATES",
+    rows: [["6-Month Nil Package", "Rs. 1,200"], ["Active Sale Month (1 Mon)", "Rs. 300"]]
+  });
+  const txt = billPdf.buf.toString("latin1");
+  assert.ok(txt.includes("SCAN & PAY INSTANTLY VIA UPI"), "Fee Bill PDF must include UPI QR payment section");
+  const xrefIdx = txt.indexOf("\nxref\n");
+  const startXref = Number(txt.match(/startxref\n(\d+)\n%%EOF/)[1]);
+  assert.equal(startXref, xrefIdx + 1, "Fee Bill PDF startxref must match exact byte position of xref");
 });

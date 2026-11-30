@@ -746,7 +746,9 @@
           nilUnpaid: 0,
           etsy: Number(sRates.etsy ?? 500),
           regular: Number(sRates.regular ?? 500),
-          apne: Number(sRates.apne ?? 0)
+          apne: Number(sRates.apne ?? 0),
+          upiId: String(sRates.upiId || defaultFeeRates.upiId || "").trim(),
+          upiName: String(sRates.upiName || defaultFeeRates.upiName || "JAISWAL & ASSOCIATES").trim()
         };
       }
       clientFeeProfiles = Object.assign({}, sProfiles);
