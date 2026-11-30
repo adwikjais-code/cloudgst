@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.24
+  RELEASE_TAG: windows-v6.3.25
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.24)
+          ## CloudGST Windows PC App (v6.3.25)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,8 +113,10 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naya Visual Update (v6.3.24):
-          - 🎨 **Unified Royal Navy Blue Theme (`#12265C`):** Splash Navy Blue ab poora header, active tabs, dark buttons, modal headers, footers aur Portal bar sabme unified theme me hai!
+          ### Naya Speed & Security Update (v6.3.25):
+          - ⚡ **Instant Login / Fast Smart Sync:** Har login par poora data re-sync nahi hoga — 0ms cached load + 3-min smart cooldown + server `notModified` fast path (~150ms) + 6-hour ROV throttle!
+          - 🔐 **Encrypted Passwords at Rest + Zero Hardcoded PII:** Portal passwords AES-GCM encrypted rehte hain; koi hardcoded client data repo me nahi.
+          - 🛡️ **Security & Bug Fixes:** Delete-reset bug fix, XSS HTML escaping across all modules, offline `⬇️ Download .json` button, aur WinAnsi PDF byte encoding fix.
           EOF
           {
             echo '```'
@@ -128,5 +130,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.24 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.25 (Setup + Portable .exe)" \
             --notes-file notes_win.md

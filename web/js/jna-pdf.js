@@ -127,7 +127,15 @@ class JnaPdf {
   }
   build(meta) {
     this.finish();
-    const enc = new TextEncoder();
+    // Single-byte WinAnsi / Latin-1 encoder matching /WinAnsiEncoding (prevents UTF-8 mojibake for \u00A1-\u00FF)
+    const enc = {
+      encode(str) {
+        const s = String(str || "");
+        const out = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xFF;
+        return out;
+      }
+    };
     const streams = this.pages.map(p => enc.encode(p.content.join("\n")));
     const NIMG = this.images.length;
     const firstPageObj = 5 + NIMG;

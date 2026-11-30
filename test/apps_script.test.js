@@ -11,6 +11,15 @@ function createGasContext(initialProps = {}, sheetMap = {}) {
 
   function makeRange(sheetObj, row1, col1, numRows, numCols) {
     return {
+      getDisplayValue() {
+        const val = (sheetObj.rows[row1 - 1] && sheetObj.rows[row1 - 1][col1 - 1]);
+        return val === undefined || val === null ? "" : String(val);
+      },
+      getValue() {
+        const val = (sheetObj.rows[row1 - 1] && sheetObj.rows[row1 - 1][col1 - 1]);
+        return val === undefined ? "" : val;
+      },
+      setFormula(f) { return this.setValue(f); },
       getDisplayValues() {
         const out = [];
         for (let r = 0; r < numRows; r++) {
@@ -72,6 +81,8 @@ function createGasContext(initialProps = {}, sheetMap = {}) {
       getName: () => name,
       getLastRow: () => sheetObj.rows.length,
       getLastColumn: () => sheetObj.rows.reduce((m, r) => Math.max(m, r.length), 0),
+      getMaxColumns: () => 40,
+      insertColumnsAfter() {},
       getRange: (r, c, nr = 1, nc = 1) => makeRange(sheetObj, r, c, nr, nc),
       getDataRange: () => makeRange(sheetObj, 1, 1, Math.max(1, sheetObj.rows.length), Math.max(1, sheetObj.rows.reduce((m, r) => Math.max(m, r.length), 0))),
       hideSheet() { sheetObj.hidden = true; },
@@ -274,3 +285,45 @@ test("APPS_SCRIPT: doGet decodes GSTR2B_Status failure flags (2B_FAILED / TCS_FA
   assert.equal(Boolean(c55.portalData.missing && c55.portalData.missing.tcs), true);
   assert.match(c55.portalData.partialNote, /TCS/);
 });
+
+test("APPS_SCRIPT (v6.3.25): Fast Smart Sync dataVer + clientVer notModified short-circuit + doPost auto-bump", () => {
+  const ctx = createGasContext({}, {
+    "PAID CLINTS": [
+      ["Sr. No.", "Client", "Firm", "GST No.", "Filed"],
+      ["1", "TEST CLIENT", "TEST FIRM", "09ABCDE1234F1Z5", "Pending"]
+    ]
+  });
+
+  // 1. Initial doGet returns dataVer + clients
+  const first = JSON.parse(ctx.doGet({ parameter: {} }).getContent());
+  assert.equal(first.status, "ok");
+  assert.ok(first.dataVer, "doGet must return dataVer");
+  assert.equal(first.clients.length, 1);
+
+  // 2. Subsequent doGet with matching clientVer returns instant notModified: true without clients array
+  const fast = JSON.parse(ctx.doGet({ parameter: { clientVer: first.dataVer } }).getContent());
+  assert.equal(fast.status, "ok");
+  assert.equal(fast.notModified, true);
+  assert.equal(fast.dataVer, first.dataVer);
+  assert.equal(fast.clients, undefined, "notModified fast response must omit heavy clients array");
+
+  // 3. Explicit force=1 bypasses notModified even if clientVer matches
+  const forced = JSON.parse(ctx.doGet({ parameter: { clientVer: first.dataVer, force: "1" } }).getContent());
+  assert.equal(forced.status, "ok");
+  assert.equal(forced.notModified, undefined);
+  assert.equal(forced.clients.length, 1);
+
+  // 4. Write action via doPost auto-bumps dataVer so next clientVer check gets fresh data
+  const postRes = JSON.parse(ctx.doPost({
+    postData: { contents: JSON.stringify({ action: "update", category: "PAID CLINTS", sheetSr: "1", client: "TEST CLIENT", firm: "TEST FIRM", gstin: "09ABCDE1234F1Z5", filed: true }) }
+  }).getContent());
+  assert.equal(postRes.status, "ok");
+  assert.ok(postRes.dataVer && postRes.dataVer !== first.dataVer, "doPost write must bump dataVer");
+
+  const afterWrite = JSON.parse(ctx.doGet({ parameter: { clientVer: first.dataVer } }).getContent());
+  assert.equal(afterWrite.status, "ok");
+  assert.equal(afterWrite.notModified, undefined, "stale clientVer after write must fetch fresh payload");
+  assert.equal(afterWrite.dataVer, postRes.dataVer);
+  assert.equal(afterWrite.clients[0].filed, true);
+});
+

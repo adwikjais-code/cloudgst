@@ -740,7 +740,7 @@
       const monthSelEl = document.getElementById("feeNetCollectionMonthSelect");
       if (monthSelEl) {
         monthSelEl.innerHTML = `<option value="ALL">📅 All Months Net Collection (₹${totalCollected.toLocaleString("en-IN")})</option>` +
-          monthBuckets.map(b => `<option value="${b.key}">${b.label} — ₹${b.total.toLocaleString("en-IN")} (${b.count})</option>`).join("");
+          monthBuckets.map(b => `<option value="${cgEsc(b.key)}">${cgEsc(b.label)} — ₹${b.total.toLocaleString("en-IN")} (${b.count})</option>`).join("");
         monthSelEl.value = feeLedgerMonthFilter;
       }
 
@@ -748,7 +748,7 @@
       if (pillsWrap) {
         pillsWrap.innerHTML = `<span class="font-extrabold text-emerald-950">💰 Net Collection:</span>` +
           `<button type="button" data-net-month="ALL" class="fee-net-month-pill px-2.5 py-1 rounded-lg font-bold transition ${feeLedgerMonthFilter === 'ALL' ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'}">All: ₹${totalCollected.toLocaleString('en-IN')} (${feeLedger.length})</button>` +
-          monthBuckets.map(b => `<button type="button" data-net-month="${b.key}" class="fee-net-month-pill px-2.5 py-1 rounded-lg font-bold transition ${feeLedgerMonthFilter === b.key ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-white text-emerald-900 border border-emerald-300 hover:bg-emerald-100'}">${b.label}: ₹${b.total.toLocaleString('en-IN')} (${b.count})</button>`).join("");
+          monthBuckets.map(b => `<button type="button" data-net-month="${cgEsc(b.key)}" class="fee-net-month-pill px-2.5 py-1 rounded-lg font-bold transition ${feeLedgerMonthFilter === b.key ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-white text-emerald-900 border border-emerald-300 hover:bg-emerald-100'}">${cgEsc(b.label)}: ₹${b.total.toLocaleString('en-IN')} (${b.count})</button>`).join("");
         pillsWrap.querySelectorAll(".fee-net-month-pill").forEach(btn => {
           btn.addEventListener("click", () => {
             feeLedgerMonthFilter = btn.getAttribute("data-net-month") || "ALL";
@@ -782,8 +782,8 @@
         tbody.innerHTML = filtered.map(c => {
           const fb = getClientFeeBreakdown(c);
           const catBadge = c.category === "PAID CLINTS"
-            ? `<span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700">#${c.sheetSr}</span>`
-            : `<span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">#${c.sheetSr} Apne</span>`;
+            ? `<span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700">#${cgEsc(c.sheetSr)}</span>`
+            : `<span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">#${cgEsc(c.sheetSr)} Apne</span>`;
 
           const pkgCellHtml = fb.isFreeApne
             ? `<div class="flex flex-col items-center gap-1">
@@ -792,9 +792,9 @@
                </div>`
             : `<div class="flex flex-col items-center gap-1">
                  ${fb.sixMonthPaid
-                   ? `<button type="button" data-toggle-6m-sr="${c.sr}" title="Click to toggle 6-Month Nil Package Paid / Unpaid" class="toggle-6m-pkg-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 transition">🟢 6M Nil Paid</button>`
-                   : `<button type="button" data-toggle-6m-sr="${c.sr}" title="Click to toggle 6-Month Nil Package Paid / Unpaid" class="toggle-6m-pkg-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300 transition">🔴 6M Not Paid</button>`}
-                 <span class="inline-block px-2 py-0.5 rounded text-[11px] font-mono font-bold ${fb.sixMonthPaid ? 'bg-slate-100 text-slate-700' : 'bg-amber-50 text-amber-900 border border-amber-200'}">PT: ${c.ptDate || "-"}</span>
+                   ? `<button type="button" data-toggle-6m-sr="${cgEsc(c.sr)}" title="Click to toggle 6-Month Nil Package Paid / Unpaid" class="toggle-6m-pkg-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 transition">🟢 6M Nil Paid</button>`
+                   : `<button type="button" data-toggle-6m-sr="${cgEsc(c.sr)}" title="Click to toggle 6-Month Nil Package Paid / Unpaid" class="toggle-6m-pkg-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300 transition">🔴 6M Not Paid</button>`}
+                 <span class="inline-block px-2 py-0.5 rounded text-[11px] font-mono font-bold ${fb.sixMonthPaid ? 'bg-slate-100 text-slate-700' : 'bg-amber-50 text-amber-900 border border-amber-200'}">PT: ${cgEsc(c.ptDate || "-")}</span>
                </div>`;
 
           const nilColumnHtml = fb.isFreeApne
@@ -824,8 +824,8 @@
               fb.saleMonths.map(m => {
                 const paidDt = actPayMap[m] && actPayMap[m].date ? isoToDisplayDate(actPayMap[m].date) : "";
                 return paidDt
-                  ? `<span title="Paid on ${paidDt}" class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">${m} ✓</span>`
-                  : `<span title="Date pending (Due)" class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-900 border border-amber-300">${m} ⏳</span>`;
+                  ? `<span title="Paid on ${cgEsc(paidDt)}" class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">${cgEsc(m)} ✓</span>`
+                  : `<span title="Date pending (Due)" class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-900 border border-amber-300">${cgEsc(m)} ⏳</span>`;
               }).join("") + `</div>`
             : (Number(c.rov || 0) > 0 ? `<div class="text-[10px] font-mono font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded">ROV: ₹${Number(c.rov).toLocaleString("en-IN")}</div>` : "");
 
@@ -876,13 +876,13 @@
             <tr class="hover:bg-slate-50/90 transition border-b border-slate-100">
               <td class="py-2.5 px-2.5 align-middle">${catBadge}</td>
               <td class="py-2.5 px-3 align-middle">
-                <div class="font-bold text-slate-900 text-xs">${c.client}</div>
-                <div class="text-[11px] text-indigo-700 font-semibold">${c.firm || "-"}</div>
-                <div class="text-[10px] font-mono text-slate-400">${c.gstin || "-"}</div>
+                <div class="font-bold text-slate-900 text-xs">${cgEsc(c.client)}</div>
+                <div class="text-[11px] text-indigo-700 font-semibold">${cgEsc(c.firm || "-")}</div>
+                <div class="text-[10px] font-mono text-slate-400">${cgEsc(c.gstin || "-")}</div>
               </td>
               <td class="py-2.5 px-2.5 align-middle">
-                <div class="text-xs font-medium text-slate-700">${c.reference || "-"}</div>
-                <div class="text-[11px] text-slate-500">📞 ${c.mobile || "-"}</div>
+                <div class="text-xs font-medium text-slate-700">${cgEsc(c.reference || "-")}</div>
+                <div class="text-[11px] text-slate-500">📞 ${cgEsc(c.mobile || "-")}</div>
               </td>
               <td class="py-2.5 px-2.5 align-middle text-center bg-indigo-50/20">
                 ${pkgCellHtml}
@@ -968,19 +968,19 @@
       }
       tbody.innerHTML = visibleEntries.map(({ item, idx }) => `
         <tr class="hover:bg-slate-50 border-b border-slate-100">
-          <td class="py-2 px-3 font-mono font-bold text-indigo-700">${item.receiptNo}</td>
-          <td class="py-2 px-3 text-slate-700">${item.date}</td>
+          <td class="py-2 px-3 font-mono font-bold text-indigo-700">${cgEsc(item.receiptNo)}</td>
+          <td class="py-2 px-3 text-slate-700">${cgEsc(item.date)}</td>
           <td class="py-2 px-3">
-            <div class="font-bold text-slate-900">${item.client}${item.saleMonthTag ? ` <span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-mono">${item.saleMonthTag}</span>` : ""}</div>
-            <div class="text-[10px] text-slate-500">${item.firm || "-"}</div>
+            <div class="font-bold text-slate-900">${cgEsc(item.client)}${item.saleMonthTag ? ` <span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-mono">${cgEsc(item.saleMonthTag)}</span>` : ""}</div>
+            <div class="text-[10px] text-slate-500">${cgEsc(item.firm || "-")}</div>
           </td>
-          <td class="py-2 px-3 text-center font-bold">${item.months} Mon</td>
+          <td class="py-2 px-3 text-center font-bold">${cgEsc(item.months)} Mon</td>
           <td class="py-2 px-3 text-right font-mono font-black text-emerald-700">₹${Number(item.amount || 0).toLocaleString("en-IN")}</td>
           <td class="py-2 px-3 text-center">
-            <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-semibold">${item.mode}</span>
+            <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-semibold">${cgEsc(item.mode)}</span>
           </td>
-          <td class="py-2 px-3 text-center font-mono font-bold text-indigo-900">${item.newPtDate}</td>
-          <td class="py-2 px-3 text-slate-600">${item.remarks || "-"}</td>
+          <td class="py-2 px-3 text-center font-mono font-bold text-indigo-900">${cgEsc(item.newPtDate)}</td>
+          <td class="py-2 px-3 text-slate-600">${cgEsc(item.remarks || "-")}</td>
           <td class="py-2 px-3 text-center">
             <div class="inline-flex items-center gap-1">
               <button type="button" data-ledger-pdf="${idx}" title="Branded receipt PDF / WhatsApp" class="ledger-pdf-btn px-2 py-1 rounded bg-indigo-600 text-white text-[11px] font-bold">🧾 PDF / WA</button><button type="button" data-ledger-wa="${idx}" title="WhatsApp Receipt Confirmation" class="ledger-wa-btn px-2 py-1 rounded bg-[#25D366] text-white text-[11px] font-bold">💬 WA Receipt</button>
@@ -1137,7 +1137,7 @@
       const activeList = clients.filter(c => !isInactive(c) && !isApneFreeClient(c));
       select.innerHTML = activeList.map(c => {
         const fb = getClientFeeBreakdown(c);
-        return `<option value="${c.sr}">#${c.sheetSr} ${c.client} — ${c.firm} (${fb.sixMonthPaid ? '6M Paid' : fb.delayMon + 'M Delay'}, Pending: ₹${fb.totalPending})</option>`;
+        return `<option value="${cgEsc(c.sr)}">#${cgEsc(c.sheetSr)} ${cgEsc(c.client)} — ${cgEsc(c.firm)} (${fb.sixMonthPaid ? '6M Paid' : fb.delayMon + 'M Delay'}, Pending: ₹${fb.totalPending})</option>`;
       }).join("");
       const chosenSr = sr || (activeList[0] && activeList[0].sr) || 1;
       select.value = String(chosenSr);
@@ -1301,19 +1301,20 @@
         const isoDate = entry && entry.date ? toIsoInputDate(entry.date) : "";
         const amtVal = (entry && entry.amount !== undefined && entry.amount !== "") ? Number(entry.amount) : fb.activeRate;
         const isPaid = Boolean(isoDate);
+        const mEsc = cgEsc(m);
         return `
           <div class="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border ${isPaid ? 'bg-emerald-50/80 border-emerald-200' : 'bg-amber-50/70 border-amber-200'}">
             <div class="flex items-center gap-1.5 min-w-[92px]">
-              <span class="font-mono text-xs font-black text-slate-900">${m}</span>
+              <span class="font-mono text-xs font-black text-slate-900">${mEsc}</span>
               <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${isPaid ? 'bg-emerald-600 text-white' : 'bg-amber-400 text-slate-950'}">${isPaid ? '✓ Paid' : '⏳ Due'}</span>
             </div>
             <div class="flex items-center gap-1.5">
-              <input type="date" data-active-month-date="${m}" value="${isoDate}" class="active-month-date-inp rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-mono font-bold text-slate-800" />
+              <input type="date" data-active-month-date="${mEsc}" value="${cgEsc(isoDate)}" class="active-month-date-inp rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-mono font-bold text-slate-800" />
               <div class="flex items-center rounded-md border border-slate-300 bg-white px-1.5 py-1">
                 <span class="text-[10px] text-slate-500 mr-0.5">₹</span>
-                <input type="number" min="0" step="50" data-active-month-amt="${m}" value="${amtVal}" class="active-month-amt-inp w-14 text-[11px] font-mono font-bold text-slate-800 focus:outline-none" />
+                <input type="number" min="0" step="50" data-active-month-amt="${mEsc}" value="${Number(amtVal) || 0}" class="active-month-amt-inp w-14 text-[11px] font-mono font-bold text-slate-800 focus:outline-none" />
               </div>
-              <button type="button" data-active-month-clear="${m}" title="Date hatayein (Due karein)" class="active-month-clear-btn px-1.5 py-1 rounded-md text-[10px] font-bold ${isPaid ? 'bg-rose-100 hover:bg-rose-200 text-rose-800' : 'bg-slate-100 text-slate-400'}">✕</button>
+              <button type="button" data-active-month-clear="${mEsc}" title="Date hatayein (Due karein)" class="active-month-clear-btn px-1.5 py-1 rounded-md text-[10px] font-bold ${isPaid ? 'bg-rose-100 hover:bg-rose-200 text-rose-800' : 'bg-slate-100 text-slate-400'}">✕</button>
             </div>
           </div>
         `;

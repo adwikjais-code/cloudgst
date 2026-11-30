@@ -1425,6 +1425,30 @@ function isSafeGetAction_(action) {
   return action === 'getAllRov' || action === 'getEtsyMasterUrl' || action === 'listGstr1Json' || action === 'readGstr1Json';
 }
 
+function getSheetDataVer_(props) {
+  try {
+    var p = props || PropertiesService.getScriptProperties();
+    var v = String(p.getProperty('SHEET_DATA_VER') || '').trim();
+    if (!v) {
+      v = String(Date.now());
+      p.setProperty('SHEET_DATA_VER', v);
+    }
+    return v;
+  } catch (e) {
+    return '';
+  }
+}
+
+function bumpSheetDataVer_() {
+  try {
+    var v = String(Date.now());
+    PropertiesService.getScriptProperties().setProperty('SHEET_DATA_VER', v);
+    return v;
+  } catch (e) {
+    return '';
+  }
+}
+
 function getDeletedReceiptTombstones_() {
   try {
     var raw = PropertiesService.getScriptProperties().getProperty('FEE_DELETED_RECEIPTS') || '[]';
@@ -1753,15 +1777,23 @@ function doGet(e) {
     return jsonOut({ status: 'error', code: 'unauthorized', message: 'SYNC_SECRET required or mismatch.' });
   }
 
+  var props = PropertiesService.getScriptProperties();
+  var curDataVer = getSheetDataVer_(props);
+  var reqClientVer = (e && e.parameter && e.parameter.clientVer) ? String(e.parameter.clientVer).trim() : '';
+  var forceFull = (e && e.parameter && String(e.parameter.force || '') === '1');
+  if (reqClientVer && !forceFull && curDataVer && reqClientVer === curDataVer) {
+    return jsonOut({ status: 'ok', notModified: true, dataVer: curDataVer });
+  }
+
   var hasSyncSecret = Boolean(getSyncSecret_());
   var feeData = readFeeData(ss);
   var apneRate = (feeData && feeData.rates && feeData.rates.apne !== undefined) ? Number(feeData.rates.apne) : 0;
-  if (apneRate === 0) {
+  if (forceFull && apneRate === 0) {
     try { syncApneFreeAccountsInSheet(ss, 0); } catch (ae) {}
   }
 
   var parentFolder = null;
-  try { parentFolder = DriveApp.getFolderById(CLIENTS_FOLDER_ID); } catch(err) {}
+  var parentFolderLoaded = false;
 
   var result = [];
   var uid = 1;
@@ -1789,6 +1821,12 @@ function doGet(e) {
       var folderId = cols.folderId > 0 ? (r[cols.folderId - 1] || '').toString().trim() : '';
       var statementId = cols.statementId > 0 ? (r[cols.statementId - 1] || '').toString().trim() : '';
       var folderUrl = folderId ? 'https://drive.google.com/drive/folders/' + folderId : '';
+      if (!folderId) {
+        if (!parentFolderLoaded) {
+          parentFolderLoaded = true;
+          try { parentFolder = DriveApp.getFolderById(CLIENTS_FOLDER_ID); } catch(err) {}
+        }
+      }
       if (!folderId && parentFolder) {
         try {
           var it = parentFolder.getFoldersByName(cleanUpper);
@@ -1886,11 +1924,10 @@ function doGet(e) {
     }
   });
 
-  var props = PropertiesService.getScriptProperties();
   var cloudPin = props.getProperty('APP_PIN') || '';
   var vaultSalt = props.getProperty('VAULT_SALT') || '';
   var noticeLog = readNoticeLog_(ss);
-  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData, noticeLog: noticeLog }))
+  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', dataVer: curDataVer, appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData, noticeLog: noticeLog }))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -3014,15 +3051,23 @@ function doPost(e) {
   if (!isAppsScriptAuthorized_(e, data)) {
     return jsonOut({ status: 'error', code: 'unauthorized', message: 'SYNC_SECRET required or mismatch.' });
   }
-  if (data.action === 'etsyStatement') { return jsonOut(processEtsyStatement(data)); }
-  if (data.action === 'getEtsyMasterUrl') { return jsonOut(getEtsyMasterUrl(data)); }
-  if (data.action === 'uploadDocument') { return jsonOut(uploadClientDocument(data)); }
-  if (data.action === 'readMasterEtsyFull') { return jsonOut(readMasterEtsyFull(data)); }
-  if (data.action === 'getAllRov') { return jsonOut(getAllRov(data)); }
-  if (data.action === 'saveMasterEtsyTab') { return jsonOut(saveMasterEtsyTab(data)); }
-  if (data.action === 'saveFeeData') { return jsonOut(saveFeeData(ss, data)); }
-  if (data.action === 'saveGstr1Json') { return jsonOut(saveGstr1Json(data)); }
-  if (data.action === 'listGstr1Json') { return jsonOut(listGstr1Json(data)); }
-  if (data.action === 'readGstr1Json') { return jsonOut(readGstr1Json(data)); }
-  return jsonOut(handleSyncAction(ss, data));
+  var resObj = null;
+  var act = String(data.action || '');
+  if (act === 'etsyStatement') { resObj = processEtsyStatement(data); }
+  else if (act === 'getEtsyMasterUrl') { resObj = getEtsyMasterUrl(data); }
+  else if (act === 'uploadDocument') { resObj = uploadClientDocument(data); }
+  else if (act === 'readMasterEtsyFull') { resObj = readMasterEtsyFull(data); }
+  else if (act === 'getAllRov') { resObj = getAllRov(data); }
+  else if (act === 'saveMasterEtsyTab') { resObj = saveMasterEtsyTab(data); }
+  else if (act === 'saveFeeData') { resObj = saveFeeData(ss, data); }
+  else if (act === 'saveGstr1Json') { resObj = saveGstr1Json(data); }
+  else if (act === 'listGstr1Json') { resObj = listGstr1Json(data); }
+  else if (act === 'readGstr1Json') { resObj = readGstr1Json(data); }
+  else { resObj = handleSyncAction(ss, data); }
+
+  var isReadOnlyPost = (act === 'getEtsyMasterUrl' || act === 'readMasterEtsyFull' || act === 'getAllRov' || act === 'listGstr1Json' || act === 'readGstr1Json' || act === 'scanGstCerts');
+  if (resObj && resObj.status === 'ok' && !isReadOnlyPost) {
+    resObj.dataVer = bumpSheetDataVer_();
+  }
+  return jsonOut(resObj);
 }
