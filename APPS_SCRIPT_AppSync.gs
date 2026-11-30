@@ -674,8 +674,14 @@ function onOpen() {
     .addItem('🔧 Fix / Restore All Missing Formulas (DUE MON, ROV, Active)', 'restoreMissingSheetFormulas')
     .addItem('🆓 Apne Tab: PT Date -> FREE (Free Account)', 'markApneTabAsFreeAccounts')
     .addSeparator()
+    .addItem('📅 Monthly Auto-Untick ON Karein (Har Mahine 1 Tarikh Ko)', 'installMonthlyFilingResetTrigger')
+    .addItem('🔄 Abhi Sabhi Filing Status Untick Karein (Manual Reset)', 'resetMonthlyFilingStatusNow')
+    .addSeparator()
     .addItem('🗑️ Cleanup Unlinked Folders (Sirf 78 App Clients Rakhe)', 'cleanupUnwantedClientFolders')
     .addToUi();
+  try {
+    ensureMonthlyFilingStatusReset_(SpreadsheetApp.getActiveSpreadsheet(), PropertiesService.getScriptProperties());
+  } catch (mrErr) {}
 }
 
 // Menu: Purane/toote ROV IMPORTRANGE links ko STATEMENT ID ki live Master Etsy sheet se link karein (jaha ROV column maujood ho)
@@ -1441,12 +1447,172 @@ function getSheetDataVer_(props) {
 
 function bumpSheetDataVer_() {
   try {
-    var v = String(Date.now());
-    PropertiesService.getScriptProperties().setProperty('SHEET_DATA_VER', v);
+    var p = PropertiesService.getScriptProperties();
+    var prev = Number(p.getProperty('SHEET_DATA_VER') || 0) || 0;
+    var now = Date.now();
+    var v = String(now > prev ? now : prev + 1);
+    p.setProperty('SHEET_DATA_VER', v);
     return v;
   } catch (e) {
     return '';
   }
+}
+
+// =========================================================================
+// AUTOMATIC MONTHLY FILING STATUS RESET (PAID CLINTS + Apne -> FILLING STATUS)
+// Har mahine 1 tarikh (00:00 IST / Asia/Kolkata) par sabhi ticked (TRUE)
+// checkboxes automatic untick (FALSE) ho jaate hain taaki naye mahine ki
+// filing ke baad dobara tick kar sakein.
+// =========================================================================
+var FILING_RESET_TZ = 'Asia/Kolkata';
+var FILING_RESET_MONTH_PROP = 'FILING_STATUS_MONTH';
+
+function getCurrentIstYearMonth_() {
+  try {
+    var ym = Utilities.formatDate(new Date(), FILING_RESET_TZ, 'yyyy-MM');
+    if (/^\d{4}-\d{2}$/.test(ym)) return ym;
+  } catch (e) {}
+  var d = new Date(Date.now() + 19800000); // UTC+05:30 IST fallback
+  var y = d.getUTCFullYear();
+  var m = String(d.getUTCMonth() + 1);
+  return y + '-' + (m.length < 2 ? '0' + m : m);
+}
+
+function untickAllFilingStatusInSheet_(ss) {
+  var totalUnticked = 0;
+  var byTab = {};
+  ['PAID CLINTS', 'Apne'].forEach(function(tabName) {
+    var sheet = ss.getSheetByName(tabName);
+    if (!sheet) return;
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) return;
+    var cols = getTabCols(sheet);
+    if (!cols.filed || cols.filed < 1) return;
+
+    var range = sheet.getRange(2, cols.filed, lastRow - 1, 1);
+    var vals = range.getValues();
+    var tabUnticked = 0;
+    for (var i = 0; i < vals.length; i++) {
+      var v = vals[i][0];
+      if (v === true || String(v).trim().toUpperCase() === 'TRUE') {
+        vals[i][0] = false;
+        tabUnticked++;
+      }
+    }
+    if (tabUnticked > 0) {
+      range.setValues(vals);
+      totalUnticked += tabUnticked;
+    }
+    byTab[tabName] = tabUnticked;
+  });
+  if (totalUnticked > 0) {
+    try { SpreadsheetApp.flush(); } catch (fe) {}
+    bumpSheetDataVer_();
+  }
+  return { unticked: totalUnticked, byTab: byTab };
+}
+
+function ensureMonthlyFilingStatusReset_(ss, props) {
+  var p = props || PropertiesService.getScriptProperties();
+  var curMonth = getCurrentIstYearMonth_();
+  var lastMonth = String(p.getProperty(FILING_RESET_MONTH_PROP) || '').trim();
+  if (lastMonth === curMonth) {
+    return { reset: false, month: curMonth, unticked: 0 };
+  }
+
+  var lock = null;
+  try {
+    lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+  } catch (le) {
+    lock = null;
+  }
+
+  try {
+    lastMonth = String(p.getProperty(FILING_RESET_MONTH_PROP) || '').trim();
+    if (lastMonth === curMonth) {
+      return { reset: false, month: curMonth, unticked: 0 };
+    }
+    // Pehli baar deploy hone par current month ke existing ticks wipe nahi honge;
+    // sirf current month record hoga aur agle mahine 1 tarikh ko auto-untick hoga.
+    if (!lastMonth) {
+      p.setProperty(FILING_RESET_MONTH_PROP, curMonth);
+      return { reset: false, initialized: true, month: curMonth, unticked: 0 };
+    }
+
+    var res = untickAllFilingStatusInSheet_(ss);
+    p.setProperty(FILING_RESET_MONTH_PROP, curMonth);
+    p.setProperty('FILING_STATUS_LAST_RESET', curMonth + ' (' + res.unticked + ' unticked from ' + lastMonth + ')');
+    try { Logger.log('Monthly Filing Status Reset (' + lastMonth + ' -> ' + curMonth + '): ' + res.unticked + ' unticked'); } catch (lg) {}
+    return { reset: true, prevMonth: lastMonth, month: curMonth, unticked: res.unticked, byTab: res.byTab };
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (re) {}
+    }
+  }
+}
+
+// Time-driven trigger handler: har ghante check karta hai (IST month);
+// 99.8% runs me <10ms me exit hota hai, aur har mahine 1 tarikh 00:00-01:00 IST par
+// PAID CLINTS aur Apne dono tabs ke sabhi FILLING STATUS checkboxes untick kar deta hai.
+function resetMonthlyFilingStatus() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var props = PropertiesService.getScriptProperties();
+  return ensureMonthlyFilingStatusReset_(ss, props);
+}
+
+// Menu: 1-Click Auto Monthly Untick Trigger Enable Karein
+function installMonthlyFilingResetTrigger() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var props = PropertiesService.getScriptProperties();
+  var curMonth = getCurrentIstYearMonth_();
+  if (!props.getProperty(FILING_RESET_MONTH_PROP)) {
+    props.setProperty(FILING_RESET_MONTH_PROP, curMonth);
+  }
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'resetMonthlyFilingStatus') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('resetMonthlyFilingStatus')
+    .timeBased()
+    .everyHours(1)
+    .create();
+
+  var msg = '✅ Monthly Auto-Untick ON ho gaya!\n\n' +
+    '• Current Month locked: ' + curMonth + ' (aapke is mahine ke ticks safe hain).\n' +
+    '• Ab har naye mahine ki 1 tarikh (12:00 AM - 1:00 AM IST) ko PAID CLINTS aur Apne dono tabs ke FILLING STATUS checkboxes automatic untick (FALSE) ho jayenge.\n' +
+    '• CloudGST app bhi automatic updated Pending status dikhayega.';
+  try {
+    SpreadsheetApp.getUi().alert('Monthly Auto-Untick Enabled', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {
+    try { ss.toast(msg, 'Monthly Auto-Untick', 12); } catch (te) {}
+  }
+  return { status: 'ok', month: curMonth };
+}
+
+// Menu: Manual Reset (Confirmation ke saath abhi sabhi checkboxes untick karein)
+function resetMonthlyFilingStatusNow() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (e) {}
+  if (ui) {
+    var confirm = ui.alert(
+      'Sabhi Filing Status Untick Karein?',
+      'Kya aap PAID CLINTS aur Apne dono tabs ke sabhi ticked FILLING STATUS checkboxes ko abhi untick (FALSE) karna chahte hain?',
+      ui.ButtonSet.YES_NO
+    );
+    if (confirm !== ui.Button.YES) return { status: 'cancelled' };
+  }
+  var res = untickAllFilingStatusInSheet_(ss);
+  var curMonth = getCurrentIstYearMonth_();
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty(FILING_RESET_MONTH_PROP, curMonth);
+  props.setProperty('FILING_STATUS_LAST_RESET', curMonth + ' (manual: ' + res.unticked + ' unticked)');
+  var msg = '✅ ' + res.unticked + ' clients ka FILLING STATUS untick ho gaya! (PAID CLINTS: ' + (res.byTab['PAID CLINTS'] || 0) + ', Apne: ' + (res.byTab['Apne'] || 0) + ')';
+  try { ss.toast(msg, 'Filing Status Reset', 10); } catch (te) {}
+  return { status: 'ok', unticked: res.unticked, byTab: res.byTab, month: curMonth };
 }
 
 function getDeletedReceiptTombstones_() {
@@ -1778,6 +1944,7 @@ function doGet(e) {
   }
 
   var props = PropertiesService.getScriptProperties();
+  try { ensureMonthlyFilingStatusReset_(ss, props); } catch (mrErr) {}
   var curDataVer = getSheetDataVer_(props);
   var reqClientVer = (e && e.parameter && e.parameter.clientVer) ? String(e.parameter.clientVer).trim() : '';
   var forceFull = (e && e.parameter && String(e.parameter.force || '') === '1');
@@ -1927,7 +2094,7 @@ function doGet(e) {
   var cloudPin = props.getProperty('APP_PIN') || '';
   var vaultSalt = props.getProperty('VAULT_SALT') || '';
   var noticeLog = readNoticeLog_(ss);
-  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', dataVer: curDataVer, appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData, noticeLog: noticeLog }))
+  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', dataVer: curDataVer, filingStatusMonth: getCurrentIstYearMonth_(), appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData, noticeLog: noticeLog }))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -3051,6 +3218,7 @@ function doPost(e) {
   if (!isAppsScriptAuthorized_(e, data)) {
     return jsonOut({ status: 'error', code: 'unauthorized', message: 'SYNC_SECRET required or mismatch.' });
   }
+  try { ensureMonthlyFilingStatusReset_(ss, PropertiesService.getScriptProperties()); } catch (mrErr) {}
   var resObj = null;
   var act = String(data.action || '');
   if (act === 'etsyStatement') { resObj = processEtsyStatement(data); }

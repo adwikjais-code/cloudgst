@@ -6,8 +6,10 @@ const vm = require("node:vm");
 
 const GS_PATH = path.join(__dirname, "..", "APPS_SCRIPT_AppSync.gs");
 
-function createGasContext(initialProps = {}, sheetMap = {}) {
+function createGasContext(initialProps = {}, sheetMap = {}, opts = {}) {
   const propsStore = { ...initialProps };
+  let currentIstMonth = opts.currentIstMonth || "2026-11";
+  const createdTriggers = [];
 
   function makeRange(sheetObj, row1, col1, numRows, numCols) {
     return {
@@ -140,13 +142,34 @@ function createGasContext(initialProps = {}, sheetMap = {}) {
     },
     Session: { getScriptTimeZone: () => "Asia/Kolkata" },
     Utilities: {
-      formatDate: (_d, _tz, _fmt) => "20261127-000000"
+      formatDate: (_d, _tz, fmt) => fmt === "yyyy-MM" ? currentIstMonth : "20261127-000000"
+    },
+    Logger: { log() {} },
+    ScriptApp: {
+      getProjectTriggers: () => createdTriggers.slice(),
+      deleteTrigger: (t) => {
+        const idx = createdTriggers.indexOf(t);
+        if (idx > -1) createdTriggers.splice(idx, 1);
+      },
+      newTrigger: (fn) => ({
+        timeBased: () => ({
+          everyHours: (hrs) => ({
+            create: () => {
+              const t = { getHandlerFunction: () => fn, hours: hrs };
+              createdTriggers.push(t);
+              return t;
+            }
+          })
+        })
+      })
     },
     DriveApp: {
       getFolderById: () => ({ getName: () => "Clients", getFolders: () => ({ hasNext: () => false }), getFiles: () => ({ hasNext: () => false }) })
     },
     _props: propsStore,
-    _sheets: sheets
+    _sheets: sheets,
+    _triggers: createdTriggers,
+    _setIstMonth: (ym) => { currentIstMonth = ym; }
   };
 
   const src = fs.readFileSync(GS_PATH, "utf8");
@@ -325,5 +348,74 @@ test("APPS_SCRIPT (v6.3.25): Fast Smart Sync dataVer + clientVer notModified sho
   assert.equal(afterWrite.notModified, undefined, "stale clientVer after write must fetch fresh payload");
   assert.equal(afterWrite.dataVer, postRes.dataVer);
   assert.equal(afterWrite.clients[0].filed, true);
+});
+
+test("APPS_SCRIPT: Automatic Monthly Filing Status Reset unticks PAID CLINTS & Apne on month change without wiping current-month ticks", () => {
+  const ctx = createGasContext({}, {
+    "PAID CLINTS": [
+      ["Sr No.", "CLIENT", "ID", "GST NO.", "FIRM", "MOB. NO.", "R DATE", "FILLING STATUS"],
+      [1, "TAHSEEN ANSARI", "Z1", "09GGLPA9149F1Z2", "ZARA RUGS", "8115394848", "2026-04-01", true],
+      [2, "BUSARA BANO", "B2", "09EMJPB3234G1Z8", "BUSARA CARPETS", "8604479012", "2026-04-02", false],
+      ["", "", "", "", "", "", "", ""] // trailing blank row must stay blank
+    ],
+    "Apne": [
+      ["Sr No.", "NAME", "ID", "GST NO.", "FIRM", "MOB. NO.", "R DATE", "FILLING STATUS"],
+      [1, "RESHAMA BEGUM", "R1", "09IYHPB1900B1ZZ", "ASIAN HOME DECOR", "9721768510", "2026-01-01", true]
+    ]
+  }, { currentIstMonth: "2026-11" });
+
+  // 1. First deploy mid-month (Nov 2026) locks current month WITHOUT clearing existing Nov ticks
+  const nov1 = JSON.parse(ctx.doGet({ parameter: {} }).getContent());
+  assert.equal(nov1.status, "ok");
+  assert.equal(nov1.filingStatusMonth, "2026-11");
+  assert.equal(ctx._props.FILING_STATUS_MONTH, "2026-11");
+  assert.equal(nov1.clients.find(c => c.client === "TAHSEEN ANSARI").filed, true);
+  assert.equal(nov1.clients.find(c => c.client === "RESHAMA BEGUM").filed, true);
+
+  // 2. Same-month trigger run & fast clientVer sync preserve ticks
+  const novTrig = ctx.resetMonthlyFilingStatus();
+  assert.equal(novTrig.reset, false);
+  const novFast = JSON.parse(ctx.doGet({ parameter: { clientVer: nov1.dataVer } }).getContent());
+  assert.equal(novFast.notModified, true);
+
+  // 3. Month rolls over to Dec 2026 (2026-12) -> stale clientVer MUST auto-untick and return fresh data!
+  ctx._setIstMonth("2026-12");
+  const dec1 = JSON.parse(ctx.doGet({ parameter: { clientVer: nov1.dataVer } }).getContent());
+  assert.equal(dec1.status, "ok");
+  assert.equal(dec1.notModified, undefined, "month rollover must invalidate clientVer cache");
+  assert.ok(dec1.dataVer !== nov1.dataVer, "month rollover must bump dataVer");
+  assert.equal(dec1.filingStatusMonth, "2026-12");
+  assert.equal(ctx._props.FILING_STATUS_MONTH, "2026-12");
+  assert.equal(dec1.clients.find(c => c.client === "TAHSEEN ANSARI").filed, false);
+  assert.equal(dec1.clients.find(c => c.client === "BUSARA BANO").filed, false);
+  assert.equal(dec1.clients.find(c => c.client === "RESHAMA BEGUM").filed, false);
+  // Trailing blank row in PAID CLINTS must stay empty string, NOT turned into false
+  assert.equal(ctx._sheets["PAID CLINTS"]._raw.rows[3][7], "");
+
+  // 4. User files and ticks TAHSEEN ANSARI in Dec 2026 -> stays ticked throughout Dec 2026
+  const decPost = JSON.parse(ctx.doPost({
+    postData: { contents: JSON.stringify({ action: "update", category: "PAID CLINTS", sheetSr: "1", client: "TAHSEEN ANSARI", firm: "ZARA RUGS", gstin: "09GGLPA9149F1Z2", filed: true }) }
+  }).getContent());
+  assert.equal(decPost.status, "ok");
+  assert.equal(ctx.resetMonthlyFilingStatus().reset, false);
+  assert.equal(ctx._sheets["PAID CLINTS"]._raw.rows[1][7], true);
+
+  // 5. Next month (Jan 2027) arrives and first action is a doPost ticking BUSARA BANO ->
+  // old Dec tick (TAHSEEN) gets unticked FIRST, and new Jan tick (BUSARA) stays true!
+  ctx._setIstMonth("2027-01");
+  const janPost = JSON.parse(ctx.doPost({
+    postData: { contents: JSON.stringify({ action: "update", category: "PAID CLINTS", sheetSr: "2", client: "BUSARA BANO", firm: "BUSARA CARPETS", gstin: "09EMJPB3234G1Z8", filed: true }) }
+  }).getContent());
+  assert.equal(janPost.status, "ok");
+  assert.equal(ctx._props.FILING_STATUS_MONTH, "2027-01");
+  assert.equal(ctx._sheets["PAID CLINTS"]._raw.rows[1][7], false, "Previous month tick must be cleared before applying new month edit");
+  assert.equal(ctx._sheets["PAID CLINTS"]._raw.rows[2][7], true, "New month tick applied via doPost must stay ticked");
+
+  // 6. Installing trigger creates single deduplicated hourly trigger
+  ctx.installMonthlyFilingResetTrigger();
+  ctx.installMonthlyFilingResetTrigger();
+  assert.equal(ctx._triggers.length, 1);
+  assert.equal(ctx._triggers[0].getHandlerFunction(), "resetMonthlyFilingStatus");
+  assert.equal(ctx._triggers[0].hours, 1);
 });
 
