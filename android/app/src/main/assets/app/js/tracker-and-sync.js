@@ -1,9 +1,30 @@
     const STORAGE_KEY = "gst_tracker_verified_clients_v5";
+    const CLIENTS_INIT_KEY = "gst_clients_initialized_v1";
+    const LAST_SYNC_AT_KEY = "gst_last_sync_at_v1";
+    const LAST_SYNC_VER_KEY = "gst_last_sync_ver_v1";
+    const LAST_ROV_SYNC_AT_KEY = "gst_last_rov_sync_at_v1";
     const SCRIPT_URL_KEY = "gst_tracker_apps_script_url_permanent";
     const PIN_STORAGE_KEY = "gst_tracker_pin_code_permanent";
     const SYNC_SECRET_KEY = "gst_apps_script_sync_secret_v1";
     const FEE_REV_KEY = "gst_fee_revision_v1";
     const NOTICE_LOG_STORAGE_KEY = "gst_notice_log_v1";
+
+    function cgEsc(v) {
+      return String(v === null || v === undefined ? "" : v)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+    window.cgEsc = cgEsc;
+
+    function getLastSyncAt() { try { return Number(localStorage.getItem(LAST_SYNC_AT_KEY) || 0) || 0; } catch (e) { return 0; } }
+    function setLastSyncAt(ts) { try { localStorage.setItem(LAST_SYNC_AT_KEY, String(ts || Date.now())); } catch (e) {} }
+    function getLastSyncVer() { try { return String(localStorage.getItem(LAST_SYNC_VER_KEY) || "").trim(); } catch (e) { return ""; } }
+    function setLastSyncVer(v) { try { if (v) localStorage.setItem(LAST_SYNC_VER_KEY, String(v)); } catch (e) {} }
+    function getLastRovSyncAt() { try { return Number(localStorage.getItem(LAST_ROV_SYNC_AT_KEY) || 0) || 0; } catch (e) { return 0; } }
+    function setLastRovSyncAt(ts) { try { localStorage.setItem(LAST_ROV_SYNC_AT_KEY, String(ts || Date.now())); } catch (e) {} }
 
     let clients = [];
     let noticeLog = [];
@@ -56,39 +77,13 @@
       const datalist = document.getElementById("referenceSuggestionsList");
       if (!datalist) return;
       const refSet = new Set();
-      // Add from current clients in database
+      // Dynamically populate references from synced clients (no hardcoded personal contacts)
       clients.forEach(c => {
         const r = (c.reference || "").trim();
         if (r && r !== "-" && r !== "0") refSet.add(r);
       });
-      // Add standard frequent references
-      [
-        "ARBAZ BHAI (7355977287)",
-        "ARBAZ VIA RUHAN (9305942171)",
-        "ARBAZ VIA ARHAM (6386616397)",
-        "ADWIK JAISWAL (9140000950)",
-        "AFTAB(NAJMA GST){6389185397}",
-        "AHSAN BUSARA F (9119861010)",
-        "AZAD (9956968105)",
-        "R ANSARI (7068122215)",
-        "QASIM ANSARI(9580717609)",
-        "SHADAB (Qasim) 8423014044",
-        "Hamza Bhai (9721768510)",
-        "BABLU ANSARI (8423293337)",
-        "FAHAD ANSARI (9511193897)",
-        "FAISAL ANSARI",
-        "RUHAN ANSARI (9305942171)",
-        "SAMEER BHAI (80819 22184)",
-        "Saleem Bhai (8576822672)",
-        "RAZIK BHAI (7499119887)",
-        "ROHIT UPADHYAY(9565795745)",
-        "BUSRA HUSBEND (8604479012)",
-        "BUSRA HELP (9532281898)"
-      ].forEach(r => refSet.add(r));
-
-      // Sort alphabetically so 'A' items come first
       const sorted = Array.from(refSet).sort((a, b) => a.localeCompare(b));
-      datalist.innerHTML = sorted.map(r => `<option value="${r}"></option>`).join("");
+      datalist.innerHTML = sorted.map(r => `<option value="${cgEsc(r)}"></option>`).join("");
     }
 
         // Device Identity & Email OTP Verification
@@ -214,9 +209,9 @@
     function loadClients() {
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
+        if (saved !== null) {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length >= 78) {
+          if (Array.isArray(parsed) && (parsed.length > 0 || localStorage.getItem(CLIENTS_INIT_KEY) === "1")) {
             clients = parsed;
             return;
           }
@@ -250,7 +245,9 @@
     }
 
     function saveClients() {
+      safeStorageSet(CLIENTS_INIT_KEY, "1");
       safeStorageSet(STORAGE_KEY, JSON.stringify(clients));
+      if (typeof scheduleEncryptClientPasswords === "function") scheduleEncryptClientPasswords();
     }
 
     function setCookie(name, value, days) {
@@ -497,6 +494,10 @@
       if (!parsed || parsed.status !== "ok") {
         return { ok: false, message: (parsed && parsed.message) || "Apps Script ne valid ok response nahi diya" };
       }
+      if (parsed.dataVer) {
+        setLastSyncVer(parsed.dataVer);
+        setLastSyncAt(Date.now());
+      }
       return { ok: true, data: parsed };
     }
 
@@ -507,6 +508,14 @@
         return { ok: false, noUrl: true, message: "Sync URL missing" };
       }
       const payload = Object.assign({ action: action }, clientObj);
+      // LocalStorage me encrypted password (enc:v1: / enc:d1:) ko sirf HTTPS Sheet sync ke liye decrypt karein
+      if (payload.password && typeof isEnc === "function" && isEnc(payload.password) && typeof decPw === "function") {
+        try {
+          const dec = await decPw(payload.password);
+          if (dec !== null) payload.password = dec;
+          else delete payload.password; // Locked state me Sheet password overwrite mat karo
+        } catch (_) { delete payload.password; }
+      }
       // Client password GST Details Sheet ke alag Password column me sync hota hai
       try {
         const res = await postVerifiedToAppsScript(payload);
@@ -749,7 +758,7 @@
       if (typeof applyFeeRateInputsToUi === "function") applyFeeRateInputsToUi();
     }
 
-    async function syncFromGoogleSheet(showModalIfMissing = false, isBackground = false) {
+    async function syncFromGoogleSheet(showModalIfMissing = false, isBackground = false, forceFull = false) {
       if (syncInFlight) return;
       let cleanUrl = (scriptUrl || "").trim();
       if (!cleanUrl) {
@@ -758,6 +767,21 @@
         }
         if (!isBackground) showToast("ℹ️ Pehle upar URL box me Web App URL paste karein");
         return;
+      }
+
+      // Fast Smart Sync: agar abhi haal hi me (< 3 min) sync hua hai aur local data + queue clean hai, to login/background par dobara full download mat karo!
+      const pendingCount = getPendingSyncQueue().length;
+      if (isBackground && !forceFull && clients.length > 0 && pendingCount === 0 && !isFeeDirty()) {
+        const ageMs = Date.now() - getLastSyncAt();
+        if (ageMs >= 0 && ageMs < 180000) {
+          const tEl = document.getElementById("lastSyncTime");
+          if (tEl && !tEl.textContent) {
+            const dStr = new Date(getLastSyncAt()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            tEl.textContent = `(Synced: ${dStr})`;
+          }
+          setSyncHealth("ok");
+          return;
+        }
       }
 
       if (cleanUrl.includes("script.google.com/home") || cleanUrl.includes("/edit")) {
@@ -775,13 +799,18 @@
       syncInFlight = true;
       scriptUrl = cleanUrl;
       const btnText = document.getElementById("syncBtnText");
-      if (btnText) btnText.textContent = "Syncing...";
+      if (btnText && !isBackground) btnText.textContent = "Syncing...";
 
       try {
         const flushedOk = await flushPendingSheetQueue();
 
         const syncSec = getSyncSecret();
-        const queryUrl = scriptUrl + (scriptUrl.includes("?") ? "&" : "?") + "t=" + Date.now() + (syncSec ? "&syncSecret=" + encodeURIComponent(syncSec) : "");
+        const lastVer = (!forceFull && clients.length > 0) ? getLastSyncVer() : "";
+        let queryUrl = scriptUrl + (scriptUrl.includes("?") ? "&" : "?") + "t=" + Date.now();
+        if (syncSec) queryUrl += "&syncSecret=" + encodeURIComponent(syncSec);
+        if (forceFull) queryUrl += "&force=1";
+        else if (lastVer) queryUrl += "&clientVer=" + encodeURIComponent(lastVer);
+
         const res = await fetch(queryUrl, {
           method: "GET",
           headers: { "Accept": "application/json" }
@@ -805,6 +834,18 @@
         }
 
         if (data && data.status === "ok") {
+          if (data.dataVer) setLastSyncVer(data.dataVer);
+          setLastSyncAt(Date.now());
+
+          // Ultra-fast short-circuit (~150ms): Sheet me koi badlav nahi hua -> poora data re-parse karne ki zarurat nahi!
+          if (data.notModified === true) {
+            const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const tEl = document.getElementById("lastSyncTime");
+            if (tEl) tEl.textContent = `(Up-to-date: ${nowStr})`;
+            if (flushedOk) setSyncHealth("ok");
+            if (!isBackground) showToast("⚡ Sab kuch pehle se up-to-date hai!");
+            return;
+          }
           let localCustomPin = null; try { localCustomPin = localStorage.getItem("gst_user_custom_pin_set"); } catch (e) {}
           if (hasStrongPw()) {
             /* strong password sirf is device par rehta hai, cloud PIN ignore */
@@ -906,6 +947,7 @@
               if (matchedPw) c.password = matchedPw;
             });
             migrateLegacySrKeys();
+            if (typeof encryptAllClientPasswordsAtRest === "function") await encryptAllClientPasswordsAtRest();
             saveClients();
           }
 
@@ -973,10 +1015,11 @@
           rovBtn.disabled = true;
           rovBtn.querySelector("span").textContent = "ROV Syncing...";
           try {
-            await syncFromGoogleSheet(false, false);
+            await syncFromGoogleSheet(false, false, true);
             showToast("⏳ Sabhi clients ka live ROV la rahe hain...");
             const live = await pullAllRovLive();
             if (live.ok) {
+              setLastRovSyncAt(Date.now());
               renderApp();
               if (currentAppPage === "master") renderMasterEtsyPage();
               showToast(`✅ ROV sync: ${live.matched} Etsy clients live Master sheet se, ${live.changed} ka ROV badla` +
@@ -997,22 +1040,19 @@
       }
     });
 
-    const CURRENT_ACTIVE_CLIENTS_FOLDER_ID = "1_L9YfSkK_AUwKcKR5a31YPznkcyqO9VR";
-
     function openClientDrive(sr) {
       const c = clients.find(item => item.sr === sr);
       if (!c) return;
       const cleanUpper = (c.client || "").trim().toUpperCase().replace(/\*/g, "").trim();
       const cleanName = (c.client || "").trim().replace(/\*/g, "").trim();
 
-      // Check KNOWN_CLIENT_FOLDERS first (100% complete for all 78 clients!)
       if (c.folderId) {
-        window.open("https://drive.google.com/drive/folders/" + c.folderId, "_blank", "noopener,noreferrer");
+        window.open("https://drive.google.com/drive/folders/" + encodeURIComponent(c.folderId), "_blank", "noopener,noreferrer");
         showToast(`📁 ${cleanName} ka personal folder khol diya gaya!`);
         return;
       }
 
-      if (KNOWN_CLIENT_FOLDERS[cleanUpper]) {
+      if (typeof KNOWN_CLIENT_FOLDERS === "object" && KNOWN_CLIENT_FOLDERS && KNOWN_CLIENT_FOLDERS[cleanUpper]) {
         window.open(KNOWN_CLIENT_FOLDERS[cleanUpper], "_blank", "noopener,noreferrer");
         showToast(`📁 ${cleanName} ka personal folder khol diya gaya!`);
         return;
@@ -1024,7 +1064,8 @@
         return;
       }
 
-      window.open(`https://drive.google.com/drive/folders/${CURRENT_ACTIVE_CLIENTS_FOLDER_ID}`, "_blank", "noopener,noreferrer");
+      window.open("https://drive.google.com/drive/my-drive", "_blank", "noopener,noreferrer");
+      showToast("ℹ️ Personal folder link nahi mila — Sync button dabakar Sheet se folder links load karein.");
     }
 
     function copyText(text) {
@@ -1842,7 +1883,7 @@
       if (ncTabC) ncTabC.addEventListener("click", () => { noticeCenterActiveTab = "closed"; renderNoticeCenterModal(); });
       if (ncSync) ncSync.addEventListener("click", async () => {
         showToast("🔄 Sheet se fresh notices sync ho rahe hain...");
-        await syncFromGoogleSheet(false, true);
+        await syncFromGoogleSheet(false, false, true);
         renderNoticeCenterModal();
         showToast("✅ Notices update ho gaye!");
       });
@@ -1955,61 +1996,79 @@
 
       const tbody = document.getElementById("clientTableBody");
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-10 text-slate-400">Koi client nahi mila. Filter reset karein.</td></tr>`;
+        if (clients.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="8" class="text-center py-12 px-4">
+            <div class="max-w-md mx-auto space-y-2.5">
+              <div class="text-3xl">☁️</div>
+              <div class="text-sm font-bold text-slate-800">Google Sheet Connect karke Clients Load karein</div>
+              <div class="text-xs text-slate-500">Privacy ke liye koi client data app me hardcoded nahi hai. Apna Apps Script Web App URL dalte hi saare clients turant sync hokar device me save ho jayenge.</div>
+              <div class="pt-1">
+                <button type="button" id="emptyStateOpenSyncBtn" class="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition">⚙️ Sheet Sync Setup Kholien</button>
+              </div>
+            </div>
+          </td></tr>`;
+          const esBtn = document.getElementById("emptyStateOpenSyncBtn");
+          if (esBtn) esBtn.addEventListener("click", () => {
+            const ov = document.getElementById("syncSetupModalOverlay");
+            if (ov) ov.classList.remove("hidden");
+          });
+        } else {
+          tbody.innerHTML = `<tr><td colspan="8" class="text-center py-10 text-slate-400">Koi client nahi mila. Filter reset karein.</td></tr>`;
+        }
         return;
       }
 
       tbody.innerHTML = filtered.map(c => {
         const tabBadge = c.category === "PAID CLINTS"
-          ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200/80">#${c.sheetSr}</span>`
-          : `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">#${c.sheetSr} Apne</span>`;
+          ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200/80">#${cgEsc(c.sheetSr)}</span>`
+          : `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-teal-50 text-teal-800 border border-teal-200">#${cgEsc(c.sheetSr)} Apne</span>`;
 
         const isFreeAcc = isApneFreeClient(c);
         let dueBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">0 Due</span>`;
         if (isFreeAcc) {
           dueBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200">🆓 Free Account</span>`;
         } else if (c.dueMon > 1) {
-          dueBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">🔴 ${c.dueMon} Mon</span>`;
+          dueBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">🔴 ${Number(c.dueMon)} Mon</span>`;
         } else if (c.dueMon === 1) {
           dueBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">🟡 1 Mon</span>`;
         }
 
         const noticeBadge = hasActiveNotice(c)
-          ? `<div class="mt-1"><button type="button" data-notice-sr="${c.sr}" title="${escapeNoticeHtml(c.noticeStatus || '')} (${escapeNoticeHtml(c.noticeDate || '')}) — click karke details dekhein ya Closed karein" class="notice-badge-btn inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300 hover:bg-purple-200 cursor-pointer transition">🔔 ${escapeNoticeHtml(formatShortNoticeBadge(c))}</button></div>`
+          ? `<div class="mt-1"><button type="button" data-notice-sr="${cgEsc(c.sr)}" title="${escapeNoticeHtml(c.noticeStatus || '')} (${escapeNoticeHtml(c.noticeDate || '')}) — click karke details dekhein ya Closed karein" class="notice-badge-btn inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300 hover:bg-purple-200 cursor-pointer transition">🔔 ${escapeNoticeHtml(formatShortNoticeBadge(c))}</button></div>`
           : (isClosedNotice(c)
-            ? `<div class="mt-1"><button type="button" data-notice-sr="${c.sr}" title="Notice Closed (${escapeNoticeHtml(c.noticeDate || '')}) — click karke details dekhein ya client ko WhatsApp notify karein" class="notice-badge-btn inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer transition">✅ Notice Closed${c.noticeDate ? " • " + escapeNoticeHtml(String(c.noticeDate).replace(/-20\d\d$/, "")) : ""}</button></div>`
+            ? `<div class="mt-1"><button type="button" data-notice-sr="${cgEsc(c.sr)}" title="Notice Closed (${escapeNoticeHtml(c.noticeDate || '')}) — click karke details dekhein ya client ko WhatsApp notify karein" class="notice-badge-btn inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer transition">✅ Notice Closed${c.noticeDate ? " • " + escapeNoticeHtml(String(c.noticeDate).replace(/-20\d\d$/, "")) : ""}</button></div>`
             : "");
 
         const statusBtn = c.filed
-          ? `<button type="button" data-sr="${c.sr}" class="toggle-status-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition"><span>✓ Filed</span></button>`
-          : `<button type="button" data-sr="${c.sr}" class="toggle-status-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"><span>⏳ Pending</span></button>`;
+          ? `<button type="button" data-sr="${cgEsc(c.sr)}" class="toggle-status-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition"><span>✓ Filed</span></button>`
+          : `<button type="button" data-sr="${cgEsc(c.sr)}" class="toggle-status-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"><span>⏳ Pending</span></button>`;
 
         return `
           <tr class="hover:bg-slate-50/80 transition border-b border-slate-100">
             <td class="py-3.5 px-4 text-xs font-semibold text-slate-500">${tabBadge}</td>
-            <td class="py-3.5 px-4 cursor-pointer master-etsy-btn" data-masteretsy-sr="${c.sr}" role="button" tabindex="0" aria-label="Master Etsy: ${String(c.client || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">
+            <td class="py-3.5 px-4 cursor-pointer master-etsy-btn" data-masteretsy-sr="${cgEsc(c.sr)}" role="button" tabindex="0" aria-label="Master Etsy: ${cgEsc(c.client || '')}">
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-semibold text-slate-900 text-xs sm:text-[13px]">${c.client}</span>
+                <span class="font-semibold text-slate-900 text-xs sm:text-[13px]">${cgEsc(c.client)}</span>
                 ${isInactive(c) ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">🚫 Inactive</span>` : ""}
                 ${c.clientType === "Etsy Client"
                   ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200/80">🛍️ Etsy</span>`
                   : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-50 text-sky-800 border border-sky-200/80">🏢 Regular</span>`}
               </div>
-              <div class="text-xs text-indigo-600 font-medium mt-0.5">${c.firm || "-"}</div>
-              <div class="text-[11px] text-slate-400 truncate max-w-xs">${c.address || "-"}</div>
+              <div class="text-xs text-indigo-600 font-medium mt-0.5">${cgEsc(c.firm || "-")}</div>
+              <div class="text-[11px] text-slate-400 truncate max-w-xs">${cgEsc(c.address || "-")}</div>
             </td>
             <td class="py-3.5 px-4">
-              <button type="button" data-edit-sr="${c.sr}" aria-label="Edit GSTIN" class="edit-client-btn inline-block font-mono text-xs font-semibold text-slate-800 bg-slate-100/80 px-2 py-0.5 rounded-md border border-slate-200/60 cursor-pointer">${c.gstin || "-"}</button>
-              <div class="text-[11px] text-slate-500 mt-1 font-mono">ID: <span class="font-semibold text-slate-700">${c.id || "-"}</span></div>
+              <button type="button" data-edit-sr="${cgEsc(c.sr)}" aria-label="Edit GSTIN" class="edit-client-btn inline-block font-mono text-xs font-semibold text-slate-800 bg-slate-100/80 px-2 py-0.5 rounded-md border border-slate-200/60 cursor-pointer">${cgEsc(c.gstin || "-")}</button>
+              <div class="text-[11px] text-slate-500 mt-1 font-mono">ID: <span class="font-semibold text-slate-700">${cgEsc(c.id || "-")}</span></div>
             </td>
             <td class="py-3.5 px-4">
-              <div class="text-xs font-medium text-slate-800">${c.reference || "-"}</div>
-              <button type="button" data-contact-sr="${c.sr}" title="Call ya WhatsApp options" class="client-contact-trigger text-[11px] text-slate-500 hover:text-indigo-700 font-mono mt-0.5 bg-transparent border-0 p-0 cursor-pointer">📞 ${c.mobile || "-"}</button>
+              <div class="text-xs font-medium text-slate-800">${cgEsc(c.reference || "-")}</div>
+              <button type="button" data-contact-sr="${cgEsc(c.sr)}" title="Call ya WhatsApp options" class="client-contact-trigger text-[11px] text-slate-500 hover:text-indigo-700 font-mono mt-0.5 bg-transparent border-0 p-0 cursor-pointer">📞 ${cgEsc(c.mobile || "-")}</button>
             </td>
             <td class="py-3.5 px-4 text-center">
               ${dueBadge}
               ${noticeBadge}
-              <div class="text-[11px] ${isFreeAcc ? 'text-teal-700 font-medium' : 'text-slate-500'} mt-1 font-mono">${isFreeAcc ? 'PT: <b>FREE</b>' : `PT: <b class="text-slate-700">${c.ptDate || "-"}</b>`}</div>
+              <div class="text-[11px] ${isFreeAcc ? 'text-teal-700 font-medium' : 'text-slate-500'} mt-1 font-mono">${isFreeAcc ? 'PT: <b>FREE</b>' : `PT: <b class="text-slate-700">${cgEsc(c.ptDate || "-")}</b>`}</div>
             </td>
             <td class="py-3.5 px-4 text-right font-mono text-xs font-semibold ${c.rov > 0 ? 'text-slate-900' : 'text-slate-400'}">
               ₹${Number(c.rov || 0).toLocaleString('en-IN')}
@@ -2193,7 +2252,7 @@
       const pwField = document.getElementById("formPassword");
       let storedPw;
       if (pwField.dataset.locked === "1" && !password) storedPw = undefined;
-      else storedPw = password; // Plain text save hoga taaki GST Portal login aur GST Details Sheet me kabhi wrong password/encryption issue na aaye
+      else storedPw = password ? await encPw(password) : ""; // LocalStorage me hamesha AES-GCM encrypted save hota hai (Sheet sync me HTTPS ke liye decrypt hota hai)
       const mobile = document.getElementById("formMobile").value.trim();
       const reference = document.getElementById("formReference").value.trim();
       const rDate = document.getElementById("formRDate").value.trim() || formatDdmmyyyyMon(new Date());
@@ -2974,7 +3033,7 @@
 
     // Sync Handlers
     document.getElementById("syncSheetBtn").addEventListener("click", () => {
-      syncFromGoogleSheet(true); // Open modal only if user explicitly clicks Sync button and URL is missing
+      syncFromGoogleSheet(true, false, true); // Manual Sync = hamesha full fresh pull
     });
     document.getElementById("openSyncSetupBtn").addEventListener("click", () => {
       document.getElementById("scriptUrlInput").value = scriptUrl;
@@ -2992,7 +3051,7 @@
       const val = (document.getElementById("syncSecretInput")?.value || "").trim();
       saveSyncSecret(val);
       showToast(val ? "🔐 Apps Script SYNC_SECRET save ho gaya!" : "🔓 SYNC_SECRET local se hata diya gaya.");
-      if (scriptUrl) syncFromGoogleSheet();
+      if (scriptUrl) syncFromGoogleSheet(false, false, true);
     });
     document.getElementById("closeSyncModalBtn").addEventListener("click", () => {
       document.getElementById("syncSetupModalOverlay").classList.add("hidden");
@@ -3008,7 +3067,7 @@
       updateSyncBanner();
       if (val) {
         showToast("✅ Apps Script Sync URL hamesha ke liye save ho gaya!");
-        syncFromGoogleSheet();
+        syncFromGoogleSheet(false, false, true);
       } else {
         showToast("URL hata diya gaya");
       }
@@ -3023,7 +3082,7 @@
       document.getElementById("syncSetupModalOverlay").classList.add("hidden");
       if (val) {
         showToast("✅ Apps Script Sync URL hamesha ke liye save ho gaya!");
-        syncFromGoogleSheet();
+        syncFromGoogleSheet(false, false, true);
       } else {
         showToast("Local mode active (URL hata diya gaya)");
       }
@@ -3350,26 +3409,99 @@
       } catch (e) {}
     })();
 
-    const isEnc = v => typeof v === "string" && v.indexOf("enc:v1:") === 0;
+    const isEnc = v => typeof v === "string" && (v.indexOf("enc:v1:") === 0 || v.indexOf("enc:d1:") === 0);
+    const DEVICE_ENC_KEY_NAME = "cg_device_aes_key_v1";
+    let deviceEncKey = null;
+    async function getOrCreateDeviceEncKey() {
+      if (deviceEncKey) return deviceEncKey;
+      try {
+        if (!window.crypto || !crypto.subtle) return null;
+        const existing = await idbGetSec(DEVICE_ENC_KEY_NAME);
+        if (existing && typeof existing === "object" && existing.type === "secret") {
+          deviceEncKey = existing;
+          return deviceEncKey;
+        }
+        const generated = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+        await idbSetSec(DEVICE_ENC_KEY_NAME, generated);
+        deviceEncKey = generated;
+        return deviceEncKey;
+      } catch (e) { return null; }
+    }
     async function deriveVaultKey(pw, saltB64) {
       const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
       return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: unb64(saltB64), iterations: 210000 }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
     }
     async function encPw(plain) {
       if (!plain) return "";
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, vaultKey, new TextEncoder().encode(plain));
-      return "enc:v1:" + b64(iv) + ":" + b64(ct);
+      if (isEnc(plain)) return plain;
+      if (vaultKey) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, vaultKey, new TextEncoder().encode(plain));
+        return "enc:v1:" + b64(iv) + ":" + b64(ct);
+      }
+      const dKey = await getOrCreateDeviceEncKey();
+      if (dKey) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, dKey, new TextEncoder().encode(plain));
+        return "enc:d1:" + b64(iv) + ":" + b64(ct);
+      }
+      return plain;
     }
     async function decPw(s) { // null = decrypt nahi ho paya (app locked / galat key)
       if (!isEnc(s)) return s || "";
-      if (!vaultKey) return null;
       try {
         const p = s.split(":");
-        return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(p[2]) }, vaultKey, unb64(p[3])));
+        if (p[1] === "v1") {
+          if (!vaultKey) return null;
+          return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(p[2]) }, vaultKey, unb64(p[3])));
+        }
+        if (p[1] === "d1") {
+          const dKey = await getOrCreateDeviceEncKey();
+          if (!dKey) return null;
+          return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(p[2]) }, dKey, unb64(p[3])));
+        }
+        return null;
       } catch (e) { return null; }
     }
     async function getClientPw(c) { return decPw(c.password); }
+
+    let encryptPasswordsTimer = null;
+    async function encryptAllClientPasswordsAtRest() {
+      try {
+        const dKey = vaultKey ? null : await getOrCreateDeviceEncKey();
+        if (!vaultKey && !dKey) return false;
+        let changed = false;
+        for (const c of clients) {
+          if (!c || !c.password) continue;
+          // Agar vaultKey available hai aur password enc:d1: hai to enc:v1: me upgrade karo; agar plain hai to encrypt karo
+          if (!isEnc(c.password)) {
+            const encrypted = await encPw(c.password);
+            if (encrypted && isEnc(encrypted)) { c.password = encrypted; changed = true; }
+          } else if (vaultKey && c.password.indexOf("enc:d1:") === 0) {
+            const plain = await decPw(c.password);
+            if (plain !== null && plain !== "") {
+              const upgraded = await encPw(plain);
+              if (upgraded && upgraded.indexOf("enc:v1:") === 0) { c.password = upgraded; changed = true; }
+            }
+          }
+        }
+        if (changed) {
+          try {
+            localStorage.setItem(CLIENTS_INIT_KEY, "1");
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(clients));
+          } catch (e) {}
+        }
+        return changed;
+      } catch (e) { return false; }
+    }
+    function scheduleEncryptClientPasswords() {
+      if (encryptPasswordsTimer) clearTimeout(encryptPasswordsTimer);
+      encryptPasswordsTimer = setTimeout(() => {
+        encryptPasswordsTimer = null;
+        encryptAllClientPasswordsAtRest();
+      }, 60);
+    }
+
     async function setupVault(pw, plainByKey) {
       const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
       writeVaultSalt(salt);
@@ -3380,7 +3512,14 @@
         const ck = getClientKey(c);
         if (isEnc(p)) {
           const recovered = (plainByKey && (plainByKey.has(ck) ? plainByKey.get(ck) : plainByKey.get(c.sr))) || "";
-          if (recovered) c.password = recovered;
+          if (recovered) p = recovered;
+          else if (p.indexOf("enc:d1:") === 0) {
+            const decD1 = await decPw(p);
+            if (decD1) p = decD1;
+          }
+        }
+        if (p && !isEnc(p)) {
+          c.password = await encPw(p);
         }
       }
       saveClients();
@@ -3457,18 +3596,8 @@
       const salt = readVaultSalt();
       if (!salt) return setupVault(pw, null);
       vaultKey = await deriveVaultKey(pw, salt);
-      // Purane enc:v1 passwords ko auto-decrypt karke clean plain text bana dein (re-encrypt nahi karna)
-      let changed = false;
-      for (const c of clients) {
-        if (c.password && isEnc(c.password)) {
-          const dec = await decPw(c.password);
-          if (dec !== null && dec !== "" && !String(dec).startsWith("enc:")) {
-            c.password = dec;
-            changed = true;
-          }
-        }
-      }
-      if (changed) saveClients();
+      // Security: sabhi client passwords ko localStorage me AES-GCM (enc:v1:) encrypted hi rakhein — kabhi plaintext wapas na likhein
+      await encryptAllClientPasswordsAtRest();
     }
 
     async function setStrongPassword(pw) {

@@ -889,12 +889,12 @@
       );
 
       dd.innerHTML = matched.slice(0, 30).map(c => `
-        <button type="button" data-master-pick-sr="${c.sr}" class="w-full text-left px-3 py-2 hover:bg-amber-50 flex items-center justify-between gap-2 transition ${c.sr === masterActiveClientSr ? 'bg-amber-50 font-bold' : ''}">
+        <button type="button" data-master-pick-sr="${cgEsc(c.sr)}" class="w-full text-left px-3 py-2 hover:bg-amber-50 flex items-center justify-between gap-2 transition ${c.sr === masterActiveClientSr ? 'bg-amber-50 font-bold' : ''}">
           <div class="min-w-0">
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800">#${c.sheetSr}</span>
-            <span class="text-xs font-extrabold text-slate-900 ml-1">${c.client}</span>
-            <span class="text-[11px] font-semibold text-indigo-700"> — ${c.firm || "-"}</span>
-            <div class="text-[10px] font-mono text-slate-500">GSTIN: ${c.gstin || "N/A"} • ROV: ₹${Number(c.rov || 0).toLocaleString("en-IN")}</div>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800">#${cgEsc(c.sheetSr)}</span>
+            <span class="text-xs font-extrabold text-slate-900 ml-1">${cgEsc(c.client)}</span>
+            <span class="text-[11px] font-semibold text-indigo-700"> — ${cgEsc(c.firm || "-")}</span>
+            <div class="text-[10px] font-mono text-slate-500">GSTIN: ${cgEsc(c.gstin || "N/A")} • ROV: ₹${Number(c.rov || 0).toLocaleString("en-IN")}</div>
           </div>
           <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900">📊 Master</span>
         </button>
@@ -1049,12 +1049,12 @@
           ? `<tr><td data-sref-colspan-off="5" colspan="6" class="text-center py-8 text-slate-400">Abhi tak koi Invoice No. assign nahi hua hai.</td></tr>`
           : wb.invoiceLog.map(item => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
-              <td class="py-2 px-3">${item.ts}</td>
-              <td class="py-2 px-3 font-bold text-indigo-700">${item.tab}</td>
-              <td class="py-2 px-3 sref-col">${item.row}</td>
-              <td class="py-2 px-3 font-black text-emerald-700">${item.invNo}</td>
-              <td class="py-2 px-3">${item.invDate}</td>
-              <td class="py-2 px-3"><span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">${item.event}</span></td>
+              <td class="py-2 px-3">${cgEsc(item.ts)}</td>
+              <td class="py-2 px-3 font-bold text-indigo-700">${cgEsc(item.tab)}</td>
+              <td class="py-2 px-3 sref-col">${cgEsc(item.row)}</td>
+              <td class="py-2 px-3 font-black text-emerald-700">${cgEsc(item.invNo)}</td>
+              <td class="py-2 px-3">${cgEsc(item.invDate)}</td>
+              <td class="py-2 px-3"><span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">${cgEsc(item.event)}</span></td>
             </tr>
           `).join("");
         return;
@@ -1104,13 +1104,13 @@
         topInvBody.innerHTML = mRow.invoices.map((inv, idx) => `
           <tr class="hover:bg-indigo-50/30 border-b border-slate-100">
             <td class="py-2 px-2.5 font-mono text-slate-400 font-bold sref-col">#${9 + idx}</td>
-            <td class="py-2 px-2.5 font-mono text-slate-700">${inv.payDate} <span class="text-[10px] text-slate-400">(${inv.srcTab})</span></td>
-            <td class="py-2 px-2.5 font-mono font-black text-indigo-700">${inv.invNo}</td>
-            <td class="py-2 px-2.5 font-mono font-bold text-slate-800">${inv.invDate}</td>
+            <td class="py-2 px-2.5 font-mono text-slate-700">${cgEsc(inv.payDate)} <span class="text-[10px] text-slate-400">(${cgEsc(inv.srcTab)})</span></td>
+            <td class="py-2 px-2.5 font-mono font-black text-indigo-700">${cgEsc(inv.invNo)}</td>
+            <td class="py-2 px-2.5 font-mono font-bold text-slate-800">${cgEsc(inv.invDate)}</td>
             <td class="py-2 px-2.5 text-right font-mono font-bold text-emerald-800">₹${inv.txval.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-            <td class="py-2 px-2.5 text-center font-mono">${inv.hsn}</td>
+            <td class="py-2 px-2.5 text-center font-mono">${cgEsc(inv.hsn)}</td>
             <td class="py-2 px-2.5 text-center bg-amber-50/50">
-              <select data-topinv-no="${inv.invNo}" data-topinv-field="rate" aria-label="Tax Rate for ${inv.invNo}" class="topinv-edit-inp rounded border border-amber-300 bg-white px-1.5 py-1 text-xs font-bold">
+              <select data-topinv-no="${cgEsc(inv.invNo)}" data-topinv-field="rate" aria-label="Tax Rate for ${cgEsc(inv.invNo)}" class="topinv-edit-inp rounded border border-amber-300 bg-white px-1.5 py-1 text-xs font-bold">
                 <option value="0" ${inv.rate === 0 ? 'selected' : ''}>0%</option>
                 <option value="5" ${inv.rate === 5 ? 'selected' : ''}>5%</option>
                 <option value="8" ${inv.rate === 8 ? 'selected' : ''}>8%</option>
@@ -1119,11 +1119,11 @@
             </td>
             <td class="py-2 px-2.5 text-right font-mono">₹${inv.tax.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
             <td class="py-2 px-2.5 text-right font-mono font-bold">₹${inv.netVal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-            <td class="py-2 px-2.5 bg-amber-50/50"><input type="text" value="${inv.portCode}" data-topinv-no="${inv.invNo}" data-topinv-field="portCode" placeholder="Port" class="topinv-edit-inp w-20 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono uppercase" /></td>
-            <td class="py-2 px-2.5 bg-amber-50/50"><input type="text" value="${inv.sbNo}" data-topinv-no="${inv.invNo}" data-topinv-field="sbNo" placeholder="SB No" class="topinv-edit-inp w-24 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono" /></td>
-            <td class="py-2 px-2.5 bg-amber-50/50"><input type="text" value="${inv.sbDate}" data-topinv-no="${inv.invNo}" data-topinv-field="sbDate" placeholder="DD/MM/YYYY" class="topinv-edit-inp w-24 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono" /></td>
+            <td class="py-2 px-2.5 bg-amber-50/50"><input type="text" value="${cgEsc(inv.portCode)}" data-topinv-no="${cgEsc(inv.invNo)}" data-topinv-field="portCode" placeholder="Port" class="topinv-edit-inp w-20 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono uppercase" /></td>
+            <td class="py-2 px-2.5 bg-amber-50/50"><input type="text" value="${cgEsc(inv.sbNo)}" data-topinv-no="${cgEsc(inv.invNo)}" data-topinv-field="sbNo" placeholder="SB No" class="topinv-edit-inp w-24 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono" /></td>
+            <td class="py-2 px-2.5 bg-amber-50/50"><input type="text" value="${cgEsc(inv.sbDate)}" data-topinv-no="${cgEsc(inv.invNo)}" data-topinv-field="sbDate" placeholder="DD/MM/YYYY" class="topinv-edit-inp w-24 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono" /></td>
             <td class="py-2 px-2.5 text-center bg-amber-50/50">
-              <select data-topinv-no="${inv.invNo}" data-topinv-field="csNcs" aria-label="CS/NCS for ${inv.invNo}" class="topinv-edit-inp rounded border border-amber-300 bg-white px-1.5 py-1 text-xs font-bold">
+              <select data-topinv-no="${cgEsc(inv.invNo)}" data-topinv-field="csNcs" aria-label="CS/NCS for ${cgEsc(inv.invNo)}" class="topinv-edit-inp rounded border border-amber-300 bg-white px-1.5 py-1 text-xs font-bold">
                 <option value="NCS" ${inv.csNcs === 'NCS' ? 'selected' : ''}>NCS</option>
                 <option value="CS" ${inv.csNcs === 'CS' ? 'selected' : ''}>CS</option>
               </select>
@@ -1164,20 +1164,20 @@
           return `
             <tr class="hover:bg-amber-50/30 border-b border-slate-100">
               <td class="py-1.5 px-2 font-mono text-slate-400 font-bold sref-col">#${45 + idx}</td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="text" value="${o.payDate || ''}" data-ord-idx="${idx}" data-ord-field="payDate" placeholder="DD/MM/YYYY" class="master-ord-inp w-24 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="text" value="${o.orderNo || ''}" data-ord-idx="${idx}" data-ord-field="orderNo" placeholder="Order #" class="master-ord-inp w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono font-bold text-indigo-800" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${o.gross || 0}" data-ord-idx="${idx}" data-ord-field="gross" class="master-ord-inp w-24 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right font-bold" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${o.refund || 0}" data-ord-idx="${idx}" data-ord-field="refund" class="master-ord-inp w-20 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${o.buyerTax || 0}" data-ord-idx="${idx}" data-ord-field="buyerTax" class="master-ord-inp w-20 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right text-amber-800" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${o.taxRefund || 0}" data-ord-idx="${idx}" data-ord-field="taxRefund" class="master-ord-inp w-16 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${o.tcs || 0}" data-ord-idx="${idx}" data-ord-field="tcs" class="master-ord-inp w-16 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${o.tds || 0}" data-ord-idx="${idx}" data-ord-field="tds" class="master-ord-inp w-16 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="text" value="${cgEsc(o.payDate || '')}" data-ord-idx="${idx}" data-ord-field="payDate" placeholder="DD/MM/YYYY" class="master-ord-inp w-24 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="text" value="${cgEsc(o.orderNo || '')}" data-ord-idx="${idx}" data-ord-field="orderNo" placeholder="Order #" class="master-ord-inp w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono font-bold text-indigo-800" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${Number(o.gross || 0)}" data-ord-idx="${idx}" data-ord-field="gross" class="master-ord-inp w-24 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right font-bold" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${Number(o.refund || 0)}" data-ord-idx="${idx}" data-ord-field="refund" class="master-ord-inp w-20 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${Number(o.buyerTax || 0)}" data-ord-idx="${idx}" data-ord-field="buyerTax" class="master-ord-inp w-20 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right text-amber-800" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${Number(o.taxRefund || 0)}" data-ord-idx="${idx}" data-ord-field="taxRefund" class="master-ord-inp w-16 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${Number(o.tcs || 0)}" data-ord-idx="${idx}" data-ord-field="tcs" class="master-ord-inp w-16 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="number" step="0.01" value="${Number(o.tds || 0)}" data-ord-idx="${idx}" data-ord-field="tds" class="master-ord-inp w-16 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-right" /></td>
               <td class="py-1.5 px-2 text-right font-mono font-black text-emerald-800 bg-emerald-50/40">₹${txval.toLocaleString("en-IN")}</td>
-              <td class="py-1.5 px-1.5 bg-indigo-50/40"><input type="text" value="${o.invNo || ''}" data-ord-idx="${idx}" data-ord-field="invNo" placeholder="Auto Lock" class="master-ord-inp w-20 rounded border border-indigo-200 bg-white px-2 py-1 text-xs font-mono font-black text-indigo-800" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-100/60"><input type="text" value="${o.invDate || ''}" data-ord-idx="${idx}" data-ord-field="invDate" placeholder="DD/MM/YYYY" class="master-ord-inp w-24 rounded border-2 border-amber-400 bg-white px-2 py-1 text-xs font-mono font-bold text-slate-900" /></td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="text" value="${o.country || ''}" data-ord-idx="${idx}" data-ord-field="country" placeholder="US" class="master-ord-inp w-14 rounded border border-slate-300 bg-white px-1.5 py-1 text-xs font-mono uppercase text-center" /></td>
-              <td class="py-1.5 px-2 text-center font-mono text-slate-600 bg-slate-50">${hsnVal}</td>
-              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="text" value="${o.sb || ''}" data-ord-idx="${idx}" data-ord-field="sb" placeholder="NCS/SB" class="master-ord-inp w-20 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono" /></td>
+              <td class="py-1.5 px-1.5 bg-indigo-50/40"><input type="text" value="${cgEsc(o.invNo || '')}" data-ord-idx="${idx}" data-ord-field="invNo" placeholder="Auto Lock" class="master-ord-inp w-20 rounded border border-indigo-200 bg-white px-2 py-1 text-xs font-mono font-black text-indigo-800" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-100/60"><input type="text" value="${cgEsc(o.invDate || '')}" data-ord-idx="${idx}" data-ord-field="invDate" placeholder="DD/MM/YYYY" class="master-ord-inp w-24 rounded border-2 border-amber-400 bg-white px-2 py-1 text-xs font-mono font-bold text-slate-900" /></td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="text" value="${cgEsc(o.country || '')}" data-ord-idx="${idx}" data-ord-field="country" placeholder="US" class="master-ord-inp w-14 rounded border border-slate-300 bg-white px-1.5 py-1 text-xs font-mono uppercase text-center" /></td>
+              <td class="py-1.5 px-2 text-center font-mono text-slate-600 bg-slate-50">${cgEsc(hsnVal)}</td>
+              <td class="py-1.5 px-1.5 bg-amber-50/30"><input type="text" value="${cgEsc(o.sb || '')}" data-ord-idx="${idx}" data-ord-field="sb" placeholder="NCS/SB" class="master-ord-inp w-20 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono" /></td>
               <td class="py-1.5 px-2 text-center"><button type="button" data-del-master-ord="${idx}" class="del-master-ord-btn text-rose-600 font-bold hover:underline">✕</button></td>
             </tr>
           `;
@@ -1747,15 +1747,33 @@
     // Start Device Check: If New Device -> Require Email OTP First!
     checkDeviceAndAuthenticate();
 
-    // Auto-Sync: Sheet se naya data check karega automatically agar URL connected hai
+    // Fast Smart Auto-Sync:
+    // 1) Local cached data turant (0ms) dikh chuka hai — har login par poora Sheet dobara download nahi hoga!
+    // 2) Agar pehli baar (clients.length === 0) hai to full sync karega; warna lightweight background version check (clientVer) karega.
+    // 3) Heavy pullAllRovLive() har login par nahi — sirf 6 ghante me ek baar background me chalega (ya manual "₹ ROV Sync" button par turant).
     if (scriptUrl) {
-      syncFromGoogleSheet(false, false);
-      // Sabhi clients ka fresh ROV background me laayein (bina Master Etsy khole)
-      setTimeout(async () => { const lv = await pullAllRovLive(); if (lv.ok) { renderApp(); } else { pullAllClientRovsFresh(); } }, 2500);
-      // Auto-refresh every 60 seconds (silent on success, banner updates on error)
+      if (clients.length === 0) {
+        syncFromGoogleSheet(false, false, true);
+      } else {
+        syncFromGoogleSheet(false, true, false);
+      }
+      const ROV_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000;
+      const lastRovAt = (typeof getLastRovSyncAt === "function") ? getLastRovSyncAt() : 0;
+      if (clients.length > 0 && (!lastRovAt || (Date.now() - lastRovAt) >= ROV_AUTO_INTERVAL_MS)) {
+        setTimeout(async () => {
+          const lv = await pullAllRovLive();
+          if (lv.ok) {
+            if (typeof setLastRovSyncAt === "function") setLastRovSyncAt(Date.now());
+            renderApp();
+          } else {
+            pullAllClientRovsFresh();
+          }
+        }, 4000);
+      }
+      // Lightweight background version check every 3 minutes (notModified = ~150ms, no full re-download)
       setInterval(() => {
         if (scriptUrl && !document.hidden) {
-          syncFromGoogleSheet(false, true);
+          syncFromGoogleSheet(false, true, false);
         }
-      }, 60000);
+      }, 180000);
     }

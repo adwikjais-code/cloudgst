@@ -306,8 +306,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
 
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
-  assert.ok(vcMatch && Number(vcMatch[1]) >= 113, "versionCode must be >= 113 to upgrade cleanly over v6.3.23 (112)");
-  assert.match(gradle, /versionName\s+'6\.3\.24'/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 114, "versionCode must be >= 114 to upgrade cleanly over v6.3.24 (113)");
+  assert.match(gradle, /versionName\s+'6\.3\.25'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -596,7 +596,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.24/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.25/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -613,4 +613,69 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.match(trackerJs, /keepalive:\s*true/, "Notice status Sheet sync must use keepalive so switching to WhatsApp never aborts it");
   assert.match(etsySrc, /openedBlank\s*&&\s*openedBlank\s*!==\s*window/, "openEtsyMasterCurrentMonth must never write to window itself on Android WebView");
   assert.match(portalSrc, /cmd:\s*"copyText"/, "gpCopyText must bridge to iOS native UIPasteboard");
+});
+
+test("v6.3.25 audit & Fast Smart Sync regressions: zero hardcoded PII, delete-reset fix, XSS cgEsc, offline .json download, WinAnsi PDF, encrypted localStorage passwords, fast login sync", () => {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const initData = fs.readFileSync(path.join(WEB_DIR, "js", "initial-data.js"), "utf8");
+  const trackerJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+  const feeJs = fs.readFileSync(path.join(WEB_DIR, "js", "fee-module.js"), "utf8");
+  const jsonJs = fs.readFileSync(path.join(WEB_DIR, "js", "json-generator.js"), "utf8");
+  const masterJs = fs.readFileSync(path.join(WEB_DIR, "js", "master-etsy.js"), "utf8");
+  const portalJs = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
+  const pdfJs = fs.readFileSync(path.join(WEB_DIR, "js", "jna-pdf.js"), "utf8");
+
+  // 1. Delete-reset bug fixed: no hardcoded >= 78 reset guard
+  assert.doesNotMatch(trackerJs, /parsed\.length\s*>=\s*78/, "loadClients must never reset localStorage when client count drops below 78");
+  assert.match(trackerJs, /CLIENTS_INIT_KEY/, "loadClients/saveClients must track explicit initialization");
+
+  // 2. Zero hardcoded client PII / contacts / Drive folder links in public frontend
+  assert.match(initData, /const INITIAL_CLIENTS = \[\];/, "INITIAL_CLIENTS must be empty (no hardcoded client PII)");
+  assert.match(initData, /const KNOWN_CLIENT_FOLDERS = \{\};/, "KNOWN_CLIENT_FOLDERS must be empty (no hardcoded Drive links)");
+  assert.doesNotMatch(trackerJs, /CURRENT_ACTIVE_CLIENTS_FOLDER_ID/, "tracker-and-sync.js must not hardcode a private Drive folder ID");
+  assert.doesNotMatch(trackerJs, /9335601360|8887777030/, "tracker-and-sync.js must not hardcode personal phone numbers");
+  assert.doesNotMatch(html, /09GGLPA9149F1Z2/, "index.html must not contain real client GSTINs");
+
+  // 3. Static #totalCount fixed to 0
+  assert.match(html, /id="totalCount"[^>]*>0</, "#totalCount must default to 0, not static 77");
+
+  // 4. Offline GSTR-1 .json download button present & wired
+  assert.match(html, /id="downloadGstr1JsonBtn"/, "index.html must include offline #downloadGstr1JsonBtn");
+  assert.match(jsonJs, /getElementById\("downloadGstr1JsonBtn"\)/, "json-generator.js must wire offline #downloadGstr1JsonBtn");
+  assert.match(jsonJs, /URL\.createObjectURL/, "offline download must support Web Blob download");
+
+  // 5. XSS escaping helper cgEsc defined and used across all dynamic innerHTML modules
+  assert.match(trackerJs, /function cgEsc\(/, "tracker-and-sync.js must define cgEsc");
+  assert.match(feeJs, /cgEsc\(/, "fee-module.js must escape dynamic fields with cgEsc");
+  assert.match(jsonJs, /cgEsc\(/, "json-generator.js must escape dynamic fields with cgEsc");
+  assert.match(masterJs, /cgEsc\(/, "master-etsy.js must escape dynamic fields with cgEsc");
+
+  // 6. jna-pdf.js uses single-byte WinAnsi/Latin-1 encoding matching /WinAnsiEncoding (exact xref byte offsets!)
+  assert.doesNotMatch(pdfJs, /new TextEncoder\(\)\.encode\(s\)/, "jna-pdf.js build() must not use UTF-8 TextEncoder for WinAnsi streams");
+  const vm = require("vm");
+  const sandbox = { window: {}, Blob: class FakeBlob { constructor(parts) { this.buf = Buffer.concat(parts.map(p => Buffer.from(p))); } } };
+  vm.runInNewContext(pdfJs + "\nwindow.__JnaPdf = JnaPdf;", sandbox);
+  const doc = new sandbox.window.__JnaPdf();
+  doc.text(50, 700, "Fee ₹1,500 — Paid • J&A © 2026", 12);
+  const bytes = doc.build();
+  const pdfText = Buffer.from(bytes).toString("latin1");
+  assert.ok(pdfText.startsWith("%PDF-1.4\n"), "Generated PDF must start with %PDF-1.4");
+  const xrefIdx = pdfText.indexOf("\nxref\n");
+  assert.ok(xrefIdx > 0, "Generated PDF must contain xref table");
+  const startXrefMatch = pdfText.match(/startxref\n(\d+)\n%%EOF/);
+  assert.ok(startXrefMatch, "Generated PDF must contain startxref");
+  assert.equal(Number(startXrefMatch[1]), xrefIdx + 1, "startxref byte offset must match exact byte position of xref");
+
+  // 7. Portal passwords encrypted at rest (enc:v1: / enc:d1:) — never downgraded to plaintext on unlock
+  assert.match(trackerJs, /enc:d1:/, "tracker-and-sync.js must support non-extractable IndexedDB enc:d1: fallback");
+  assert.match(trackerJs, /encryptAllClientPasswordsAtRest/, "unlockVault and sync must encrypt client passwords at rest");
+  assert.match(portalJs, /enc:d1:/, "portal-module.js gpResolvePassword must decrypt both enc:v1: and enc:d1:");
+  assert.doesNotMatch(portalJs, /c\._ref\.password\s*=\s*r\.pw/, "portal-module.js must not overwrite encrypted password with plaintext");
+
+  // 8. Fast Smart Sync (instant post-sync login)
+  assert.match(trackerJs, /LAST_SYNC_VER_KEY/, "tracker-and-sync.js must persist server dataVer for notModified fast sync");
+  assert.match(trackerJs, /data\.notModified\s*===\s*true/, "syncFromGoogleSheet must short-circuit on server notModified");
+  assert.match(trackerJs, /ageMs\s*<\s*180000/, "background sync must skip full pull during 3-minute cooldown");
+  assert.match(masterJs, /ROV_AUTO_INTERVAL_MS\s*=\s*6\s*\*\s*60\s*\*\s*60\s*\*\s*1000/, "auto ROV pull must be throttled to >=6 hours");
+  assert.match(masterJs, /180000/, "periodic background poll must use 3-minute interval");
 });

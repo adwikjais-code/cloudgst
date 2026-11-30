@@ -91,7 +91,7 @@
       // Ensure currently selected client remains in the select options or select the first match
       const listForSelect = matched.length > 0 ? matched : clients.filter(c => !isInactive(c));
       sel.innerHTML = listForSelect.map(c =>
-        `<option value="${c.sr}">#${c.sheetSr} ${c.client} — ${c.firm} (${c.gstin || "No GSTIN"}) [${c.clientType}]</option>`
+        `<option value="${cgEsc(c.sr)}">#${cgEsc(c.sheetSr)} ${cgEsc(c.client)} — ${cgEsc(c.firm)} (${cgEsc(c.gstin || "No GSTIN")}) [${cgEsc(c.clientType)}]</option>`
       ).join("");
 
       if (jsonState.selectedSr && listForSelect.some(c => c.sr === jsonState.selectedSr)) {
@@ -479,7 +479,7 @@
 
       const matched = getMatchingJsonClients(q);
       if (matched.length === 0) {
-        dd.innerHTML = `<div class="p-3 text-center text-xs text-slate-400">❌ "${q.replace(/[<>&]/g, "")}" naam/GSTIN ka koi client nahi mila</div>`;
+        dd.innerHTML = `<div class="p-3 text-center text-xs text-slate-400">❌ "${cgEsc(q)}" naam/GSTIN ka koi client nahi mila</div>`;
         dd.classList.remove("hidden");
         return;
       }
@@ -487,15 +487,15 @@
       dd.innerHTML = matched.slice(0, 30).map(c => {
         const isSel = c.sr === jsonState.selectedSr;
         return `
-          <button type="button" data-search-pick-sr="${c.sr}" class="w-full text-left px-3 py-2 hover:bg-indigo-50 flex items-center justify-between gap-2 transition ${isSel ? 'bg-indigo-50/80 font-bold' : ''}">
+          <button type="button" data-search-pick-sr="${cgEsc(c.sr)}" class="w-full text-left px-3 py-2 hover:bg-indigo-50 flex items-center justify-between gap-2 transition ${isSel ? 'bg-indigo-50/80 font-bold' : ''}">
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800">#${c.sheetSr}</span>
-                <span class="text-xs font-extrabold text-slate-900 truncate">${c.client}</span>
-                <span class="text-[11px] font-semibold text-indigo-700 truncate">— ${c.firm || "-"}</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800">#${cgEsc(c.sheetSr)}</span>
+                <span class="text-xs font-extrabold text-slate-900 truncate">${cgEsc(c.client)}</span>
+                <span class="text-[11px] font-semibold text-indigo-700 truncate">— ${cgEsc(c.firm || "-")}</span>
               </div>
               <div class="text-[10px] text-slate-500 font-mono mt-0.5">
-                GSTIN: <b class="text-slate-700">${c.gstin || "N/A"}</b> • ID: ${c.id || "-"} • Ref: ${c.reference || "-"}
+                GSTIN: <b class="text-slate-700">${cgEsc(c.gstin || "N/A")}</b> • ID: ${cgEsc(c.id || "-")} • Ref: ${cgEsc(c.reference || "-")}
               </div>
             </div>
             <span class="shrink-0 px-2 py-0.5 rounded text-[10px] font-bold ${c.clientType === 'Etsy Client' ? 'bg-amber-100 text-amber-900' : 'bg-sky-100 text-sky-900'}">
@@ -2145,54 +2145,54 @@
           totExpNet += netVal;
 
           const payDtDisp = r.payDate || toSlashDateStr(r.idt);
-          const srcBadge = r.srcTab ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono">${r.srcTab}</span>` : "";
+          const srcBadge = r.srcTab ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono">${cgEsc(r.srcTab)}</span>` : "";
 
           return `
             <tr class="border-b border-slate-100 hover:bg-indigo-50/30">
               <td class="py-2 px-2 font-mono text-slate-400 font-bold sref-col">#${9 + i}</td>
               <td class="py-1.5 px-2">
                 <div class="flex items-center gap-1">
-                  <input type="text" value="${payDtDisp}" data-json-exp-idx="${i}" data-json-exp-field="payDate" placeholder="DD/MM/YYYY" class="json-exp-inline-inp w-24 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-mono text-slate-700" />
+                  <input type="text" value="${cgEsc(payDtDisp)}" data-json-exp-idx="${i}" data-json-exp-field="payDate" placeholder="DD/MM/YYYY" class="json-exp-inline-inp w-24 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-mono text-slate-700" />
                   ${srcBadge}
                 </div>
               </td>
               <td class="py-1.5 px-2">
-                <input type="text" value="${r.inum || ''}" maxlength="16" data-json-exp-idx="${i}" data-json-exp-field="inum" class="json-exp-inline-inp w-24 rounded border border-indigo-200 bg-indigo-50/40 px-2 py-1 text-xs font-mono font-black text-indigo-800" />
+                <input type="text" value="${cgEsc(r.inum || '')}" maxlength="16" data-json-exp-idx="${i}" data-json-exp-field="inum" class="json-exp-inline-inp w-24 rounded border border-indigo-200 bg-indigo-50/40 px-2 py-1 text-xs font-mono font-black text-indigo-800" />
               </td>
               <td class="py-1.5 px-2">
-                <input type="text" value="${r.idt || ''}" data-json-exp-idx="${i}" data-json-exp-field="idt" placeholder="DD-MM-YYYY" class="json-exp-inline-inp w-24 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono font-bold text-slate-800" />
+                <input type="text" value="${cgEsc(r.idt || '')}" data-json-exp-idx="${i}" data-json-exp-field="idt" placeholder="DD-MM-YYYY" class="json-exp-inline-inp w-24 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono font-bold text-slate-800" />
               </td>
               <td class="py-1.5 px-2 text-right">
-                <input type="number" step="0.01" value="${r.txval || 0}" data-json-exp-idx="${i}" data-json-exp-field="txval" class="json-exp-inline-inp w-28 rounded border border-emerald-300 bg-emerald-50/30 px-2 py-1 text-xs font-mono font-bold text-right text-emerald-800" />
+                <input type="number" step="0.01" value="${Number(r.txval || 0)}" data-json-exp-idx="${i}" data-json-exp-field="txval" class="json-exp-inline-inp w-28 rounded border border-emerald-300 bg-emerald-50/30 px-2 py-1 text-xs font-mono font-bold text-right text-emerald-800" />
               </td>
               <td class="py-1.5 px-2 text-center">
-                <input type="text" value="${r.hsn || '5703'}" data-json-exp-idx="${i}" data-json-exp-field="hsn" class="json-exp-inline-inp w-16 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-mono text-center" />
+                <input type="text" value="${cgEsc(r.hsn || '5703')}" data-json-exp-idx="${i}" data-json-exp-field="hsn" class="json-exp-inline-inp w-16 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-mono text-center" />
               </td>
               <td class="py-1.5 px-2 text-center bg-amber-50/50">
                 <div class="flex items-center justify-center gap-1">
-                  <select data-json-exp-idx="${i}" data-json-exp-field="rt" aria-label="Tax Rate for ${r.inum}" class="json-exp-inline-inp rounded border border-amber-300 bg-white px-1.5 py-1 text-xs font-bold">
+                  <select data-json-exp-idx="${i}" data-json-exp-field="rt" aria-label="Tax Rate for ${cgEsc(r.inum)}" class="json-exp-inline-inp rounded border border-amber-300 bg-white px-1.5 py-1 text-xs font-bold">
                     <option value="0" ${rtNum === 0 ? 'selected' : ''}>0%</option>
                     <option value="5" ${rtNum === 5 ? 'selected' : ''}>5%</option>
                     <option value="8" ${rtNum === 8 ? 'selected' : ''}>8%</option>
                     <option value="12" ${rtNum === 12 ? 'selected' : ''}>12%</option>
                     <option value="18" ${rtNum === 18 ? 'selected' : ''}>18%</option>
                   </select>
-                  <span class="px-1.5 py-0.5 rounded text-[9px] font-black ${expTyp === 'WPAY' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'}">${expTyp}</span>
+                  <span class="px-1.5 py-0.5 rounded text-[9px] font-black ${expTyp === 'WPAY' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'}">${cgEsc(expTyp)}</span>
                 </div>
               </td>
               <td class="py-2 px-2 text-right font-mono font-semibold text-slate-800">₹${iamt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
               <td class="py-2 px-2 text-right font-mono font-black text-slate-900">₹${netVal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
               <td class="py-1.5 px-2 bg-amber-50/50">
-                <input type="text" value="${r.sbpcode || ''}" maxlength="6" data-json-exp-idx="${i}" data-json-exp-field="sbpcode" placeholder="Port" class="json-exp-inline-inp w-20 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono uppercase" />
+                <input type="text" value="${cgEsc(r.sbpcode || '')}" maxlength="6" data-json-exp-idx="${i}" data-json-exp-field="sbpcode" placeholder="Port" class="json-exp-inline-inp w-20 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono uppercase" />
               </td>
               <td class="py-1.5 px-2 bg-amber-50/50">
-                <input type="text" value="${r.sbnum || ''}" data-json-exp-idx="${i}" data-json-exp-field="sbnum" placeholder="SB No" class="json-exp-inline-inp w-24 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono" />
+                <input type="text" value="${cgEsc(r.sbnum || '')}" data-json-exp-idx="${i}" data-json-exp-field="sbnum" placeholder="SB No" class="json-exp-inline-inp w-24 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono" />
               </td>
               <td class="py-1.5 px-2 bg-amber-50/50">
-                <input type="text" value="${r.sbdt || ''}" data-json-exp-idx="${i}" data-json-exp-field="sbdt" placeholder="DD-MM-YYYY" class="json-exp-inline-inp w-24 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono" />
+                <input type="text" value="${cgEsc(r.sbdt || '')}" data-json-exp-idx="${i}" data-json-exp-field="sbdt" placeholder="DD-MM-YYYY" class="json-exp-inline-inp w-24 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono" />
               </td>
               <td class="py-1.5 px-2 text-center bg-amber-50/50">
-                <select data-json-exp-idx="${i}" data-json-exp-field="csNcs" aria-label="CS/NCS for ${r.inum}" class="json-exp-inline-inp rounded border border-amber-300 bg-white px-1.5 py-1 text-xs font-bold">
+                <select data-json-exp-idx="${i}" data-json-exp-field="csNcs" aria-label="CS/NCS for ${cgEsc(r.inum)}" class="json-exp-inline-inp rounded border border-amber-300 bg-white px-1.5 py-1 text-xs font-bold">
                   <option value="NCS" ${(r.csNcs || 'NCS') === 'NCS' ? 'selected' : ''}>NCS</option>
                   <option value="CS" ${r.csNcs === 'CS' ? 'selected' : ''}>CS</option>
                 </select>
@@ -2390,11 +2390,11 @@
         : jsonState.b2b.map((r, i) => `
           <tr class="border-b border-slate-100 hover:bg-slate-50">
             <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-            <td class="py-2 px-3 font-mono font-bold text-indigo-700">${r.ctin}</td>
-            <td class="py-2 px-3 font-mono font-bold">${r.inum}</td>
-            <td class="py-2 px-3 font-mono">${r.idt}</td>
-            <td class="py-2 px-3 text-center font-mono">${r.pos}</td>
-            <td class="py-2 px-3 text-center font-bold">${r.rt}%</td>
+            <td class="py-2 px-3 font-mono font-bold text-indigo-700">${cgEsc(r.ctin)}</td>
+            <td class="py-2 px-3 font-mono font-bold">${cgEsc(r.inum)}</td>
+            <td class="py-2 px-3 font-mono">${cgEsc(r.idt)}</td>
+            <td class="py-2 px-3 text-center font-mono">${cgEsc(r.pos)}</td>
+            <td class="py-2 px-3 text-center font-bold">${cgEsc(r.rt)}%</td>
             <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.txval.toLocaleString("en-IN")}</td>
             <td class="py-2 px-3 text-right font-mono">₹${r.iamt.toLocaleString("en-IN")}</td>
             <td class="py-2 px-3 text-right font-mono">₹${r.camt.toLocaleString("en-IN")}</td>
@@ -2418,11 +2418,11 @@
         : jsonState.hsn.map((r, i) => `
           <tr class="border-b border-slate-100 hover:bg-slate-50">
             <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-            <td class="py-2 px-3 font-mono font-bold text-indigo-700">${r.hsn_sc}</td>
-            <td class="py-2 px-3 text-slate-700">${r.desc}</td>
-            <td class="py-2 px-3 text-center font-mono">${r.uqc}</td>
-            <td class="py-2 px-3 text-right font-mono">${r.qty}</td>
-            <td class="py-2 px-3 text-center font-bold">${r.rt}%</td>
+            <td class="py-2 px-3 font-mono font-bold text-indigo-700">${cgEsc(r.hsn_sc)}</td>
+            <td class="py-2 px-3 text-slate-700">${cgEsc(r.desc)}</td>
+            <td class="py-2 px-3 text-center font-mono">${cgEsc(r.uqc)}</td>
+            <td class="py-2 px-3 text-right font-mono">${cgEsc(r.qty)}</td>
+            <td class="py-2 px-3 text-center font-bold">${cgEsc(r.rt)}%</td>
             <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.txval.toLocaleString("en-IN")}</td>
             <td class="py-2 px-3 text-right font-mono">₹${(r.iamt || 0).toLocaleString("en-IN")}</td>
             <td class="py-2 px-3 text-right font-mono">₹${(r.camt || 0).toLocaleString("en-IN")}</td>
@@ -2459,10 +2459,10 @@
           : jsonState.b2cl.map((r, i) => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
               <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-              <td class="py-2 px-3 font-mono font-bold">${r.pos}</td>
-              <td class="py-2 px-3 font-mono font-bold text-indigo-700">${r.inum}</td>
-              <td class="py-2 px-3 font-mono">${r.idt}</td>
-              <td class="py-2 px-3 text-center font-bold">${r.rt}%</td>
+              <td class="py-2 px-3 font-mono font-bold">${cgEsc(r.pos)}</td>
+              <td class="py-2 px-3 font-mono font-bold text-indigo-700">${cgEsc(r.inum)}</td>
+              <td class="py-2 px-3 font-mono">${cgEsc(r.idt)}</td>
+              <td class="py-2 px-3 text-center font-bold">${cgEsc(r.rt)}%</td>
               <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.txval.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r.iamt.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono font-bold">₹${r2(r.txval + r.iamt).toLocaleString("en-IN")}</td>
@@ -2486,11 +2486,11 @@
           : jsonState.cdnr.map((r, i) => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
               <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-              <td class="py-2 px-3 font-mono font-bold text-indigo-700">${r.ctin}</td>
+              <td class="py-2 px-3 font-mono font-bold text-indigo-700">${cgEsc(r.ctin)}</td>
               <td class="py-2 px-3 font-bold">${r.ntty === 'C' ? 'Credit Note' : 'Debit Note'}</td>
-              <td class="py-2 px-3 font-mono font-bold">${r.nt_num}</td>
-              <td class="py-2 px-3 font-mono">${r.nt_dt}</td>
-              <td class="py-2 px-3 text-center font-bold">${r.rt}%</td>
+              <td class="py-2 px-3 font-mono font-bold">${cgEsc(r.nt_num)}</td>
+              <td class="py-2 px-3 font-mono">${cgEsc(r.nt_dt)}</td>
+              <td class="py-2 px-3 text-center font-bold">${cgEsc(r.rt)}%</td>
               <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.txval.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r.iamt.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r2(r.camt + r.samt).toLocaleString("en-IN")}</td>
@@ -2514,11 +2514,11 @@
           : jsonState.cdnur.map((r, i) => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
               <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-              <td class="py-2 px-3 font-mono font-bold text-indigo-700">${r.typ}</td>
+              <td class="py-2 px-3 font-mono font-bold text-indigo-700">${cgEsc(r.typ)}</td>
               <td class="py-2 px-3 font-bold">${r.ntty === 'C' ? 'Credit' : 'Debit'}</td>
-              <td class="py-2 px-3 font-mono font-bold">${r.nt_num}</td>
-              <td class="py-2 px-3 font-mono">${r.nt_dt}</td>
-              <td class="py-2 px-3 text-center font-bold">${r.rt}%</td>
+              <td class="py-2 px-3 font-mono font-bold">${cgEsc(r.nt_num)}</td>
+              <td class="py-2 px-3 font-mono">${cgEsc(r.nt_dt)}</td>
+              <td class="py-2 px-3 text-center font-bold">${cgEsc(r.rt)}%</td>
               <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.txval.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r.iamt.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-center"><button type="button" data-del-cdnur="${i}" class="del-cdnur-btn text-rose-600 font-bold hover:underline">✕</button></td>
@@ -2541,9 +2541,9 @@
           : jsonState.at.map((r, i) => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
               <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-              <td class="py-2 px-3 font-bold">${r.sply_ty}</td>
-              <td class="py-2 px-3 font-mono">${r.pos}</td>
-              <td class="py-2 px-3 text-center font-bold">${r.rt}%</td>
+              <td class="py-2 px-3 font-bold">${cgEsc(r.sply_ty)}</td>
+              <td class="py-2 px-3 font-mono">${cgEsc(r.pos)}</td>
+              <td class="py-2 px-3 text-center font-bold">${cgEsc(r.rt)}%</td>
               <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.ad_amt.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r.iamt.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r2(r.camt + r.samt).toLocaleString("en-IN")}</td>
@@ -2567,9 +2567,9 @@
           : jsonState.txpd.map((r, i) => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
               <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-              <td class="py-2 px-3 font-bold">${r.sply_ty}</td>
-              <td class="py-2 px-3 font-mono">${r.pos}</td>
-              <td class="py-2 px-3 text-center font-bold">${r.rt}%</td>
+              <td class="py-2 px-3 font-bold">${cgEsc(r.sply_ty)}</td>
+              <td class="py-2 px-3 font-mono">${cgEsc(r.pos)}</td>
+              <td class="py-2 px-3 text-center font-bold">${cgEsc(r.rt)}%</td>
               <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.ad_amt.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r.iamt.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r2(r.camt + r.samt).toLocaleString("en-IN")}</td>
@@ -2593,8 +2593,8 @@
           : jsonState.supecoRows.map((r, i) => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
               <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-              <td class="py-2 px-3 font-bold text-indigo-700">${r.secType}</td>
-              <td class="py-2 px-3 font-mono font-bold">${r.etin}</td>
+              <td class="py-2 px-3 font-bold text-indigo-700">${cgEsc(r.secType)}</td>
+              <td class="py-2 px-3 font-mono font-bold">${cgEsc(r.etin)}</td>
               <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.suppval.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r.igst.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r.cgst.toLocaleString("en-IN")}</td>
@@ -2619,10 +2619,10 @@
           : jsonState.amendRows.map((r, i) => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
               <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
-              <td class="py-2 px-3 font-mono font-bold text-amber-900 uppercase">${r.tableKey}</td>
-              <td class="py-2 px-3 font-mono">${r.origRef}</td>
-              <td class="py-2 px-3 font-mono">${r.revRef}</td>
-              <td class="py-2 px-3 text-center font-bold">${r.rt}%</td>
+              <td class="py-2 px-3 font-mono font-bold text-amber-900 uppercase">${cgEsc(r.tableKey)}</td>
+              <td class="py-2 px-3 font-mono">${cgEsc(r.origRef)}</td>
+              <td class="py-2 px-3 font-mono">${cgEsc(r.revRef)}</td>
+              <td class="py-2 px-3 text-center font-bold">${cgEsc(r.rt)}%</td>
               <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹${r.txval.toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-right font-mono">₹${r2(r.iamt + r.camt + r.samt).toLocaleString("en-IN")}</td>
               <td class="py-2 px-3 text-center"><button type="button" data-del-amend="${i}" class="del-amend-btn text-rose-600 font-bold hover:underline">✕</button></td>
@@ -2890,10 +2890,10 @@
         const cls = getColorClasses(p.color);
         return `
           <div class="inline-flex items-center rounded-lg overflow-hidden border ${cls.wrap} shadow-2xs">
-            <button type="button" data-apply-qp="${p.id}" class="custom-qp-apply-btn px-2.5 py-1 font-bold ${cls.btn} transition">
-              ${p.name} (${formatPresetTablesShort(p.tables)})
+            <button type="button" data-apply-qp="${cgEsc(p.id)}" class="custom-qp-apply-btn px-2.5 py-1 font-bold ${cls.btn} transition">
+              ${cgEsc(p.name)} (${cgEsc(formatPresetTablesShort(p.tables))})
             </button>
-            <button type="button" data-edit-qp="${p.id}" title="Edit '${p.name}' tables" class="custom-qp-edit-btn px-1.5 py-1 ${cls.edit} border-l font-bold text-[11px] transition">
+            <button type="button" data-edit-qp="${cgEsc(p.id)}" title="Edit '${cgEsc(p.name)}' tables" class="custom-qp-edit-btn px-1.5 py-1 ${cls.edit} border-l font-bold text-[11px] transition">
               ✏️
             </button>
           </div>
@@ -2948,10 +2948,10 @@
         strip.innerHTML = quickPresets.map(p => {
           const isAct = editingPresetId === p.id;
           return `
-            <button type="button" data-modal-pick-qp="${p.id}" class="modal-pick-qp-btn px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+            <button type="button" data-modal-pick-qp="${cgEsc(p.id)}" class="modal-pick-qp-btn px-3 py-1.5 rounded-xl text-xs font-bold transition ${
               isAct ? 'bg-indigo-600 text-white ring-2 ring-indigo-300 shadow-xs' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-300'
             }">
-              ${p.name} (${(p.tables || []).length})
+              ${cgEsc(p.name)} (${(p.tables || []).length})
             </button>
           `;
         }).join("") + `
@@ -4146,6 +4146,41 @@
       const ok = await copyText(code);
       showToast(ok ? "📋 GSTR-1 JSON clipboard me copy ho gaya!" : "❌ Copy fail hua");
     });
+
+    // Offline Local Download (.json) — bina Apps Script ya internet ke seedha device me GSTR-1 JSON download karein
+    const dlGstr1Btn = document.getElementById("downloadGstr1JsonBtn");
+    if (dlGstr1Btn) {
+      dlGstr1Btn.addEventListener("click", () => {
+        if (!confirmJsonExportDespiteErrors("download karein")) return;
+        const jsonObj = buildGstPortalJsonObject();
+        const gstin = (jsonObj.gstin || "GSTIN").replace(/[^A-Z0-9]/gi, "");
+        const fp = jsonObj.fp || "102026";
+        const fileName = `GSTR1_${gstin}_${fp}.json`;
+        const jsonText = JSON.stringify(jsonObj, null, 2);
+        try {
+          if (window.CloudGSTNative && typeof window.CloudGSTNative.saveBase64 === "function") {
+            const bytes = new TextEncoder().encode(jsonText);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            window.CloudGSTNative.saveBase64(btoa(bin), fileName, "application/json");
+            showToast(`⬇️ ${fileName} device me save ho raha hai!`);
+            return;
+          }
+          const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          showToast(`⬇️ ${fileName} offline download ho gaya!`);
+        } catch (e) {
+          showToast("❌ Download fail: " + (e.message || e));
+        }
+      });
+    }
 
     // JSON download ki jagah: seedha Google Drive ke "json" folder me save (file chooser/download khatam)
     document.getElementById("saveGstr1JsonBtn").addEventListener("click", async () => {

@@ -152,7 +152,7 @@
       async function gpResolvePassword(c) {
         if (!c || !c.rawPassword) return { ok: false, reason: "empty", pw: "" };
         let val = String(c.rawPassword).trim();
-        if (val.startsWith("enc:v1:") && typeof getClientPw === "function") {
+        if ((val.startsWith("enc:v1:") || val.startsWith("enc:d1:")) && typeof getClientPw === "function") {
           const dec = await getClientPw(c._ref);
           if (dec === null) return { ok: false, reason: "locked", pw: "" };
           val = String(dec || "").trim();
@@ -2150,13 +2150,11 @@
         for (const c of appList) {
           const r = await gpResolvePassword(c);
           if (r.ok && r.pw && !r.pw.startsWith("enc:")) {
-            c._ref.password = r.pw;
             items.push({ client: c.clientName, gstin: c.gstin, category: c.category, password: r.pw });
           } else {
             skippedEnc++;
           }
         }
-        if (items.length && typeof saveClients === "function") saveClients();
         if (!items.length) {
           return gpToast(skippedEnc > 0
             ? "🔒 Passwords abhi encrypted hain — GST Details Sheet ya ✏️ se plain password dal dein."
