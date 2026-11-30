@@ -209,6 +209,16 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private var statusLabel: UILabel!
     private var statusBarHeightConstraint: NSLayoutConstraint!
     private var fullScreenBtn: UIButton?
+    private var otpBarBtn: UIButton?
+    private var otpBannerView: UIView?
+    private var otpBannerLabel: UILabel?
+    private var otpBannerFillBtn: UIButton?
+    private var otpBannerCopyBtn: UIButton?
+    private var otpBannerHeightConstraint: NSLayoutConstraint?
+    private var latestBannerOtp: GstOtpEntry?
+    private var otpWatchWork: DispatchWorkItem?
+    private var otpArrivedObserver: NSObjectProtocol?
+    private var otpStateObserver: NSObjectProtocol?
 
     private var didFill = false
     private var fillTries = 0
@@ -244,6 +254,9 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
 
     deinit {
         prepWork?.cancel()
+        otpWatchWork?.cancel()
+        if let obs = otpArrivedObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = otpStateObserver { NotificationCenter.default.removeObserver(obs) }
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "portalDownload")
         for pw in popupWebViews {
             pw.stopLoading()
@@ -260,6 +273,14 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         title = titleParts.isEmpty ? "GST Portal" : titleParts.joined(separator: " • ")
 
         let closeItem = UIBarButtonItem(title: "Close", style: .done, target: self, action: #selector(closeTapped))
+        let otpBtn = makePillButton(
+            title: "🔑 OTP",
+            bgColor: UIColor(red: 0x33 / 255.0, green: 0x41 / 255.0, blue: 0x55 / 255.0, alpha: 1.0),
+            action: #selector(openOtpSettingsTapped)
+        )
+        otpBarBtn = otpBtn
+        refreshOtpBarButtonStyle()
+
         if UIDevice.current.userInterfaceIdiom == .pad {
             let fsBtn = makePillButton(
                 title: "⛶ Full",
@@ -268,9 +289,13 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             )
             fullScreenBtn = fsBtn
             refreshFullScreenButtonTitle()
-            navigationItem.leftBarButtonItems = [closeItem, UIBarButtonItem(customView: fsBtn)]
+            navigationItem.leftBarButtonItems = [
+                closeItem,
+                UIBarButtonItem(customView: fsBtn),
+                UIBarButtonItem(customView: otpBtn)
+            ]
         } else {
-            navigationItem.leftBarButtonItem = closeItem
+            navigationItem.leftBarButtonItems = [closeItem, UIBarButtonItem(customView: otpBtn)]
         }
 
         let isPhone = (UIDevice.current.userInterfaceIdiom == .phone)
@@ -298,6 +323,8 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         ]
 
         setupStatusBanner()
+        setupOtpQuickFillBanner()
+        setupOtpObservers()
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
@@ -391,7 +418,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         view.addSubview(webView)
 
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: statusBarView.bottomAnchor),
+            webView.topAnchor.constraint(equalTo: (otpBannerView ?? statusBarView).bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
@@ -1687,5 +1714,331 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
               let arr = String(data: data, encoding: .utf8),
               arr.count >= 2 else { return "\"\"" }
         return String(arr.dropFirst().dropLast())
+    }
+
+    // MARK: - Built-in GST OTP Auto-Fill & Quick-Fill Bar (iPad / iOS)
+
+    private func setupOtpQuickFillBanner() {
+        let bar = UIView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.backgroundColor = UIColor(red: 0x06 / 255.0, green: 0x5F / 255.0, blue: 0x46 / 255.0, alpha: 1.0)
+        bar.clipsToBounds = true
+        view.addSubview(bar)
+
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(row)
+
+        let lbl = UILabel()
+        lbl.textColor = .white
+        lbl.font = .systemFont(ofSize: 13, weight: .bold)
+        lbl.lineBreakMode = .byTruncatingTail
+        lbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let fillBtn = UIButton(type: .system)
+        fillBtn.setTitle("Fill Now", for: .normal)
+        fillBtn.setTitleColor(UIColor(red: 0x06 / 255.0, green: 0x5F / 255.0, blue: 0x46 / 255.0, alpha: 1.0), for: .normal)
+        fillBtn.backgroundColor = .white
+        fillBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
+        fillBtn.layer.cornerRadius = 7
+        fillBtn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        fillBtn.addTarget(self, action: #selector(otpBannerFillTapped), for: .touchUpInside)
+
+        let copyBtn = UIButton(type: .system)
+        copyBtn.setTitle("Copy", for: .normal)
+        copyBtn.setTitleColor(.white, for: .normal)
+        copyBtn.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+        copyBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
+        copyBtn.layer.cornerRadius = 7
+        copyBtn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        copyBtn.addTarget(self, action: #selector(otpBannerCopyTapped), for: .touchUpInside)
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setTitle("✕", for: .normal)
+        closeBtn.setTitleColor(UIColor.white.withAlphaComponent(0.85), for: .normal)
+        closeBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .bold)
+        closeBtn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        closeBtn.addTarget(self, action: #selector(hideOtpBanner), for: .touchUpInside)
+
+        row.addArrangedSubview(lbl)
+        row.addArrangedSubview(fillBtn)
+        row.addArrangedSubview(copyBtn)
+        row.addArrangedSubview(closeBtn)
+
+        let hConstraint = bar.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: statusBarView.bottomAnchor),
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            hConstraint,
+
+            row.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
+            row.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -10),
+            row.centerYAnchor.constraint(equalTo: bar.centerYAnchor)
+        ])
+
+        otpBannerView = bar
+        otpBannerLabel = lbl
+        otpBannerFillBtn = fillBtn
+        otpBannerCopyBtn = copyBtn
+        otpBannerHeightConstraint = hConstraint
+    }
+
+    private func setupOtpObservers() {
+        GstOtpImapMonitor.shared.startIfEnabled()
+        otpStateObserver = NotificationCenter.default.addObserver(
+            forName: .cloudGstOtpStateChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshOtpBarButtonStyle()
+        }
+        otpArrivedObserver = NotificationCenter.default.addObserver(
+            forName: .cloudGstOtpArrived,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self = self, let entry = note.object as? GstOtpEntry else { return }
+            self.handleIncomingOtp(entry)
+        }
+    }
+
+    private func refreshOtpBarButtonStyle() {
+        guard let btn = otpBarBtn else { return }
+        let store = GstOtpStore.shared
+        let st = store.status
+        if st.hasPrefix("Listening") {
+            btn.setTitle("● OTP", for: .normal)
+            btn.backgroundColor = UIColor(red: 0x15 / 255.0, green: 0x80 / 255.0, blue: 0x3D / 255.0, alpha: 1.0)
+        } else if st.hasPrefix("Login failed") {
+            btn.setTitle("⚠ OTP", for: .normal)
+            btn.backgroundColor = UIColor(red: 0xB9 / 255.0, green: 0x1C / 255.0, blue: 0x1C / 255.0, alpha: 1.0)
+        } else if store.isServiceEnabled {
+            btn.setTitle("⏳ OTP", for: .normal)
+            btn.backgroundColor = UIColor(red: 0xB4 / 255.0, green: 0x53 / 255.0, blue: 0x09 / 255.0, alpha: 1.0)
+        } else {
+            btn.setTitle("🔑 OTP", for: .normal)
+            btn.backgroundColor = UIColor(red: 0x33 / 255.0, green: 0x41 / 255.0, blue: 0x55 / 255.0, alpha: 1.0)
+        }
+    }
+
+    @objc private func openOtpSettingsTapped() {
+        let vc = OtpSettingsViewController()
+        vc.onFillOtpInPortal = { [weak self] entry in
+            self?.fillOtpInPortal(entry, isAuto: false, remainingWatchTicks: 0)
+        }
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true)
+    }
+
+    private func handleIncomingOtp(_ entry: GstOtpEntry) {
+        otpWatchWork?.cancel()
+        latestBannerOtp = entry
+        if GstOtpStore.shared.isAutoFillEnabled {
+            // Try immediate fill, and watch up to ~12s (10 ticks x 1.2s) in case the EVC modal opens right after
+            fillOtpInPortal(entry, isAuto: true, remainingWatchTicks: 10)
+        } else {
+            showOtpBanner(
+                text: "🔑 OTP: \(entry.otp) · \(entry.clientName) (\(entry.formRef))",
+                bgColor: UIColor(red: 0x1E / 255.0, green: 0x3A / 255.0, blue: 0x8A / 255.0, alpha: 1.0),
+                showFillButton: true
+            )
+        }
+    }
+
+    private func fillOtpInPortal(_ entry: GstOtpEntry, isAuto: Bool, remainingWatchTicks: Int) {
+        otpWatchWork?.cancel()
+        latestBannerOtp = entry
+        let js = buildOtpAutoFillJS(otp: entry.otp)
+
+        // Evaluate in main portal webView first; if not found and a visible popup exists, check popups too
+        let targets: [WKWebView] = [webView] + popupWebViews.filter { !$0.isHidden }
+        evaluateOtpFill(js: js, targets: targets, idx: 0) { [weak self] status in
+            guard let self = self else { return }
+            if status == "filled" || status == "filled_split" {
+                self.showOtpBanner(
+                    text: "✅ OTP \(entry.otp) Auto-Filled · \(entry.clientName) — Tap VALIDATE",
+                    bgColor: UIColor(red: 0x06 / 255.0, green: 0x5F / 255.0, blue: 0x46 / 255.0, alpha: 1.0),
+                    showFillButton: false
+                )
+            } else {
+                let copyNote = GstOtpStore.shared.isAutoCopyEnabled ? " (Copied)" : ""
+                self.showOtpBanner(
+                    text: "🔑 OTP: \(entry.otp) · \(entry.clientName)\(copyNote) — Open EVC box & tap Fill",
+                    bgColor: UIColor(red: 0x1E / 255.0, green: 0x40 / 255.0, blue: 0xAF / 255.0, alpha: 1.0),
+                    showFillButton: true
+                )
+                if isAuto && remainingWatchTicks > 0 {
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self = self, self.latestBannerOtp == entry else { return }
+                        self.fillOtpInPortal(entry, isAuto: true, remainingWatchTicks: remainingWatchTicks - 1)
+                    }
+                    self.otpWatchWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+                }
+            }
+        }
+    }
+
+    private func evaluateOtpFill(js: String, targets: [WKWebView], idx: Int, completion: @escaping (String) -> Void) {
+        guard idx < targets.count else {
+            completion("not_found")
+            return
+        }
+        targets[idx].evaluateJavaScript(js) { [weak self] res, _ in
+            let s = (res as? String) ?? "not_found"
+            if s == "filled" || s == "filled_split" {
+                completion(s)
+            } else {
+                self?.evaluateOtpFill(js: js, targets: targets, idx: idx + 1, completion: completion)
+            }
+        }
+    }
+
+    private func buildOtpAutoFillJS(otp: String) -> String {
+        let qOtp = jsQuote(otp)
+        return """
+        (function(){
+          var code = \(qOtp);
+          function isVis(el) {
+            if (!el || el.disabled || el.readOnly) return false;
+            var r = el.getBoundingClientRect();
+            if (r.width < 12 || r.height < 12) return false;
+            var st = window.getComputedStyle(el);
+            return st && st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+          }
+          function isForbidden(el) {
+            var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('ng-model') || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+            if (meta.indexOf('captcha') >= 0 || meta.indexOf('user_pass') >= 0 || meta.indexOf('username') >= 0 || meta.indexOf('gstin') >= 0 || meta.indexOf('search') >= 0 || meta.indexOf('pan') >= 0 || meta.indexOf('mobile') >= 0 || meta.indexOf('email') >= 0) return true;
+            if (meta.indexOf('password') >= 0 && meta.indexOf('one time') < 0 && meta.indexOf('otp') < 0 && meta.indexOf('evc') < 0) return true;
+            return false;
+          }
+          function setVal(el, v) {
+            try { el.focus(); } catch (_) {}
+            var proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+            if (proto && proto.set) { proto.set.call(el, v); } else { el.value = v; }
+            ['input', 'change', 'keyup'].forEach(function(evName) {
+              try { el.dispatchEvent(new Event(evName, { bubbles: true, cancelable: true })); } catch (_) {}
+            });
+            try {
+              if (window.angular && window.angular.element) {
+                var aEl = window.angular.element(el);
+                aEl.val(v);
+                aEl.triggerHandler('input');
+                aEl.triggerHandler('change');
+                var sc = aEl.scope && aEl.scope();
+                if (sc && sc.$apply && !sc.$$phase && !(sc.$root && sc.$root.$$phase)) {
+                  sc.$apply();
+                }
+              }
+            } catch (_) {}
+            try {
+              var oldOutline = el.style.outline;
+              el.style.outline = '2.5px solid #16a34a';
+              setTimeout(function(){ try { el.style.outline = oldOutline; } catch (_) {} }, 2200);
+            } catch (_) {}
+          }
+          function collectDocs(rootDoc) {
+            var docs = [rootDoc];
+            try {
+              var frames = rootDoc.querySelectorAll('iframe');
+              for (var i = 0; i < frames.length; i++) {
+                try {
+                  if (frames[i].contentDocument) docs.push(frames[i].contentDocument);
+                } catch (_) {}
+              }
+            } catch (_) {}
+            return docs;
+          }
+          function tryDoc(doc) {
+            var inputs = Array.prototype.slice.call(doc.querySelectorAll('input')).filter(function(el) {
+              var t = (el.type || 'text').toLowerCase();
+              if (t !== 'text' && t !== 'tel' && t !== 'number' && t !== 'password' && t !== '') return false;
+              return isVis(el) && !isForbidden(el);
+            });
+            if (!inputs.length) return '';
+
+            // 1. Check split 6-box OTP inputs (6 adjacent maxlength=1 inputs)
+            var singleBoxes = inputs.filter(function(el) {
+              return String(el.getAttribute('maxlength') || '') === '1';
+            });
+            if (singleBoxes.length === 6 && code.length === 6) {
+              for (var k = 0; k < 6; k++) setVal(singleBoxes[k], code.charAt(k));
+              return 'filled_split';
+            }
+
+            // 2. Score each visible candidate input for GST EVC / OTP cues
+            var best = null;
+            var bestScore = 0;
+            for (var i = 0; i < inputs.length; i++) {
+              var el = inputs[i];
+              var score = 0;
+              var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('ng-model') || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.className || '')).toLowerCase();
+              if (meta.indexOf('otp') >= 0) score += 60;
+              if (meta.indexOf('evc') >= 0) score += 55;
+              if (meta.indexOf('verification') >= 0 || meta.indexOf('one time') >= 0 || meta.indexOf('enter code') >= 0) score += 45;
+              if (String(el.getAttribute('maxlength') || '') === '6') score += 20;
+
+              // Check surrounding modal / container text for GST EVC / OTP context
+              var box = el.closest && el.closest('.modal, [role="dialog"], form, .panel, .card, .form-group');
+              var ctxText = box ? String(box.innerText || '').toLowerCase() : '';
+              if (ctxText.indexOf('electronic verification') >= 0 || ctxText.indexOf('enter otp') >= 0 || ctxText.indexOf('validate otp') >= 0 || ctxText.indexOf('one time password') >= 0 || ctxText.indexOf('evc') >= 0) {
+                score += 35;
+              }
+              if (el.closest && el.closest('.modal.in, .modal.show, [role="dialog"]')) score += 15;
+              if (doc.activeElement === el && score > 0) score += 10;
+
+              if (score > bestScore) {
+                bestScore = score;
+                best = el;
+              }
+            }
+            if (best && bestScore >= 45) {
+              setVal(best, code);
+              return 'filled';
+            }
+            return '';
+          }
+
+          var docs = collectDocs(document);
+          for (var d = 0; d < docs.length; d++) {
+            var res = tryDoc(docs[d]);
+            if (res) return res;
+          }
+          return 'not_found';
+        })();
+        """
+    }
+
+    private func showOtpBanner(text: String, bgColor: UIColor, showFillButton: Bool) {
+        otpBannerLabel?.text = text
+        otpBannerView?.backgroundColor = bgColor
+        otpBannerFillBtn?.isHidden = !showFillButton
+        otpBannerHeightConstraint?.constant = 40
+        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+    }
+
+    @objc private func hideOtpBanner() {
+        otpWatchWork?.cancel()
+        otpBannerHeightConstraint?.constant = 0
+        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+    }
+
+    @objc private func otpBannerFillTapped() {
+        guard let entry = latestBannerOtp ?? GstOtpStore.shared.latestFreshOtp else { return }
+        fillOtpInPortal(entry, isAuto: false, remainingWatchTicks: 0)
+    }
+
+    @objc private func otpBannerCopyTapped() {
+        guard let entry = latestBannerOtp ?? GstOtpStore.shared.latestFreshOtp else { return }
+        UIPasteboard.general.string = entry.otp
+        otpBannerCopyBtn?.setTitle("Copied ✓", for: .normal)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+            self?.otpBannerCopyBtn?.setTitle("Copy", for: .normal)
+        }
     }
 }
