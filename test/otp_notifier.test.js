@@ -77,7 +77,7 @@ test("GST OTP Notifier iOS / iPadOS v1.1: sessionGen lock, single DONE guard, ch
   assert.match(app, /wasBackgrounded/);
 });
 
-test("CloudGST iPad / iOS v6.3.27: Built-in GST OTP Engine + Portal Auto-Fill (iOS-only merge)", () => {
+test("CloudGST iPad / iOS v6.3.28: Turbo Speed GST OTP Engine + Single-Packet Fetch + EVC-Click Turbo Burst + Portal Auto-Fill", () => {
   const engine = fs.readFileSync(path.join(ROOT, "ios/CloudGST/GstOtpEngine.swift"), "utf8");
   const settings = fs.readFileSync(path.join(ROOT, "ios/CloudGST/OtpSettingsViewController.swift"), "utf8");
   const portal = fs.readFileSync(path.join(ROOT, "ios/CloudGST/PortalLoginViewController.swift"), "utf8");
@@ -87,27 +87,34 @@ test("CloudGST iPad / iOS v6.3.27: Built-in GST OTP Engine + Portal Auto-Fill (i
   const proj = fs.readFileSync(path.join(ROOT, "ios/project.yml"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/ios.yml"), "utf8");
 
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.27"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"116"/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.28"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"117"/);
   assert.match(proj, /UserNotifications\.framework/);
   assert.match(proj, /BackgroundTasks\.framework/);
   assert.match(proj, /Security\.framework/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.27/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.28/);
   assert.match(wf, /runs-on:\s*macos-15-intel/);
   assert.match(plist, /com\.cloudgst\.app\.otp\.refresh/);
 
-  // Engine has Keychain storage, IMAP IDLE push, sessionGen guard, single DONE guard & parser
+  // Engine: Keychain, IMAP IDLE push, sessionGen guard, single DONE guard, Turbo Burst, Single-Packet 8KB fetch, skip NOOP on push, custom mailbox
   assert.match(engine, /kSecClassGenericPassword/);
   assert.match(engine, /private var sessionGen:\s*UInt64\s*=\s*0/);
   assert.match(engine, /sendIdleDoneIfNeeded/);
   assert.match(engine, /cloudGstOtpArrived/);
+  assert.match(engine, /func triggerTurboBurst/);
+  assert.match(engine, /BODY\.PEEK\[\]<0\.8192>/);
+  assert.match(engine, /if !newMailSignaled/);
+  assert.match(engine, /private func examineMailbox/);
 
-  // Settings sheet supports saving credentials + 1-tap Fill in Portal
+  // Settings sheet: credentials, custom Gmail folder/label & 1-tap Fill in Portal
   assert.match(settings, /onFillOtpInPortal/);
   assert.match(settings, /Auto-fill OTP in GST Portal/);
+  assert.match(settings, /mailboxField/);
 
-  // PortalLoginViewController wires OTP bar button, Quick-Fill banner & safe AngularJS auto-fill (never auto-submits)
+  // PortalLoginViewController: OTP bar button, EVC click Turbo Trigger hook, Quick-Fill banner & safe AngularJS auto-fill
   assert.match(portal, /openOtpSettingsTapped/);
+  assert.match(portal, /portalOtpTrigger/);
+  assert.match(portal, /triggerTurboBurst\(seconds:\s*25\)/);
   assert.match(portal, /setupOtpQuickFillBanner/);
   assert.match(portal, /buildOtpAutoFillJS/);
   assert.match(portal, /triggerHandler\('input'\)/);

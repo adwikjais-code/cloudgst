@@ -31,6 +31,7 @@ final class GstOtpStore {
     private let keyEnabled = "cg_otp_enabled"
     private let keyAutoFill = "cg_otp_auto_fill"
     private let keyAutoCopy = "cg_otp_auto_copy"
+    private let keyMailbox = "cg_otp_mailbox"
     private let keyLastUid = "cg_otp_last_seen_uid"
     private let keyHistory = "cg_otp_history_json"
     private let maxHistory = 20
@@ -106,6 +107,21 @@ final class GstOtpStore {
 
     func setAutoCopyEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: keyAutoCopy)
+    }
+
+    var mailbox: String {
+        let raw = (defaults.string(forKey: keyMailbox) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "INBOX" : raw
+    }
+
+    func setMailbox(_ rawMailbox: String) {
+        let clean = rawMailbox.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = clean.isEmpty ? "INBOX" : clean
+        let old = self.mailbox
+        defaults.set(target, forKey: keyMailbox)
+        if target.caseInsensitiveCompare(old) != .orderedSame {
+            lastSeenUid = 0
+        }
     }
 
     var lastSeenUid: UInt64 {
@@ -808,12 +824,50 @@ final class GstOtpImapMonitor {
     private var idleDoneSent = false
     private var manualCheckPending = false
     private var manualCheckCompletions: [(Int) -> Void] = []
+    private var turboBurstUntil: Date = .distantPast
     private var tagCounter = 0
 
     private init() {}
 
     var isListening: Bool {
         store.status.hasPrefix("Listening")
+    }
+
+    var isInTurboBurst: Bool {
+        stateLock.lock()
+        let active = Date() < turboBurstUntil
+        stateLock.unlock()
+        return active
+    }
+
+    /// Triggered the millisecond user taps "FILE WITH EVC" / "GENERATE OTP" / "RESEND OTP" in GST Portal.
+    /// Wakes IDLE immediately and switches to 1.5s micro-sync burst for up to `seconds` until OTP arrives.
+    func triggerTurboBurst(seconds: TimeInterval = 25) {
+        guard store.isServiceEnabled, store.hasCredentials else { return }
+        startIfEnabled()
+        stateLock.lock()
+        let target = Date().addingTimeInterval(seconds)
+        if target > turboBurstUntil {
+            turboBurstUntil = target
+        }
+        let shouldWake = inIdle && !idleDoneSent
+        let sock = activeSocket
+        if shouldWake && sock != nil {
+            idleDoneSent = true
+        }
+        stateLock.unlock()
+
+        if shouldWake, let sock = sock {
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? sock.send("DONE\r\n")
+            }
+        }
+    }
+
+    private func clearTurboBurst() {
+        stateLock.lock()
+        turboBurstUntil = .distantPast
+        stateLock.unlock()
     }
 
     func startIfEnabled() {
@@ -983,11 +1037,14 @@ final class GstOtpImapMonitor {
 
                 _ = try s.readLine(timeoutSec: 12)
                 try login(s, email: email, pass: pass)
-                var (exists, uidNext) = try examineInbox(s)
+                let (exists0, uidNext0, activeBox) = try examineMailbox(s)
+                var exists = exists0
+                var uidNext = uidNext0
 
                 backoffSec = 2
                 if isStillRunning(gen: gen) {
-                    store.setStatus("Listening (Instant) · \(email)")
+                    let boxTag = activeBox.caseInsensitiveCompare("INBOX") == .orderedSame ? "" : " [\(activeBox)]"
+                    store.setStatus("Listening (Turbo) · \(email)\(boxTag)")
                 }
 
                 stateLock.lock()
@@ -998,6 +1055,7 @@ final class GstOtpImapMonitor {
                 stateLock.unlock()
 
                 let initHits = try scanInbox(s, exists: exists, manual: initialManual)
+                if initHits > 0 { clearTurboBurst() }
                 finishManualCallbacks(with: initHits, callbacks: initialCallbacks)
 
                 while isStillRunning(gen: gen) {
@@ -1011,10 +1069,13 @@ final class GstOtpImapMonitor {
                     stateLock.lock()
                     inIdle = true
                     idleDoneSent = false
+                    let burstActive = Date() < turboBurstUntil
                     stateLock.unlock()
 
+                    // Calm mode: 25s uninterrupted IDLE (instant * EXISTS push); Turbo Burst (after EVC click): 1.5s micro-sync
+                    let idleWindowSec: Double = burstActive ? 1.5 : 25.0
                     var newMailSignaled = false
-                    let deadline = Date().addingTimeInterval(10)
+                    let deadline = Date().addingTimeInterval(idleWindowSec)
                     while isStillRunning(gen: gen) {
                         stateLock.lock()
                         let wantsManual = manualCheckPending
@@ -1032,7 +1093,7 @@ final class GstOtpImapMonitor {
                         }
 
                         do {
-                            let line = try s.readLine(timeoutSec: min(remaining, 10))
+                            let line = try s.readLine(timeoutSec: min(remaining, idleWindowSec))
                             if line.hasPrefix("\(idleTag) ") {
                                 stateLock.lock()
                                 idleDoneSent = true
@@ -1068,11 +1129,14 @@ final class GstOtpImapMonitor {
                         }
                     }
 
-                    let noopLines = try sendCommand(s, "NOOP")
-                    for l in noopLines {
-                        if let parsedExists = parseExistsLine(l), parsedExists != exists {
-                            exists = parsedExists
-                            newMailSignaled = true
+                    // Hot-path optimization: if Gmail ALREADY pushed `* EXISTS` during IDLE, skip NOOP and fetch immediately (~120ms saved!)
+                    if !newMailSignaled {
+                        let noopLines = try sendCommand(s, "NOOP")
+                        for l in noopLines {
+                            if let parsedExists = parseExistsLine(l), parsedExists != exists {
+                                exists = parsedExists
+                                newMailSignaled = true
+                            }
                         }
                     }
 
@@ -1085,11 +1149,12 @@ final class GstOtpImapMonitor {
 
                     if manualNow || newMailSignaled {
                         let hits = try scanInbox(s, exists: exists, manual: manualNow)
+                        if hits > 0 { clearTurboBurst() }
                         finishManualCallbacks(with: hits, callbacks: callbacksNow)
                     } else {
                         finishManualCallbacks(with: 0, callbacks: callbacksNow)
                         if uidNext == 0 {
-                            let (_, nextU) = try examineInbox(s)
+                            let (_, nextU, _) = try examineMailbox(s)
                             uidNext = nextU
                         }
                     }
@@ -1148,7 +1213,24 @@ final class GstOtpImapMonitor {
     }
 
     private func examineInbox(_ s: GstImapSocket) throws -> (Int, UInt64) {
-        let lines = try sendCommand(s, "EXAMINE INBOX")
+        let (exists, uidNext, _) = try examineMailbox(s)
+        return (exists, uidNext)
+    }
+
+    private func examineMailbox(_ s: GstImapSocket) throws -> (Int, UInt64, String) {
+        let desired = store.mailbox
+        var activeName = desired
+        let lines: [String]
+        do {
+            lines = try sendCommand(s, "EXAMINE \"\(imapEscape(desired))\"")
+        } catch {
+            if desired.caseInsensitiveCompare("INBOX") != .orderedSame {
+                activeName = "INBOX"
+                lines = try sendCommand(s, "EXAMINE INBOX")
+            } else {
+                throw error
+            }
+        }
         var exists = 0
         var uidNext: UInt64 = 0
         for l in lines {
@@ -1159,7 +1241,7 @@ final class GstOtpImapMonitor {
                 if let val = UInt64(digits) { uidNext = val }
             }
         }
-        return (exists, uidNext)
+        return (exists, uidNext, activeName)
     }
 
     private func sendCommand(_ s: GstImapSocket, _ cmd: String) throws -> [String] {
@@ -1209,21 +1291,23 @@ final class GstOtpImapMonitor {
     private func scanInbox(_ s: GstImapSocket, exists: Int, manual: Bool) throws -> Int {
         guard exists > 0 else { return 0 }
         let lastUid = store.lastSeenUid
-        let headerCmd: String
-        if !manual && lastUid > 0 {
-            headerCmd = "UID FETCH \(lastUid + 1):* (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
+        let singlePacketMode = (!manual && lastUid > 0)
+        let fetchCmd: String
+        if singlePacketMode {
+            // TURBO Single-Packet Fetch: fetches headers + first 8 KB body of brand-new email in ONE round-trip (~150ms)!
+            fetchCmd = "UID FETCH \(lastUid + 1):* (UID INTERNALDATE BODY.PEEK[]<0.8192>)"
         } else {
             let lookback = manual ? 20 : 10
             let start = max(1, exists - lookback + 1)
-            headerCmd = "FETCH \(start):\(exists) (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
+            fetchCmd = "FETCH \(start):\(exists) (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
         }
 
-        let headersList = try fetchWithLiterals(s, headerCmd)
+        let itemsList = try fetchWithLiterals(s, fetchCmd)
         var maxProcessedUid = lastUid
         let cutoffDate = Date().addingTimeInterval(manual ? -3600 : -900)
         var foundCount = 0
 
-        for item in headersList {
+        for item in itemsList {
             if !manual && lastUid > 0 && item.uid <= lastUid { continue }
             if manual || lastUid == 0 {
                 if let d = item.internalDate, d < cutoffDate {
@@ -1232,28 +1316,47 @@ final class GstOtpImapMonitor {
                 }
             }
 
-            let headers = GstOtpParser.parseHeaders(item.literal)
+            let rawNormalized = item.literal.replacingOccurrences(of: "\r\n", with: "\n")
+            let headerPart: String
+            if let splitRange = rawNormalized.range(of: "\n\n") {
+                headerPart = String(rawNormalized[..<splitRange.lowerBound])
+            } else {
+                headerPart = rawNormalized
+            }
+
+            let headers = GstOtpParser.parseHeaders(headerPart)
             let from = headers["from"] ?? ""
             let subject = headers["subject"] ?? ""
 
             if GstOtpParser.isLikelyGstOtpEmail(from: from, subject: subject) {
-                let bodyItems = try fetchWithLiterals(s, "UID FETCH \(item.uid) (UID BODY.PEEK[])")
-                if let rawMime = bodyItems.first?.literal, !rawMime.isEmpty {
-                    let bodyText = GstOtpParser.extractBodyFromRawMime(rawMime)
-                    if let parsed = GstOtpParser.parse(from: from, subject: subject, bodyText: bodyText) {
-                        let tsMs = (item.internalDate ?? Date()).timeIntervalSince1970 * 1000.0
-                        let entry = GstOtpEntry(
-                            otp: parsed.otp,
-                            clientName: parsed.clientName,
-                            formRef: parsed.formRef,
-                            timestampMs: tsMs,
-                            emailUid: item.uid
-                        )
-                        let isNew = store.addOtpIfNew(entry)
-                        if isNew || manual {
-                            GstOtpNotificationCenter.shared.dispatchOtpArrival(entry)
-                            foundCount += 1
-                        }
+                var parsed: ParsedGstOtp? = nil
+                if singlePacketMode && !item.literal.isEmpty {
+                    // Instant zero-extra-RTT parse from the single 8 KB packet
+                    let bodyText = GstOtpParser.extractBodyFromRawMime(item.literal)
+                    parsed = GstOtpParser.parse(from: from, subject: subject, bodyText: bodyText)
+                }
+                if parsed == nil {
+                    // Fallback to full message fetch (for manual checks or unusually large >8 KB forwarded HTML emails)
+                    let bodyItems = try fetchWithLiterals(s, "UID FETCH \(item.uid) (UID BODY.PEEK[])")
+                    if let rawMime = bodyItems.first?.literal, !rawMime.isEmpty {
+                        let bodyText = GstOtpParser.extractBodyFromRawMime(rawMime)
+                        parsed = GstOtpParser.parse(from: from, subject: subject, bodyText: bodyText)
+                    }
+                }
+
+                if let parsed = parsed {
+                    let tsMs = (item.internalDate ?? Date()).timeIntervalSince1970 * 1000.0
+                    let entry = GstOtpEntry(
+                        otp: parsed.otp,
+                        clientName: parsed.clientName,
+                        formRef: parsed.formRef,
+                        timestampMs: tsMs,
+                        emailUid: item.uid
+                    )
+                    let isNew = store.addOtpIfNew(entry)
+                    if isNew || manual {
+                        GstOtpNotificationCenter.shared.dispatchOtpArrival(entry)
+                        foundCount += 1
                     }
                 }
             }

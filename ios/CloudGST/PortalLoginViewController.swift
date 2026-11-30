@@ -258,6 +258,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         if let obs = otpArrivedObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = otpStateObserver { NotificationCenter.default.removeObserver(obs) }
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "portalDownload")
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "portalOtpTrigger")
         for pw in popupWebViews {
             pw.stopLoading()
             pw.removeFromSuperview()
@@ -330,7 +331,55 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         cfg.websiteDataStore = .nonPersistent()
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         let ucc = WKUserContentController()
-        ucc.add(PortalScriptWeakProxy(self), name: "portalDownload")
+        let weakProxy = PortalScriptWeakProxy(self)
+        ucc.add(weakProxy, name: "portalDownload")
+        ucc.add(weakProxy, name: "portalOtpTrigger")
+        let otpTriggerHookJS = """
+        (function(){
+          if (window.__cgOtpTriggerHook) return;
+          window.__cgOtpTriggerHook = 1;
+          var lastSent = 0;
+          function notifyTurbo(reason) {
+            var now = Date.now();
+            if (now - lastSent < 2500) return;
+            lastSent = now;
+            try {
+              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.portalOtpTrigger) {
+                window.webkit.messageHandlers.portalOtpTrigger.postMessage(String(reason || 'evc'));
+              }
+            } catch (_) {}
+          }
+          document.addEventListener('click', function(ev) {
+            try {
+              var el = ev.target && ev.target.closest ? ev.target.closest('button, a, input[type="button"], input[type="submit"], [role="button"]') : null;
+              if (!el) return;
+              var txt = ((el.innerText || el.value || el.getAttribute('aria-label') || el.id || el.name || '')).toLowerCase();
+              if (
+                txt.indexOf('file with evc') >= 0 ||
+                txt.indexOf('verify with evc') >= 0 ||
+                txt.indexOf('generate otp') >= 0 ||
+                txt.indexOf('resend otp') >= 0 ||
+                txt.indexOf('send otp') >= 0 ||
+                txt.indexOf('get otp') >= 0 ||
+                (txt.indexOf('evc') >= 0 && txt.length < 48)
+              ) {
+                notifyTurbo('evc_click');
+              }
+            } catch (_) {}
+          }, true);
+          document.addEventListener('focusin', function(ev) {
+            try {
+              var el = ev.target;
+              if (!el || el.tagName !== 'INPUT') return;
+              var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('ng-model') || '')).toLowerCase();
+              if (meta.indexOf('otp') >= 0 || meta.indexOf('evc') >= 0) {
+                notifyTurbo('otp_focus');
+              }
+            } catch (_) {}
+          }, true);
+        })();
+        """
+        ucc.addUserScript(WKUserScript(source: otpTriggerHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let blobHookJS = """
         (function(){
           if (window.__cgPortalBlobHook) return;
@@ -1541,6 +1590,15 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "portalOtpTrigger" {
+            if GstOtpStore.shared.isServiceEnabled && GstOtpStore.shared.hasCredentials {
+                GstOtpImapMonitor.shared.triggerTurboBurst(seconds: 25)
+                DispatchQueue.main.async { [weak self] in
+                    self?.setStatusBanner("⚡ Turbo OTP Watch Active — Gmail se turant OTP aate hi auto-fill hoga...", autoHideAfter: 4.0)
+                }
+            }
+            return
+        }
         guard message.name == "portalDownload",
               let dict = message.body as? [String: Any],
               let b64 = dict["b64"] as? String,
