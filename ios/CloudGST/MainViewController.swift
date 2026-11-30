@@ -3,6 +3,14 @@ import WebKit
 import LocalAuthentication
 import UniformTypeIdentifiers
 
+private final class MainScriptWeakProxy: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
 final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     private static let maxSlots = 5
     private static let prefBioLock = "cloudgst_bio_lock"
@@ -39,6 +47,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     deinit {
         if let obs = otpStateObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = otpArrivedObserver { NotificationCenter.default.removeObserver(obs) }
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "cloudgst")
     }
 
     override func viewDidLoad() {
@@ -130,7 +139,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     private func setupWebView() {
         let ucc = WKUserContentController()
-        ucc.add(self, name: "cloudgst")
+        ucc.add(MainScriptWeakProxy(self), name: "cloudgst")
 
         let bridgeScript = WKUserScript(
             source: buildNativeBridgeShimScript(),

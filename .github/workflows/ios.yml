@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.28
+  RELEASE_TAG: ios-v6.3.29
 
 jobs:
   build:
@@ -122,23 +122,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.28 — Turbo Speed GST OTP Auto-Fill)
+          ## CloudGST iPad / iPhone IPA (v6.3.29 — Turbo OTP Reliability & Auto-Fill Fixes)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya Turbo Speed Update (v6.3.28 — iPad Exclusive):
-          - ⚡ **Single-Packet IMAP Fetch (~200–350ms):** Naya email aate hi 2 round-trips ki jagah sirf **1 single packet** (`BODY.PEEK[]<0.8192>`) me header + body ek saath fetch hota hai aur redundant `NOOP` skip hota hai — Gmail app notification se bhi pehle OTP auto-fill!
-          - 🚀 **Smart "EVC Click" Turbo Burst:** GST Portal par **`FILE WITH EVC`**, **`GENERATE OTP`**, ya **`RESEND OTP`** dabate hi agle 25 seconds ke liye 1.5s Turbo Burst chalu ho jata hai — agar Gmail IDLE push ko batch bhi kare to bhi turant pakda jayega, aur OTP milte hi normal low-battery mode me wapas aa jata hai.
-          - 🧹 **Optional Gmail Label / Folder:** Heavy inbox ke liye `🔑 OTP` setup me apna dedicated Gmail label (jaise `GST-OTP`) bhi set kar sakte hain (default: `INBOX`).
-          - 🔑 **All v6.3.27 + v6.3.26 Features Included:** Built-in GST OTP Auto-Fill + WhatsApp Queue Mode + Dynamic UPI QR Fee Bill PDF.
+          ### Bug Fixes & Hardening (v6.3.29 — iPad Exclusive):
+          - 🛡️ **Zero-Drop IMAP Socket Receive Pump (`NSCondition`):** Turbo Burst (1.5s) aur IDLE (25s) timeouts par ab kabhi orphaned `NWConnection.receive` server bytes (`* EXISTS` / `OK IDLE`) drop nahi karega — zero reconnect hiccups!
+          - ✅ **Email OTP & Mobile OTP Auto-Fill Fix:** GST Portal ke `Enter Email OTP` / `emailOtp` / `mobileOtp` boxes me ab OTP cleanly auto-fill hoga (`isForbidden` check me OTP exemption + `\bpan\b` boundary).
+          - 📅 **1st–9th Date `INTERNALDATE` Fix:** Har mahine ki 1 se 9 tarikh ko IMAP leading-space dates (`" 5-Dec-2026 ..."`) ab accurately parse hongi (purane OTPs kabhi re-trigger nahi honge).
+          - ⚡ **Base64 Single-Packet Alignment & Lifecycle Polish:** 8 KB truncated base64 emails 1st packet me hi decode honge, safe `NSNumber` UID read, `MainScriptWeakProxy` leak fix, aur OTP fill hote hi Turbo Watch banner auto-clear hoga.
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.28 (Turbo Speed GST OTP Auto-Fill)" \
+            --title "CloudGST iPad / iPhone v6.3.29 (Turbo OTP Reliability & Auto-Fill Fixes)" \
             --notes-file notes_ios.md
