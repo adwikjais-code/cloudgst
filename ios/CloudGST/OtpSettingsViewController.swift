@@ -23,6 +23,7 @@ final class OtpSettingsViewController: UIViewController {
 
     private let emailField = UITextField()
     private let passField = UITextField()
+    private let mailboxField = UITextField()
     private let autoFillSwitch = UISwitch()
     private let autoCopySwitch = UISwitch()
     private let credsContainer = UIStackView()
@@ -215,6 +216,7 @@ final class OtpSettingsViewController: UIViewController {
         styleInput(emailField, placeholder: "Gmail ID (e.g. yourname@gmail.com)", isSecure: false)
         emailField.keyboardType = .emailAddress
         styleInput(passField, placeholder: "16-digit Google App Password", isSecure: true)
+        styleInput(mailboxField, placeholder: "Gmail Folder / Label (default: INBOX)", isSecure: false)
 
         autoFillSwitch.onTintColor = brandPrimary
         autoFillSwitch.addTarget(self, action: #selector(autoFillChanged), for: .valueChanged)
@@ -225,7 +227,7 @@ final class OtpSettingsViewController: UIViewController {
         let autoCopyRow = makeToggleRow("Auto-copy OTP to Clipboard", toggle: autoCopySwitch)
 
         let saveBtn = UIButton(type: .system)
-        saveBtn.setTitle("Save & Start Instant OTP Monitor", for: .normal)
+        saveBtn.setTitle("Save & Start Turbo OTP Monitor", for: .normal)
         saveBtn.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
         saveBtn.setTitleColor(.white, for: .normal)
         saveBtn.backgroundColor = brandPrimary
@@ -235,6 +237,7 @@ final class OtpSettingsViewController: UIViewController {
 
         credsContainer.addArrangedSubview(emailField)
         credsContainer.addArrangedSubview(passField)
+        credsContainer.addArrangedSubview(mailboxField)
         credsContainer.addArrangedSubview(autoFillRow)
         credsContainer.addArrangedSubview(autoCopyRow)
         credsContainer.addArrangedSubview(saveBtn)
@@ -319,6 +322,7 @@ final class OtpSettingsViewController: UIViewController {
     private func loadInitialValues() {
         emailField.text = store.email
         passField.text = store.appPassword
+        mailboxField.text = store.mailbox
         autoFillSwitch.isOn = store.isAutoFillEnabled
         autoCopySwitch.isOn = store.isAutoCopyEnabled
         credsExpanded = !store.hasCredentials || !store.isServiceEnabled
@@ -490,13 +494,14 @@ final class OtpSettingsViewController: UIViewController {
         }
         GstOtpNotificationCenter.shared.requestPermission()
         store.saveCredentials(email: email, appPassword: pass)
+        store.setMailbox(mailboxField.text ?? "INBOX")
         store.setAutoFillEnabled(autoFillSwitch.isOn)
         store.setAutoCopyEnabled(autoCopySwitch.isOn)
         monitor.start()
         credsExpanded = false
         applyCredsVisibility()
         refreshUI()
-        showToast("Instant GST OTP Monitor started!")
+        showToast("Turbo GST OTP Monitor started!")
     }
 
     @objc private func checkNowTapped() {

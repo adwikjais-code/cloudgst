@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.27
+  RELEASE_TAG: ios-v6.3.28
 
 jobs:
   build:
@@ -122,23 +122,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.27 — Built-in GST OTP Auto-Fill)
+          ## CloudGST iPad / iPhone IPA (v6.3.28 — Turbo Speed GST OTP Auto-Fill)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naya iPad Exclusive Update (v6.3.27):
-          - 🔑 **Built-in GST OTP Auto-Fill (No Separate OTP App Needed!):** Ab GST OTP Notifier seedha iPad CloudGST app ke andar merge ho gaya hai — SideStore ka 1 app slot bhi bach jayega aur Split View ki zaroorat nahi!
-          - ⚡ **1-Second EVC / Login OTP Auto-Fill:** Ek baar **`🔑 OTP`** button me apna Gmail ID + 16-digit App Password save karein (iOS Keychain encrypted). GST Portal par EVC ya Login OTP bhejte hi ~1 second me OTP box me khud fill ho jayega (AngularJS events trigger karke taki **VALIDATE** button turant active ho jaye — final tap aap khud karein!).
-          - 📋 **Smart Fallback + Quick-Fill Bar:** Agar OTP aate waqt OTP box screen par nahi khula ho to OTP auto-copy hoga aur portal ke upar **`Fill Now` / `Copy`** Quick-Fill Bar dikhega (aur 12 sec tak box khulte hi khud bhar dega).
-          - 📣 **v6.3.26 Features Included:** WhatsApp Queue Mode ("Send & Next →") + Dynamic UPI QR Fee Bill PDF.
+          ### Naya Turbo Speed Update (v6.3.28 — iPad Exclusive):
+          - ⚡ **Single-Packet IMAP Fetch (~200–350ms):** Naya email aate hi 2 round-trips ki jagah sirf **1 single packet** (`BODY.PEEK[]<0.8192>`) me header + body ek saath fetch hota hai aur redundant `NOOP` skip hota hai — Gmail app notification se bhi pehle OTP auto-fill!
+          - 🚀 **Smart "EVC Click" Turbo Burst:** GST Portal par **`FILE WITH EVC`**, **`GENERATE OTP`**, ya **`RESEND OTP`** dabate hi agle 25 seconds ke liye 1.5s Turbo Burst chalu ho jata hai — agar Gmail IDLE push ko batch bhi kare to bhi turant pakda jayega, aur OTP milte hi normal low-battery mode me wapas aa jata hai.
+          - 🧹 **Optional Gmail Label / Folder:** Heavy inbox ke liye `🔑 OTP` setup me apna dedicated Gmail label (jaise `GST-OTP`) bhi set kar sakte hain (default: `INBOX`).
+          - 🔑 **All v6.3.27 + v6.3.26 Features Included:** Built-in GST OTP Auto-Fill + WhatsApp Queue Mode + Dynamic UPI QR Fee Bill PDF.
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.27 (Built-in GST OTP Auto-Fill)" \
+            --title "CloudGST iPad / iPhone v6.3.28 (Turbo Speed GST OTP Auto-Fill)" \
             --notes-file notes_ios.md
