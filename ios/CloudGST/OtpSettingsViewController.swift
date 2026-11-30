@@ -514,9 +514,9 @@ final class OtpSettingsViewController: UIViewController {
         showToast("Checking recent GST emails...")
         monitor.checkNow { [weak self] hits in
             if hits > 0 {
-                self?.showToast("Found \(hits) GST OTP!")
+                self?.showToast("Found \(hits) new GST OTP!")
             } else {
-                self?.showToast("No new GST OTP in last 60 min")
+                self?.showToast("No new GST OTP in last 10 min")
             }
             self?.refreshUI()
         }

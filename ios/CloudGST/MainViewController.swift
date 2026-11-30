@@ -90,7 +90,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         GstOtpImapMonitor.shared.startIfEnabled()
         if wasBackgrounded && GstOtpStore.shared.isServiceEnabled && GstOtpStore.shared.hasCredentials {
             wasBackgrounded = false
-            GstOtpImapMonitor.shared.checkNow()
+            GstOtpImapMonitor.shared.wakeAndCheckNewMail()
         }
     }
 
