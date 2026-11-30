@@ -1,12 +1,16 @@
 package com.cloudgst.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -37,6 +41,8 @@ import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.webkit.Profile;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewCompat;
@@ -102,6 +108,18 @@ public class PortalLoginActivity extends Activity {
     private volatile long pageLoadStartedMs = 0L;
     private ValueCallback<Uri[]> fileChooserCallback = null;
 
+    // Built-in Turbo GST OTP Auto-Fill UI & State
+    private static final int REQ_PORTAL_NOTIF = 4112;
+    private Button otpBarBtn;
+    private LinearLayout otpBannerBox;
+    private TextView otpBannerText;
+    private Button otpFillBtn;
+    private Button otpCopyBtn;
+    private GstOtpEngine.OtpEntry latestBannerOtp = null;
+    private Runnable hideTurboWatchRunnable = null;
+    private final GstOtpEngine.OtpArrivalListener portalOtpArrivalListener = entry -> onPortalOtpArrived(entry);
+    private final GstOtpEngine.OtpStateListener portalOtpStateListener = (status, running) -> refreshOtpBarButton();
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -159,6 +177,20 @@ public class PortalLoginActivity extends Activity {
         lpd.rightMargin = dp(4);
         bar.addView(dlBtn, lpd);
 
+        otpBarBtn = makeBarBtn("🔑 OTP", "#e2e8f0", "#1e293b");
+        otpBarBtn.setOnClickListener(v -> GstOtpSettingsDialog.show(
+                this,
+                entry -> {
+                    latestBannerOtp = entry;
+                    showOtpReadyBanner(entry);
+                    autoFillOtpInPortal(entry.otp, 0);
+                },
+                this::requestOtpNotifPermIfNeeded));
+        LinearLayout.LayoutParams lpo = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        lpo.rightMargin = dp(4);
+        bar.addView(otpBarBtn, lpo);
+
         Button close = makeBarBtn("✕", "#ffffff", "#334155");
         close.setTextSize(13f);
         close.setOnClickListener(v -> finish());
@@ -166,6 +198,12 @@ public class PortalLoginActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
 
         root.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---- Turbo Watch / Incoming GST OTP Banner (hidden until EVC clicked or OTP arrives) ----
+        otpBannerBox = buildOtpBanner();
+        otpBannerBox.setVisibility(View.GONE);
+        root.addView(otpBannerBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ---- webview ----
@@ -199,6 +237,13 @@ public class PortalLoginActivity extends Activity {
         portalCookieManager.setAcceptCookie(true);
         portalCookieManager.setAcceptThirdPartyCookies(web, true);
         web.addJavascriptInterface(new PortalDownloadBridge(), "CloudGSTPortalDl");
+        web.addJavascriptInterface(new PortalOtpBridge(), "CloudGSTPortalOtp");
+
+        // Hook live Turbo GST OTP listener while portal is open
+        GstOtpEngine.ImapMonitor.get(this).addArrivalListener(portalOtpArrivalListener);
+        GstOtpEngine.ImapMonitor.get(this).addStateListener(portalOtpStateListener);
+        GstOtpEngine.ImapMonitor.get(this).startIfEnabled();
+        refreshOtpBarButton();
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -211,6 +256,7 @@ public class PortalLoginActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 pageLoading = false;
                 injectBlobHook(view);
+                injectOtpDetectorHook(view);
                 String u = url == null ? "" : url.toLowerCase(Locale.US);
                 if (u.contains("/login")) {
                     tries = 0;
@@ -286,6 +332,7 @@ public class PortalLoginActivity extends Activity {
                         portalCookieManager.setAcceptThirdPartyCookies(popup, true);
                     }
                     popup.addJavascriptInterface(new PortalDownloadBridge(), "CloudGSTPortalDl");
+                    popup.addJavascriptInterface(new PortalOtpBridge(), "CloudGSTPortalOtp");
                     popup.setDownloadListener((url, userAgent, disposition, mime, size) -> {
                         handlePortalDownload(popup, url, userAgent, disposition, mime);
                         handler.postDelayed(() -> {
@@ -296,6 +343,7 @@ public class PortalLoginActivity extends Activity {
                         @Override
                         public void onPageFinished(WebView pv, String purl) {
                             injectBlobHook(pv);
+                            injectOtpDetectorHook(pv);
                             if (purl != null && (purl.startsWith("http://") || purl.startsWith("https://"))
                                     && !purl.toLowerCase(Locale.US).contains("download")) {
                                 handler.postDelayed(() -> {
@@ -1137,7 +1185,24 @@ public class PortalLoginActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        GstOtpEngine.setAppForeground(true);
+        refreshOtpBarButton();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        GstOtpEngine.setAppForeground(false);
+    }
+
+    @Override
     protected void onDestroy() {
+        try {
+            GstOtpEngine.ImapMonitor.get(this).removeArrivalListener(portalOtpArrivalListener);
+            GstOtpEngine.ImapMonitor.get(this).removeStateListener(portalOtpStateListener);
+        } catch (Throwable ignored) { }
         prepRunSeq++;
         handler.removeCallbacksAndMessages(null);
         if (fileChooserCallback != null) {
@@ -1149,5 +1214,231 @@ public class PortalLoginActivity extends Activity {
             web = null;
         }
         super.onDestroy();
+    }
+
+    // ================= Built-in Turbo GST OTP Auto-Fill (Parity with iPad v6.3.30) =================
+
+    private final class PortalOtpBridge {
+        @JavascriptInterface
+        public void onEvcClicked() {
+            handler.post(() -> {
+                GstOtpEngine.OtpStore store = GstOtpEngine.OtpStore.get(PortalLoginActivity.this);
+                if (!store.isServiceEnabled() || !store.hasCredentials()) return;
+                GstOtpEngine.ImapMonitor.get(PortalLoginActivity.this).triggerTurboBurst(25);
+                showTurboWatchingBanner();
+            });
+        }
+    }
+
+    private LinearLayout buildOtpBanner() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(10), dp(6), dp(8), dp(6));
+        box.setBackgroundColor(Color.parseColor("#065f46"));
+
+        otpBannerText = new TextView(this);
+        otpBannerText.setTextColor(Color.WHITE);
+        otpBannerText.setTextSize(12f);
+        otpBannerText.setTypeface(null, Typeface.BOLD);
+        otpBannerText.setSingleLine(true);
+        otpBannerText.setEllipsize(TextUtils.TruncateAt.END);
+        box.addView(otpBannerText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        otpFillBtn = makeBarBtn("Fill", "#052e1b", "#22c55e");
+        otpFillBtn.setOnClickListener(v -> {
+            GstOtpEngine.OtpEntry e = latestBannerOtp != null
+                    ? latestBannerOtp : GstOtpEngine.OtpStore.get(this).getLatestFreshOtp();
+            if (e != null) autoFillOtpInPortal(e.otp, 0);
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        flp.leftMargin = dp(6);
+        box.addView(otpFillBtn, flp);
+
+        otpCopyBtn = makeBarBtn("Copy", "#ffffff", "#0f766e");
+        otpCopyBtn.setOnClickListener(v -> {
+            GstOtpEngine.OtpEntry e = latestBannerOtp != null
+                    ? latestBannerOtp : GstOtpEngine.OtpStore.get(this).getLatestFreshOtp();
+            if (e != null) {
+                GstOtpEngine.OtpNotifier.copyToClipboard(this, e.otp);
+                Toast.makeText(this, "Copied: " + e.otp, Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        clp.leftMargin = dp(4);
+        box.addView(otpCopyBtn, clp);
+
+        Button dismissBtn = makeBarBtn("✕", "#ffffff", "#064e3b");
+        dismissBtn.setOnClickListener(v -> hideOtpBanner());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        dlp.leftMargin = dp(4);
+        box.addView(dismissBtn, dlp);
+
+        return box;
+    }
+
+    private void showTurboWatchingBanner() {
+        if (otpBannerBox == null) return;
+        cancelHideTurboWatch();
+        otpBannerBox.setBackgroundColor(Color.parseColor("#1e3a8a"));
+        otpBannerText.setText("⚡ Watching Gmail (Turbo)... waiting for GST OTP");
+        otpFillBtn.setVisibility(View.GONE);
+        otpCopyBtn.setVisibility(View.GONE);
+        otpBannerBox.setVisibility(View.VISIBLE);
+        hideTurboWatchRunnable = () -> {
+            if (otpBannerBox != null && otpFillBtn.getVisibility() == View.GONE) {
+                otpBannerBox.setVisibility(View.GONE);
+            }
+        };
+        handler.postDelayed(hideTurboWatchRunnable, 26_000L);
+    }
+
+    private void showOtpReadyBanner(GstOtpEngine.OtpEntry entry) {
+        if (otpBannerBox == null || entry == null) return;
+        cancelHideTurboWatch();
+        otpBannerBox.setBackgroundColor(Color.parseColor("#065f46"));
+        otpBannerText.setText("🔑 " + entry.otp + "  ·  " + entry.clientName);
+        otpFillBtn.setVisibility(View.VISIBLE);
+        otpCopyBtn.setVisibility(View.VISIBLE);
+        otpBannerBox.setVisibility(View.VISIBLE);
+    }
+
+    private void hideOtpBanner() {
+        cancelHideTurboWatch();
+        if (otpBannerBox != null) otpBannerBox.setVisibility(View.GONE);
+    }
+
+    private void cancelHideTurboWatch() {
+        if (hideTurboWatchRunnable != null) {
+            handler.removeCallbacks(hideTurboWatchRunnable);
+            hideTurboWatchRunnable = null;
+        }
+    }
+
+    private void refreshOtpBarButton() {
+        if (otpBarBtn == null) return;
+        GstOtpEngine.OtpStore store = GstOtpEngine.OtpStore.get(this);
+        String st = store.getStatus();
+        boolean active = GstOtpEngine.ImapMonitor.get(this).isRunning() || store.isServiceEnabled();
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(6));
+        if (st.startsWith("Listening")) {
+            otpBarBtn.setText("🟢 OTP");
+            otpBarBtn.setTextColor(Color.parseColor("#052e1b"));
+            bg.setColor(Color.parseColor("#22c55e"));
+        } else if (active) {
+            otpBarBtn.setText("🟡 OTP");
+            otpBarBtn.setTextColor(Color.parseColor("#451a03"));
+            bg.setColor(Color.parseColor("#fbbf24"));
+        } else {
+            otpBarBtn.setText("🔑 OTP");
+            otpBarBtn.setTextColor(Color.parseColor("#e2e8f0"));
+            bg.setColor(Color.parseColor("#1e293b"));
+        }
+        otpBarBtn.setBackground(bg);
+    }
+
+    private void onPortalOtpArrived(GstOtpEngine.OtpEntry entry) {
+        if (isFinishing() || entry == null) return;
+        latestBannerOtp = entry;
+        showOtpReadyBanner(entry);
+        if (GstOtpEngine.OtpStore.get(this).isAutoFillEnabled()) {
+            autoFillOtpInPortal(entry.otp, 0);
+        }
+    }
+
+    private void injectOtpDetectorHook(WebView target) {
+        if (target == null) return;
+        String js = "(function(){"
+                + "if(window.__cgOtpClickHooked) return;"
+                + "window.__cgOtpClickHooked = true;"
+                + "document.addEventListener('click', function(ev){"
+                + "  try{"
+                + "    var el = ev.target;"
+                + "    for(var i=0; i<4 && el; i++){"
+                + "      var txt = ((el.innerText||el.textContent||el.value||'')+'').toUpperCase();"
+                + "      if(/FILE\\s+WITH\\s+EVC|GENERATE\\s+OTP|RESEND\\s+OTP|SEND\\s+OTP|VERIFY\\s+WITH\\s+EVC|PROCEED\\s+WITH\\s+EVC/.test(txt)){"
+                + "        if(window.CloudGSTPortalOtp && window.CloudGSTPortalOtp.onEvcClicked){ window.CloudGSTPortalOtp.onEvcClicked(); }"
+                + "        break;"
+                + "      }"
+                + "      el = el.parentElement;"
+                + "    }"
+                + "  }catch(e){}"
+                + "}, true);"
+                + "})();";
+        try { target.evaluateJavascript(js, null); } catch (Throwable ignored) { }
+    }
+
+    private void autoFillOtpInPortal(String otp, int attempt) {
+        if (web == null || isFinishing() || otp == null || otp.isEmpty()) return;
+        String escaped = JSONObject.quote(otp);
+        String js = "(function(code){"
+                + "function vis(el){"
+                + "  if(!el||el.disabled||el.readOnly) return false;"
+                + "  var st=getComputedStyle(el);"
+                + "  if(st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity)===0) return false;"
+                + "  var r=el.getBoundingClientRect();"
+                + "  return r.width>10 && r.height>10;"
+                + "}"
+                + "function fill(el,val){"
+                + "  try{"
+                + "    el.focus();"
+                + "    var proto=window.HTMLInputElement&&window.HTMLInputElement.prototype;"
+                + "    var desc=proto&&Object.getOwnPropertyDescriptor(proto,'value');"
+                + "    if(desc&&desc.set){desc.set.call(el,val);}else{el.value=val;}"
+                + "    el.dispatchEvent(new Event('input',{bubbles:true}));"
+                + "    el.dispatchEvent(new Event('change',{bubbles:true}));"
+                + "    el.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true}));"
+                + "    return true;"
+                + "  }catch(e){return false;}"
+                + "}"
+                + "function meta(el){"
+                + "  var lbl='';"
+                + "  if(el.id){var l=document.querySelector('label[for=\"'+el.id+'\"]');if(l)lbl=l.textContent||'';}"
+                + "  if(!lbl&&el.closest){var p=el.closest('.form-group,.modal-body,div');if(p)lbl=(p.textContent||'').slice(0,120);}"
+                + "  return ((el.id||'')+' '+(el.name||'')+' '+(el.placeholder||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('ng-model')||'')+' '+lbl).toLowerCase();"
+                + "}"
+                + "var inputs=Array.prototype.slice.call(document.querySelectorAll('input'));"
+                + "var cands=inputs.filter(function(el){"
+                + "  var t=(el.type||'text').toLowerCase();"
+                + "  if(t!=='text'&&t!=='tel'&&t!=='number'&&t!=='password') return false;"
+                + "  if(!vis(el)) return false;"
+                + "  var m=meta(el);"
+                + "  var isOtpField=/otp|evc|verification\\s*code/.test(m);"
+                + "  if(!isOtpField) return false;"
+                + "  var isForbidden=/captcha|username|user\\s*name|gstin|\\bpan\\b|aadhaar|password/.test(m) && !/one\\s*time\\s*password|otp|evc/.test(m);"
+                + "  if(isForbidden) return false;"
+                + "  return true;"
+                + "});"
+                + "if(cands.length){"
+                + "  cands.sort(function(a,b){"
+                + "    var ma=meta(a), mb=meta(b);"
+                + "    var sa=(/evc/.test(ma)?3:0)+(/email/.test(ma)?2:0)+(/otp/.test(ma)?2:0)+(a.maxLength===6?2:0);"
+                + "    var sb=(/evc/.test(mb)?3:0)+(/email/.test(mb)?2:0)+(/otp/.test(mb)?2:0)+(b.maxLength===6?2:0);"
+                + "    return sb-sa;"
+                + "  });"
+                + "  if(fill(cands[0],code)) return 'FILLED';"
+                + "}"
+                + "return 'NO_BOX';"
+                + "})(" + escaped + ");";
+
+        web.evaluateJavascript(js, res -> {
+            if (res != null && res.contains("FILLED")) {
+                Toast.makeText(this, "✅ OTP Auto-Filled: " + otp, Toast.LENGTH_SHORT).show();
+                handler.postDelayed(this::hideOtpBanner, 3500L);
+            } else if (attempt < 12) {
+                handler.postDelayed(() -> autoFillOtpInPortal(otp, attempt + 1), 400L);
+            }
+        });
+    }
+
+    private void requestOtpNotifPermIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_PORTAL_NOTIF);
+            }
+        }
     }
 }

@@ -12,6 +12,8 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.input.InputManager;
 import android.net.Uri;
 import android.os.Build;
@@ -54,6 +56,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.fragment.app.FragmentActivity;
@@ -91,6 +94,7 @@ public class MainActivity extends FragmentActivity {
 
     private static final int REQ_FILE = 1001;
     private static final int REQ_STORAGE = 1002;
+    private static final int REQ_NOTIF = 1003;
     private static final String PREFS = "cloudgst";
     private static final String PREF_BIO_LOCK = "bio_lock";
     private static final String TAG = "CloudGST";
@@ -98,6 +102,15 @@ public class MainActivity extends FragmentActivity {
     private WebView web;
     private FrameLayout rootView;
     private View lockView;
+    private View otpPillDot;
+    private boolean wasBackgrounded = false;
+    private final GstOtpEngine.OtpArrivalListener otpArrivalListener = entry -> {
+        if (isFinishing() || lockView != null) return;
+        String suffix = GstOtpEngine.OtpStore.get(this).isAutoCopyEnabled() ? " (Copied!)" : "";
+        toastUi("🔑 GST OTP: " + entry.otp + " · " + entry.clientName + suffix);
+        refreshOtpPillStyle();
+    };
+    private final GstOtpEngine.OtpStateListener otpStateListener = (status, running) -> refreshOtpPillStyle();
     private ValueCallback<Uri[]> filePathCallback;
     private boolean appLoaded = false;
     private boolean bioUnlocked = false;
@@ -272,7 +285,16 @@ public class MainActivity extends FragmentActivity {
 
         web.addJavascriptInterface(new NativeBridge(this), "CloudGSTNative");
 
+        // ---- Floating GST OTP Pill (bottom-right, matching iPad CloudGST) ----
+        addFloatingOtpPill();
+
         setContentView(rootView);
+
+        // Start built-in Turbo GST OTP listener if already configured & enabled
+        GstOtpEngine.ImapMonitor.get(this).addArrivalListener(otpArrivalListener);
+        GstOtpEngine.ImapMonitor.get(this).addStateListener(otpStateListener);
+        GstOtpEngine.ImapMonitor.get(this).startIfEnabled();
+        refreshOtpPillStyle();
 
         // ---- back / swipe gesture (Android 13+ predictive back) ----
         if (Build.VERSION.SDK_INT >= 33) {
@@ -533,7 +555,92 @@ public class MainActivity extends FragmentActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        GstOtpEngine.setAppForeground(true);
         syncExternalKeyboardState();
+        refreshOtpPillStyle();
+        if (wasBackgrounded) {
+            wasBackgrounded = false;
+            GstOtpEngine.ImapMonitor.get(this).wakeAndCheckNewMail();
+        } else {
+            GstOtpEngine.ImapMonitor.get(this).startIfEnabled();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        GstOtpEngine.setAppForeground(false);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        wasBackgrounded = true;
+    }
+
+    private void addFloatingOtpPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(12), dp(8), dp(14), dp(8));
+        pill.setElevation(dp(6));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(20));
+        bg.setColor(Color.parseColor("#0f172a"));
+        bg.setStroke(dp(1), Color.parseColor("#334155"));
+        pill.setBackground(bg);
+
+        otpPillDot = new View(this);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dLp.rightMargin = dp(7);
+        pill.addView(otpPillDot, dLp);
+
+        TextView label = new TextView(this);
+        label.setText("🔑 OTP");
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(12.5f);
+        label.setTypeface(null, Typeface.BOLD);
+        pill.addView(label);
+
+        pill.setOnClickListener(v -> GstOtpSettingsDialog.show(
+                this,
+                null,
+                this::requestOtpNotificationPermissionIfNeeded));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.rightMargin = dp(14);
+        lp.bottomMargin = dp(18);
+        rootView.addView(pill, lp);
+    }
+
+    private void refreshOtpPillStyle() {
+        if (otpPillDot == null) return;
+        GstOtpEngine.OtpStore store = GstOtpEngine.OtpStore.get(this);
+        String st = store.getStatus();
+        boolean active = GstOtpEngine.ImapMonitor.get(this).isRunning() || store.isServiceEnabled();
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        if (st.startsWith("Listening")) {
+            dot.setColor(Color.parseColor("#22c55e"));
+        } else if (active) {
+            dot.setColor(Color.parseColor("#f59e0b"));
+        } else {
+            dot.setColor(Color.parseColor("#94a3b8"));
+        }
+        otpPillDot.setBackground(dot);
+    }
+
+    private void requestOtpNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+            }
+        }
     }
 
     @Override
@@ -1019,6 +1126,10 @@ public class MainActivity extends FragmentActivity {
 
     @Override
     protected void onDestroy() {
+        try {
+            GstOtpEngine.ImapMonitor.get(this).removeArrivalListener(otpArrivalListener);
+            GstOtpEngine.ImapMonitor.get(this).removeStateListener(otpStateListener);
+        } catch (Exception ignored) { }
         try {
             if (inputManager != null && inputDeviceListener != null) {
                 inputManager.unregisterInputDeviceListener(inputDeviceListener);

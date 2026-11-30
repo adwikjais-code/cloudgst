@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.26
+  RELEASE_TAG: windows-v6.3.31
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.26)
+          ## CloudGST Windows PC App (v6.3.31 — W ROV Filter + Monthly Auto-Untick Script)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,9 +113,9 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naya Productivity Update (v6.3.26):
-          - 📣 **WhatsApp Queue Mode ("Send & Next →"):** 100% Free official `wa.me` queue — Fee Due, Etsy Statement, Pending, Filed, aur Custom Broadcast 1-click Send & Next flow!
-          - 📱 **Dynamic UPI QR Fee Bill PDF:** 100% Offline scannable UPI QR Code (0% commission) — har client ke `📱 Bill+QR` PDF me exact pending ₹ amount auto-filled!
+          ### Naye Features (v6.3.31):
+          - 🚫 **`W ROV` Filter Button (Client Page):** Kisi bhi active filter (`Pending`, `Filed`, `PAID`, `Apne`, `Etsy`, `Regular`, `Due`, `Reference`, `Search`) ke saath **`🚫 W ROV`** click karte hi ROV Balance wale clients turant filter out ho jayenge!
+          - 📅 **Packed Monthly Auto-Untick Apps Script:** Latest `APPS_SCRIPT_AppSync.gs` (har mahine 1 tarikh IST ko automatic `FILLING STATUS` untick) app ke Copy Apps Script me packed hai.
           EOF
           {
             echo '```'
@@ -129,5 +129,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.26 (Setup + Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.31 (W ROV Filter + Setup & Portable .exe)" \
             --notes-file notes_win.md

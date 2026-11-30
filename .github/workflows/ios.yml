@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.30
+  RELEASE_TAG: ios-v6.3.31
 
 jobs:
   build:
@@ -122,23 +122,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.30 — No Repeat Old OTP Toast/Clipboard on App Open)
+          ## CloudGST iPad / iPhone IPA (v6.3.31 — W ROV Filter + Turbo OTP Polish)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Bug Fixes & Improvements (v6.3.30 — iPad Exclusive):
-          - 🔇 **No Repeat Old OTP on App Open:** App dobara kholne (foreground resume) par ab **`wakeAndCheckNewMail()`** chalta hai jo sirf genuinely **naye (`UID > lastSeenUid`)** emails check karta hai — purane dekhe hue OTPs kabhi dobara clipboard copy ya toast nahi honge!
-          - ⏱️ **10-Minute Freshness Guard:** Sabhi scan modes me strictly **10 minute** ki GST OTP validity check enforce kar di gayi hai — ghanto ya din purane expired OTP emails kabhi re-trigger nahi honge.
-          - 🚫 **Zero Duplicate Re-Dispatch:** `addOtpIfNew` me already-seen `emailUid` par ab kabhi duplicate copy/chime/toast nahi hoga (manual Check button par bhi nahi).
-          - 📅 **Packed Monthly Auto-Untick Apps Script:** Latest `APPS_SCRIPT_AppSync.gs` (har mahine 1 tarikh IST ko automatic `FILLING STATUS` untick) bhi app ke andar Copy Apps Script me packed hai.
+          ### Naye Features & Fixes (v6.3.31):
+          - 🚫 **`W ROV` Filter Button (Client Page):** Kisi bhi active filter (`Pending`, `Filed`, `PAID`, `Apne`, `Etsy`, `Regular`, `Due`, `Reference`, `Search`) ke saath **`🚫 W ROV`** click karte hi ROV Balance wale clients turant filter out ho jayenge!
+          - 🔇 **No Repeat Old OTP on App Open:** `wakeAndCheckNewMail()` + 10-minute freshness cutoff + zero duplicate re-copy (from v6.3.30).
+          - 📅 **Packed Monthly Auto-Untick Apps Script:** Latest `APPS_SCRIPT_AppSync.gs` included in Copy Apps Script.
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.30 (Fix Repeat OTP Copy on App Open)" \
+            --title "CloudGST iPad / iPhone v6.3.31 (W ROV Filter + Turbo OTP)" \
             --notes-file notes_ios.md
