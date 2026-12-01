@@ -23,7 +23,7 @@ struct DraftFormView: View {
                 HStack {
                     TextField("TRN (15-digit)", text: $draft.trn)
                         .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
+                        .disableAutocorrection(true)
                     if !draft.trn.isEmpty {
                         Button("Copy") { UIPasteboard.general.string = draft.trn }
                             .buttonStyle(.bordered)
@@ -33,10 +33,10 @@ struct DraftFormView: View {
                 HStack {
                     TextField("ARN (after submission)", text: $draft.arn)
                         .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
+                        .disableAutocorrection(true)
                     TextField("GSTIN (when approved)", text: $draft.gstin)
                         .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
+                        .disableAutocorrection(true)
                 }
 
                 Menu {
@@ -80,7 +80,7 @@ struct DraftFormView: View {
                 HStack {
                     TextField("PAN (e.g. ABCDE1234F)", text: $draft.pan)
                         .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
+                        .disableAutocorrection(true)
                         .onChange(of: draft.pan) { v in
                             let clean = v.uppercased().filter { $0.isLetter || $0.isNumber }
                             if clean != v { draft.pan = String(clean.prefix(10)) }
@@ -94,7 +94,7 @@ struct DraftFormView: View {
                 TextField("Email Address (GST OTP Email)", text: $draft.email)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .disableAutocorrection(true)
 
                 TextField("Mobile Number (10-digit)", text: $draft.mobile)
                     .keyboardType(.numberPad)
@@ -265,7 +265,7 @@ struct DraftFormView: View {
                 ForEach(draft.hsnCodes) { item in
                     HStack {
                         Text(item.code)
-                            .font(.subheadline.monospaced().weight(.bold))
+                            .font(.system(.subheadline, design: .monospaced).weight(.bold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Color.blue.opacity(0.12))
