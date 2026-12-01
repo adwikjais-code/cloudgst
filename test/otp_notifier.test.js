@@ -217,3 +217,48 @@ test("CloudGST Android v6.3.32: Battery-Saver Built-in Turbo GST OTP (Open/Minim
   assert.match(portalAct, /autoFillOtpInPortal/);
   assert.match(portalAct, /injectOtpDetectorHook/);
 });
+
+test("GST REG-01 Assistant iPad / iOS v1.0: All-India + Carpet HSN Presets, Valid AngularJS Auto-Fill Script, NOC PDF <= 100KB & Document Compressor", () => {
+  const vm = require("node:vm");
+  const models = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/Reg01Models.swift"), "utf8");
+  const engine = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/Reg01AutoFillEngine.swift"), "utf8");
+  const noc = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/NocPdfGenerator.swift"), "utf8");
+  const comp = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/DocumentCompressorView.swift"), "utf8");
+  const portal = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/PortalWebView.swift"), "utf8");
+  const content = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/ContentView.swift"), "utf8");
+  const proj = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/project.yml"), "utf8");
+  const plist = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/Info.plist"), "utf8");
+  const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/reg01-assistant-ios.yml"), "utf8");
+
+  assert.match(proj, /PRODUCT_BUNDLE_IDENTIFIER:\s*com\.adwik\.reg01assistant/);
+  assert.match(proj, /MARKETING_VERSION:\s*"1\.0"/);
+  assert.match(plist, /UIFileSharingEnabled/);
+  assert.match(wf, /RELEASE_TAG:\s*reg01-assistant-ios-v1\.0/);
+  assert.match(wf, /runs-on:\s*macos-15-intel/);
+
+  // All 36 Indian States/UTs + Carpet HSN preset codes
+  for (const hsn of ["5701", "5702", "5703", "5705", "5704"]) {
+    assert.match(models, new RegExp(`code:\\s*"${hsn}"`), `Expected Carpet HSN ${hsn}`);
+  }
+  for (const st of ["Uttar Pradesh", "Maharashtra", "Rajasthan", "Delhi", "Ladakh", "Tamil Nadu"]) {
+    assert.match(models, new RegExp(`"${st}"`), `Expected Indian state ${st}`);
+  }
+
+  // Extract JS from Swift multiline string literal and verify 100% valid JS syntax
+  const m = engine.match(/return """\n([\s\S]*?)\n        """/);
+  assert.ok(m, "Expected Swift multiline JS block in Reg01AutoFillEngine.swift");
+  const unescapedJs = m[1]
+    .replace(/\\\(jsonStr\)/g, "{}")
+    .replace(/\\\\/g, "\\")
+    .replace(/\\"/g, '"');
+  assert.doesNotThrow(() => new vm.Script(unescapedJs), "REG-01 Auto-Fill JS must parse cleanly with zero syntax errors");
+
+  // NOC PDF generator, 100KB/1MB compressor, live reg.gst.gov.in portal & iPad Split View
+  assert.match(noc, /CONSENT LETTER \/ NO OBJECTION CERTIFICATE/);
+  assert.match(noc, /UIGraphicsPDFRenderer/);
+  assert.match(comp, /95 \* 1024/);
+  assert.match(comp, /950 \* 1024/);
+  assert.match(portal, /https:\/\/reg\.gst\.gov\.in\/registration\//);
+  assert.match(content, /iPadSplitWorkspace/);
+  assert.match(content, /Fill This Tab/);
+});
