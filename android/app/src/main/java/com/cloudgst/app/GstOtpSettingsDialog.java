@@ -149,6 +149,20 @@ public final class GstOtpSettingsDialog {
         checkBtn.setOnClickListener(v -> onCheckNowTapped());
         btnRow.addView(checkBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
         statusCard.addView(btnRow, btnRowLp);
+
+        TextView batteryNote = new TextView(activity);
+        batteryNote.setText("🔋 Battery-Saver Active: OTP listener sirf tabhi chalta hai jab CloudGST open ya minimize ho. App close karte hi (ya screen lock ke 1 min baad) apne aap band ho jata hai.");
+        batteryNote.setTextSize(11f);
+        batteryNote.setTextColor(Color.parseColor("#047857"));
+        batteryNote.setPadding(dp(8), dp(6), dp(8), dp(6));
+        GradientDrawable bnBg = new GradientDrawable();
+        bnBg.setCornerRadius(dp(8));
+        bnBg.setColor(Color.parseColor("#ecfdf5"));
+        batteryNote.setBackground(bnBg);
+        LinearLayout.LayoutParams bnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bnLp.topMargin = dp(10);
+        statusCard.addView(batteryNote, bnLp);
         root.addView(statusCard, cardLp());
 
         // ---- Gmail Credentials Card ----

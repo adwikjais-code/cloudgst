@@ -143,7 +143,7 @@ test("CloudGST iPad / iOS v6.3.31: Turbo Speed GST OTP Engine + No Repeat Old OT
   assert.match(appDel, /GstOtpNotificationCenter\.shared\.registerBackgroundRefresh\(\)/);
 });
 
-test("CloudGST Android v6.3.31: Built-in Turbo GST OTP Engine, Keystore AES-GCM, Foreground Service, Portal Auto-Fill & No Repeat Old OTP", () => {
+test("CloudGST Android v6.3.32: Battery-Saver Built-in Turbo GST OTP (Open/Minimized Only, 0% When Closed, 14-min Minimized IDLE, Screen-Off Auto-Pause)", () => {
   const engine = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/GstOtpEngine.java"), "utf8");
   const svc = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/GstOtpService.java"), "utf8");
   const rx = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/cloudgst/app/GstOtpCopyReceiver.java"), "utf8");
@@ -154,36 +154,49 @@ test("CloudGST Android v6.3.31: Built-in Turbo GST OTP Engine, Keystore AES-GCM,
   const gradle = fs.readFileSync(path.join(ROOT, "android/app/build.gradle"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/android.yml"), "utf8");
 
-  assert.match(gradle, /versionCode\s+119/);
-  assert.match(gradle, /versionName\s+'6\.3\.31'/);
-  assert.match(wf, /RELEASE_TAG:\s*android-v6\.3\.31/);
+  assert.match(gradle, /versionCode\s+120/);
+  assert.match(gradle, /versionName\s+'6\.3\.32'/);
+  assert.match(wf, /RELEASE_TAG:\s*android-v6\.3\.32/);
 
-  // Manifest: Android 13+ notifications + Android 14/15 specialUse FGS + Copy Receiver
+  // Manifest: Android 13+ notifications + Android 14/15 specialUse FGS + stopWithTask="true" + Copy Receiver
   assert.match(manifest, /POST_NOTIFICATIONS/);
   assert.match(manifest, /FOREGROUND_SERVICE_SPECIAL_USE/);
   assert.match(manifest, /android:name="\.GstOtpService"/);
+  assert.match(manifest, /android:stopWithTask="true"/);
   assert.match(manifest, /android:name="\.GstOtpCopyReceiver"/);
 
-  // Engine: Keystore AES-256-GCM, Turbo Burst, Single-Packet 8KB fetch, wakeAndCheckNewMail, 10-min freshness, isNew-only dispatch
+  // Engine: Keystore AES-256-GCM, Adaptive IDLE (4m FG / 14m Minimized / 1.5s Turbo), Screen-Off Pause, App-Exit Stop, 10-min freshness, isNew-only dispatch
   assert.match(engine, /AndroidKeyStore/);
   assert.match(engine, /AES\/GCM\/NoPadding/);
   assert.match(engine, /BODY\.PEEK\[\]<0\.8192>/);
+  assert.match(engine, /IDLE_WINDOW_FOREGROUND_MS\s*=\s*240_000L/);
+  assert.match(engine, /IDLE_WINDOW_MINIMIZED_MS\s*=\s*840_000L/);
+  assert.match(engine, /public void stopForAppExit\(\)/);
+  assert.match(engine, /public void pauseForScreenOff\(\)/);
+  assert.match(engine, /public void resumeFromScreenOn\(\)/);
   assert.match(engine, /public void triggerTurboBurst\(int seconds\)/);
   assert.match(engine, /public void wakeAndCheckNewMail\(\)/);
   assert.match(engine, /OTP_FRESHNESS_MS\s*=\s*10L \* 60L \* 1000L/);
   assert.match(engine, /if \(isNew\)/);
   assert.doesNotMatch(engine, /if \(isNew \|\| manual\)/);
 
-  // Service + Copy Receiver + Settings Dialog
+  // Service: START_NOT_STICKY (never resurrects after close), onTaskRemoved -> stopForAppExit, ACTION_SCREEN_OFF/ON receiver
   assert.match(svc, /FOREGROUND_SERVICE_TYPE_SPECIAL_USE/);
+  assert.match(svc, /return START_NOT_STICKY;/);
+  assert.doesNotMatch(svc, /return START_STICKY;/);
+  assert.match(svc, /public void onTaskRemoved\(Intent rootIntent\)/);
+  assert.match(svc, /Intent\.ACTION_SCREEN_OFF/);
+  assert.match(svc, /Intent\.ACTION_SCREEN_ON/);
   assert.match(svc, /public void onTimeout\(int startId\)/);
   assert.match(rx, /copyToClipboard/);
   assert.match(dlg, /Auto-fill OTP in GST Portal/);
+  assert.match(dlg, /Battery-Saver Active/);
   assert.match(dlg, /onFillOtpInPortal/);
 
-  // MainActivity floating pill + silent foreground resume sync; PortalLoginActivity EVC hook + auto-fill banner
+  // MainActivity: floating pill + silent resume + stopForAppExit on Back exit; PortalLoginActivity: EVC hook + auto-fill banner
   assert.match(mainAct, /addFloatingOtpPill\(\)/);
   assert.match(mainAct, /wakeAndCheckNewMail\(\)/);
+  assert.match(mainAct, /stopForAppExit\(\)/);
   assert.match(portalAct, /CloudGSTPortalOtp/);
   assert.match(portalAct, /triggerTurboBurst\(25\)/);
   assert.match(portalAct, /autoFillOtpInPortal/);

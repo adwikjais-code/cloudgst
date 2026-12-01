@@ -923,6 +923,7 @@ public final class GstOtpEngine {
         private final AtomicLong sessionGen = new AtomicLong(0);
         private final AtomicInteger tagCounter = new AtomicInteger(0);
         private volatile boolean running = false;
+        private volatile boolean pausedForScreenOff = false;
         private volatile ImapSocket activeSocket = null;
         private boolean inIdle = false;
         private boolean idleDoneSent = false;
@@ -930,6 +931,10 @@ public final class GstOtpEngine {
         private boolean silentSyncPending = false;
         private final List<CheckCallback> manualCallbacks = new ArrayList<>();
         private long turboBurstUntilMs = 0L;
+
+        private static final long IDLE_WINDOW_TURBO_MS = 1_500L;
+        private static final long IDLE_WINDOW_FOREGROUND_MS = 240_000L; // 4 min while CloudGST is open
+        private static final long IDLE_WINDOW_MINIMIZED_MS = 840_000L;  // 14 min while minimized (33x fewer radio wakeups!)
 
         private ImapMonitor(Context ctx) {
             this.appCtx = ctx.getApplicationContext();
@@ -1008,6 +1013,7 @@ public final class GstOtpEngine {
             synchronized (stateLock) {
                 myGen = sessionGen.incrementAndGet();
                 running = true;
+                pausedForScreenOff = false;
                 oldSock = activeSocket;
                 activeSocket = null;
                 inIdle = false;
@@ -1030,6 +1036,7 @@ public final class GstOtpEngine {
             synchronized (stateLock) {
                 sessionGen.incrementAndGet();
                 running = false;
+                pausedForScreenOff = false;
                 sock = activeSocket;
                 activeSocket = null;
                 inIdle = false;
@@ -1047,6 +1054,52 @@ public final class GstOtpEngine {
                 store.setServiceEnabled(false);
                 store.setStatus("Stopped");
                 try { GstOtpService.stopServiceSafe(appCtx); } catch (Throwable ignored) { }
+            }
+        }
+
+        /**
+         * Called when CloudGST is closed (Back-exit or swiped from Recents).
+         * Stops worker, socket, and foreground service completely (0% battery when closed),
+         * while preserving service_enabled=true so OTP auto-starts next time the user opens CloudGST.
+         */
+        public void stopForAppExit() {
+            stop(false);
+            store.setStatus("Stopped (App Closed)");
+            try { GstOtpService.stopServiceSafe(appCtx); } catch (Throwable ignored) { }
+        }
+
+        /**
+         * Battery saver: called after phone screen stays OFF for 60s while CloudGST is minimized.
+         * Closes the IMAP socket cleanly so zero radio/CPU drain happens while phone sleeps.
+         */
+        public void pauseForScreenOff() {
+            if (isAppForeground()) return;
+            if (!store.isServiceEnabled() || !running) return;
+            final ImapSocket sock;
+            synchronized (stateLock) {
+                if (!running) return;
+                sessionGen.incrementAndGet();
+                running = false;
+                pausedForScreenOff = true;
+                sock = activeSocket;
+                activeSocket = null;
+                inIdle = false;
+                idleDoneSent = false;
+            }
+            if (sock != null) {
+                new Thread(sock::close, "CloudGstOtpSleep").start();
+            }
+            store.setStatus("Paused (Screen Off · Battery Saver)");
+        }
+
+        /**
+         * Auto-resumes silently when screen turns back ON while CloudGST is still open/minimized.
+         */
+        public void resumeFromScreenOn() {
+            if (!store.isServiceEnabled() || !store.hasCredentials()) return;
+            if (pausedForScreenOff && !running) {
+                pausedForScreenOff = false;
+                start();
             }
         }
 
@@ -1084,6 +1137,7 @@ public final class GstOtpEngine {
             ImapSocket sockToWake = null;
             boolean isRun;
             synchronized (stateLock) {
+                pausedForScreenOff = false;
                 isRun = running;
                 if (isRun) {
                     silentSyncPending = true;
@@ -1247,7 +1301,9 @@ public final class GstOtpEngine {
                             burstActive = System.currentTimeMillis() < turboBurstUntilMs;
                         }
 
-                        long idleWindowMs = burstActive ? 1_500L : 25_000L;
+                        long idleWindowMs = burstActive
+                                ? IDLE_WINDOW_TURBO_MS
+                                : (isAppForeground() ? IDLE_WINDOW_FOREGROUND_MS : IDLE_WINDOW_MINIMIZED_MS);
                         boolean newMailSignaled = false;
                         long deadline = System.currentTimeMillis() + idleWindowMs;
 
@@ -1363,7 +1419,8 @@ public final class GstOtpEngine {
                     if (!isStillRunning(gen)) break;
                     store.setStatus("Reconnecting in " + backoffSec + "s...");
                     try { Thread.sleep(backoffSec * 1000L); } catch (InterruptedException ignored) { }
-                    backoffSec = Math.min(backoffSec * 2, 10);
+                    int maxBackoff = isAppForeground() ? 15 : 120;
+                    backoffSec = Math.min(backoffSec * 2, maxBackoff);
                 }
             }
         }
