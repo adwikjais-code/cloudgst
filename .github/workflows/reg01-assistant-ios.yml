@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: reg01-assistant-ios-v1.0
+  RELEASE_TAG: reg01-assistant-ios-v1.1
 
 jobs:
   build:
@@ -118,46 +118,46 @@ jobs:
               exit 65
             }
 
-      - name: Package GST-REG01-Assistant-v1.0.ipa & verify
+      - name: Package GST-REG01-Assistant-v1.1.ipa & verify
         run: |
           APP_PATH="reg01-assistant-ios/build/Build/Products/Release-iphoneos/GSTReg01Assistant.app"
           test -d "$APP_PATH"
-          rm -rf Payload GST-REG01-Assistant-v1.0.ipa
+          rm -rf Payload GST-REG01-Assistant-v1.1.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/GSTReg01Assistant.app
-          zip -r9 GST-REG01-Assistant-v1.0.ipa Payload
-          ls -lh GST-REG01-Assistant-v1.0.ipa
+          zip -r9 GST-REG01-Assistant-v1.1.ipa Payload
+          ls -lh GST-REG01-Assistant-v1.1.ipa
 
-      - name: Publish GitHub Release with GST-REG01-Assistant-v1.0.ipa
+      - name: Publish GitHub Release with GST-REG01-Assistant-v1.1.ipa
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test -f GST-REG01-Assistant-v1.0.ipa
+          test -f GST-REG01-Assistant-v1.1.ipa
           cat > notes_reg01.md <<'EOF'
-          ## GST REG-01 Assistant — iPad / iPhone App (v1.0 IPA — Etsy Carpet & All-India Fast Pre-Fill)
+          ## GST REG-01 Assistant — iPad / iPhone App (v1.1 IPA — Document-First OCR Smart Auto-Fill!)
 
-          ### iPad par SideStore se install kaise karein:
-          1. iPad par Safari me neeche **`GST-REG01-Assistant-v1.0.ipa`** download karein.
+          ### iPad par SideStore se install / update kaise karein:
+          1. iPad par Safari me neeche **`GST-REG01-Assistant-v1.1.ipa`** download karein.
           2. **`LocalDevVPN`** Connect karein.
-          3. **`SideStore`** → **My Apps** → **`+`** → Downloads se **`GST-REG01-Assistant-v1.0.ipa`** select karein!
+          3. **`SideStore`** → **My Apps** → **`+`** → Downloads se **`GST-REG01-Assistant-v1.1.ipa`** select karein (purane v1.0 par sidha update ho jayega, saare saved drafts safe rahenge!).
 
-          ### Isme Kya-Kya Hai (v1.0):
-          - ⚡ **iPad Side-by-Side Split View (Client Form + Live `reg.gst.gov.in` Portal):** Left me client details & presets, Right me live GST REG-01 Portal aur upar 1-tap **`⚡ Fill This Tab`** button!
-          - 🧶 **All-India + Etsy Carpet HSN Presets:** Sabhi 36 States/UTs selectable + 1-tap **Etsy Carpets & Rugs** preset (Proprietorship, Voluntary/E-Commerce, Export + Retail + Wholesale, aur Top 5 Carpet HSNs `5701`, `5702`, `5703`, `5705`, `5704` auto-search & select!).
-          - 📄 **1-Click NOC / Consent Letter PDF Generator (≤ 100 KB):** Owner Name, Proprietor, Trade Name, PAN, aur Full Address se 1 second me A4 Consent Letter PDF (~22 KB) ban jata hai — sidha GST Portal par upload ready!
-          - 🗜️ **Built-in GST Photo & Document Compressor (≤ 100 KB / ≤ 1 MB):** Passport Photo, Electricity Bill, NOC, ya Rent Agreement ko automatic GST Portal limit ke andar compress karke `On My iPad → GST REG-01 → REG01_Docs` me save kar deta hai.
-          - 📋 **Saved Client Drafts + TRN/ARN/GSTIN Tracker + JSON Backup:** Unlimited clients save, 1-tap Clone Preset, 1-tap Quick Copy pills (PAN, Email, Mobile, TRN, PIN), aur JSON Export/Import (aage CloudGST me migrate karne ke liye ready!).
+          ### Naya v1.1 Upgrade — Document Upload Se Automatic Pre-Fill!
+          - 🪪 **PAN Card Upload (Camera / Photo / e-PAN PDF):** Offline Apple Vision OCR automatic padh kar **PAN No, Legal Name, Promoter First/Middle/Last Name, Father's Name, DOB, aur Gender** khud bhar deta hai!
+          - 🆔 **Aadhaar Card Upload (Front / Back / e-Aadhaar PDF):** Automatic **Gender, DOB, Father/Husband Name, Full Address (House No., Locality, Road, City, District, State, 6-digit PIN), aur Mobile** pre-fill kar deta hai!
+          - ⚡ **Electricity Bill / Property Proof Upload:** Automatic **Property Owner Name (NOC ke liye)** + **PPOB Business Address** nikal kar pre-fill karta hai aur saath me **≤ 100 KB GST-ready PDF** bhi `REG01_Docs` me save kar deta hai!
+          - 🤳 **Passport Photo Upload:** Automatic **≤ 100 KB JPEG** compress karke save kar deta hai!
+          - ✅ **Step 2 · Bachi Hui Details Only:** Jo fields documents se nahi mili (jaise Trade Name, Email, Mobile) sirf wahi inline dikhti hain — 10 second me complete karke sidha **`⚡ Fill Live GST Portal`** dabaiye!
           EOF
           {
             echo '```'
-            shasum -a 256 GST-REG01-Assistant-v1.0.ipa
-            ls -lh GST-REG01-Assistant-v1.0.ipa
+            shasum -a 256 GST-REG01-Assistant-v1.1.ipa
+            ls -lh GST-REG01-Assistant-v1.1.ipa
             echo '```'
           } >> notes_reg01.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" \
-            "GST-REG01-Assistant-v1.0.ipa" \
+            "GST-REG01-Assistant-v1.1.ipa" \
             --target "$GITHUB_SHA" \
-            --title "GST REG-01 Assistant iPad / iPhone v1.0 (IPA)" \
+            --title "GST REG-01 Assistant iPad / iPhone v1.1 (Document-First OCR Auto-Fill)" \
             --notes-file notes_reg01.md
