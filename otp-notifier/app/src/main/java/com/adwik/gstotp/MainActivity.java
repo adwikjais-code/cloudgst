@@ -8,11 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.PowerManager;
-import android.provider.Settings;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.Button;
@@ -49,7 +46,6 @@ public class MainActivity extends AppCompatActivity {
     private View viewStatusDot;
     private Button btnToggleService;
     private Button btnToggleSettings;
-    private Button btnBattery;
     private LinearLayout layoutSettingsBody;
     private EditText etEmail;
     private EditText etAppPassword;
@@ -89,7 +85,6 @@ public class MainActivity extends AppCompatActivity {
         viewStatusDot = findViewById(R.id.viewStatusDot);
         btnToggleService = findViewById(R.id.btnToggleService);
         btnToggleSettings = findViewById(R.id.btnToggleSettings);
-        btnBattery = findViewById(R.id.btnBattery);
         layoutSettingsBody = findViewById(R.id.layoutSettingsBody);
         etEmail = findViewById(R.id.etEmail);
         etAppPassword = findViewById(R.id.etAppPassword);
@@ -150,8 +145,6 @@ public class MainActivity extends AppCompatActivity {
             refreshUi();
         });
 
-        btnBattery.setOnClickListener(v -> requestBatteryExemption());
-
         requestNotificationPermissionIfNeeded();
         refreshUi();
     }
@@ -200,28 +193,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void requestBatteryExemption() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                i.setData(Uri.parse("package:" + getPackageName()));
-                startActivity(i);
-            } catch (Exception e) {
-                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-            }
-        }
-    }
-
-    private void updateBatteryButtonVisibility() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            boolean ignoring = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
-            btnBattery.setVisibility(ignoring ? View.GONE : View.VISIBLE);
-        } else {
-            btnBattery.setVisibility(View.GONE);
-        }
-    }
-
     private void refreshUi() {
         String status = store.getStatus();
         boolean active = store.isServiceEnabled();
@@ -241,7 +212,6 @@ public class MainActivity extends AppCompatActivity {
         }
         viewStatusDot.getBackground().setTint(dotColor);
 
-        updateBatteryButtonVisibility();
         renderOtpList();
     }
 
@@ -313,5 +283,20 @@ public class MainActivity extends AppCompatActivity {
             unregisterReceiver(updateReceiver);
         } catch (Exception ignored) {
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) {
+            // User exited GST OTP Notifier -> stop scanning & foreground service cleanly (0% battery when closed)
+            try {
+                Intent exit = new Intent(this, ImapMonitorService.class);
+                exit.setAction(ImapMonitorService.ACTION_APP_EXIT);
+                startService(exit);
+            } catch (Exception ignored) {
+                try { stopService(new Intent(this, ImapMonitorService.class)); } catch (Exception ignored2) { }
+            }
+        }
+        super.onDestroy();
     }
 }

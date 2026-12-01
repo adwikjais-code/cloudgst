@@ -69,7 +69,7 @@ public final class NotificationHelper {
 
         return new NotificationCompat.Builder(context, CHANNEL_SERVICE)
                 .setSmallIcon(R.drawable.ic_otp_notif)
-                .setContentTitle("GST OTP Monitor Active")
+                .setContentTitle("GST OTP Monitor (Battery Saver)")
                 .setContentText(statusText)
                 .setOngoing(true)
                 .setSilent(true)

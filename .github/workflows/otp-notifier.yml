@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: otp-notifier-v1.4
+  RELEASE_TAG: otp-notifier-v1.5
 
 jobs:
   build:
@@ -40,40 +40,39 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p release-apk
-          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.4.apk
+          cp otp-notifier/app/build/outputs/apk/debug/app-debug.apk release-apk/GST-OTP-Notifier-v1.5.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GST-OTP-Notifier-v1.4-APK
-          path: release-apk/GST-OTP-Notifier-v1.4.apk
+          name: GST-OTP-Notifier-v1.5-APK
+          path: release-apk/GST-OTP-Notifier-v1.5.apk
           retention-days: 90
 
-      - name: Publish GitHub Release with GST-OTP-Notifier-v1.4.apk
+      - name: Publish GitHub Release with GST-OTP-Notifier-v1.5.apk
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          test -f release-apk/GST-OTP-Notifier-v1.4.apk
+          test -f release-apk/GST-OTP-Notifier-v1.5.apk
           cat > notes_otp.md <<'EOF'
-          ## GST OTP Notifier Android App (v1.4 — Stability, Security & Parser Bug Fixes)
+          ## GST OTP Notifier Android App (v1.5 — Battery-Saver Mode: Open/Minimized Only)
 
-          - Direct installable APK: **`GST-OTP-Notifier-v1.4.apk`**
-          - **Android 15 FGS Reliability:** Uses `specialUse` foreground service + `onTimeout()` handler + safe `BootReceiver` so the monitor does not hit Android 15's 6-hour `dataSync` crash or boot-restart block.
-          - **Zero Duplicate IMAP Connections:** Monotonic session generation eliminates overlapping worker threads on restart/re-sync, and broken sockets reconnect immediately instead of hanging silently.
-          - **Honest Auto-Copy on Android 10–15:** Notification shows `"Auto-copied"` only when clipboard write actually succeeded (otherwise `"Tap Copy to use"` via 1-tap Copy trampoline).
-          - **Android Keystore AES-256-GCM Encryption:** Gmail App Password is now encrypted at rest (auto-migrates existing v1.3 credentials seamlessly).
-          - **Smarter GST OTP Parser:** Scans all regex matches (no early false-positive skip), supports all-uppercase hex EVC OTPs (e.g. `FADEBC`), and filters generic greeting lines out of client names.
+          - Direct installable APK: **`GST-OTP-Notifier-v1.5.apk`**
+          - 🔋 **Open / Minimized Only (0% Battery When Closed):** Removed boot auto-start (`BootReceiver`), `WAKE_LOCK`, and `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. Added `android:stopWithTask="true"`, `START_NOT_STICKY`, `onTaskRemoved()`, and Back-exit `ACTION_APP_EXIT` so closing or swiping the app out of Recents immediately stops scanning (and auto-resumes next time you open the app!).
+          - 🌙 **Auto-Pause on Screen Lock (60s grace):** When minimized and the phone screen is locked for 1 minute, the IMAP socket pauses cleanly (0% overnight drain) and silently resumes on unlock.
+          - ⚡ **105× Fewer Radio Wakeups:** Replaced aggressive 8-second NOOP keepalive with adaptive IMAP IDLE keepalive (**4 min** foreground / **14 min** minimized) — Gmail still pushes new GST OTPs in **~1 second** via IMAP IDLE!
+          - 🔇 **No Repeat Old OTPs:** Strict 10-minute freshness cutoff + `isNew`-only alerts so reopening the app never re-notifies old OTPs.
           EOF
           {
             echo '```'
-            sha256sum release-apk/GST-OTP-Notifier-v1.4.apk
-            ls -lh release-apk/GST-OTP-Notifier-v1.4.apk
+            sha256sum release-apk/GST-OTP-Notifier-v1.5.apk
+            ls -lh release-apk/GST-OTP-Notifier-v1.5.apk
             echo '```'
           } >> notes_otp.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" \
-            "release-apk/GST-OTP-Notifier-v1.4.apk" \
+            "release-apk/GST-OTP-Notifier-v1.5.apk" \
             --target "$GITHUB_SHA" \
-            --title "GST OTP Notifier Android v1.4 (Android 15 Fix + Encrypted Storage + Parser Fix)" \
+            --title "GST OTP Notifier Android v1.5 (Battery-Saver Open/Minimized Only)" \
             --notes-file notes_otp.md
