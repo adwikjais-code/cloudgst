@@ -76,7 +76,7 @@ enum GstDocumentCompressor {
             .replacingOccurrences(of: "[^A-Za-z0-9]+", with: "_", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
         let tag = preset == .photo100KB ? "Photo" : (preset == .rent1MB ? "RentProof" : "Doc100KB")
-        let stamp = Int(Date().timeIntervalSince1970 % 10000)
+        let stamp = Int(Date().timeIntervalSince1970) % 10000
 
         let outURL: URL
         let finalData: Data
