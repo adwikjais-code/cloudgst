@@ -254,6 +254,9 @@ test("GST REG-01 Assistant iPad / iOS v1.0: All-India + Carpet HSN Presets, Vali
   assert.doesNotThrow(() => new vm.Script(unescapedJs), "REG-01 Auto-Fill JS must parse cleanly with zero syntax errors");
 
   // NOC PDF generator, 100KB/1MB compressor, live reg.gst.gov.in portal & iPad Split View
+  const form = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/DraftFormView.swift"), "utf8");
+  assert.doesNotMatch(form, /\.autocorrectionDisabled\(/);
+  assert.match(form, /\.disableAutocorrection\(true\)/);
   assert.match(noc, /CONSENT LETTER \/ NO OBJECTION CERTIFICATE/);
   assert.match(noc, /UIGraphicsPDFRenderer/);
   assert.match(comp, /95 \* 1024/);
