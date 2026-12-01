@@ -4,28 +4,13 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-import androidx.core.content.ContextCompat;
-
+/**
+ * Disabled in v1.5 (Battery-Saver Mode): GST OTP Notifier only runs while the app
+ * is open or minimized, never auto-starting on boot to keep battery drain at 0%.
+ */
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null) return;
-        String action = intent.getAction();
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
-                && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
-            return;
-        }
-        OtpStore store = new OtpStore(context);
-        if (store.isServiceEnabled() && !store.getEmail().isEmpty() && !store.getAppPassword().isEmpty()) {
-            try {
-                Intent svc = new Intent(context, ImapMonitorService.class);
-                svc.setAction(ImapMonitorService.ACTION_START);
-                ContextCompat.startForegroundService(context, svc);
-            } catch (Exception e) {
-                // On strict OEM / Android 15 boot restrictions, avoid crashing;
-                // service will resume immediately when the user opens the app.
-                store.setStatus("Tap Start to resume after reboot");
-            }
-        }
+        // Intentionally a no-op — scanning starts only when the user opens the app.
     }
 }

@@ -7,24 +7,39 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 
-test("GST OTP Notifier Android v1.4: Android 15 FGS safety, Keystore encryption, sessionGen lock, honest auto-copy & parser fixes", () => {
+test("GST OTP Notifier Android v1.5: Battery-Saver Open/Minimized Only (No Boot Auto-Start, START_NOT_STICKY, stopWithTask, Screen-Off Auto-Pause, 14-min Minimized IDLE)", () => {
   const manifest = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/AndroidManifest.xml"), "utf8");
   const gradle = fs.readFileSync(path.join(ROOT, "otp-notifier/app/build.gradle"), "utf8");
   const svc = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/ImapMonitorService.java"), "utf8");
   const store = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/OtpStore.java"), "utf8");
   const parser = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/GstOtpParser.java"), "utf8");
-  const boot = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/BootReceiver.java"), "utf8");
   const notif = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/NotificationHelper.java"), "utf8");
   const main = fs.readFileSync(path.join(ROOT, "otp-notifier/app/src/main/java/com/adwik/gstotp/MainActivity.java"), "utf8");
 
-  assert.match(gradle, /versionCode\s+5/);
-  assert.match(gradle, /versionName\s+"1\.4"/);
+  assert.match(gradle, /versionCode\s+6/);
+  assert.match(gradle, /versionName\s+"1\.5"/);
   assert.match(manifest, /FOREGROUND_SERVICE_SPECIAL_USE/);
   assert.match(manifest, /PROPERTY_SPECIAL_USE_FGS_SUBTYPE/);
+  assert.match(manifest, /android:stopWithTask="true"/);
+  assert.doesNotMatch(manifest, /RECEIVE_BOOT_COMPLETED/);
+  assert.doesNotMatch(manifest, /REQUEST_IGNORE_BATTERY_OPTIMIZATIONS/);
+  assert.doesNotMatch(manifest, /WAKE_LOCK/);
+  assert.doesNotMatch(manifest, /BootReceiver/);
 
-  // Android 15 FGS timeout + specialUse + sessionGen zombie-thread guard + honest auto-copy + socket error propagation
+  // Battery-saver lifecycle: START_NOT_STICKY, onTaskRemoved, ACTION_APP_EXIT, Screen-Off auto-pause, 4m/14m keepalive, no wake lock, 10-min freshness, isNew-only
   assert.match(svc, /FOREGROUND_SERVICE_TYPE_SPECIAL_USE/);
   assert.match(svc, /public void onTimeout\(int startId, int fgsType\)/);
+  assert.match(svc, /public void onTaskRemoved\(Intent rootIntent\)/);
+  assert.match(svc, /ACTION_APP_EXIT/);
+  assert.doesNotMatch(svc, /return START_STICKY;/);
+  assert.match(svc, /KEEPALIVE_FOREGROUND_SECONDS\s*=\s*240L/);
+  assert.match(svc, /KEEPALIVE_MINIMIZED_SECONDS\s*=\s*840L/);
+  assert.match(svc, /Intent\.ACTION_SCREEN_OFF/);
+  assert.match(svc, /Intent\.ACTION_SCREEN_ON/);
+  assert.match(svc, /OTP_FRESHNESS_MS\s*=\s*10L \* 60_000L/);
+  assert.doesNotMatch(svc, /PARTIAL_WAKE_LOCK/);
+  assert.match(svc, /if \(isNew\)/);
+  assert.doesNotMatch(svc, /if \(isNew \|\| manualCheck\)/);
   assert.match(svc, /sessionGen\.incrementAndGet\(\)/);
   assert.match(svc, /!MainActivity\.isForeground\(\)/);
   assert.match(svc, /scanRecentMessages\(IMAPFolder inbox, boolean manualCheck\)\s+throws Exception/);
@@ -40,11 +55,11 @@ test("GST OTP Notifier Android v1.4: Android 15 FGS safety, Keystore encryption,
   assert.match(parser, /isAllUppercaseHexLetters/);
   assert.match(parser, /startsWith\("thank you"\)/);
 
-  // BootReceiver try/catch + action allowlist, NotificationHelper getForegroundService, clean MainActivity
-  assert.match(boot, /ACTION_BOOT_COMPLETED/);
-  assert.match(boot, /catch\s*\(Exception/);
+  // NotificationHelper & MainActivity clean Back-exit shutdown + no battery exemption nag
   assert.match(notif, /getForegroundService/);
   assert.doesNotMatch(main, /btnNotifAccess/);
+  assert.doesNotMatch(main, /requestBatteryExemption/);
+  assert.match(main, /ACTION_APP_EXIT/);
   assert.match(main, /public static boolean isForeground\(\)/);
 });
 
