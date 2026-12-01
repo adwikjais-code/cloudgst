@@ -265,3 +265,51 @@ test("GST REG-01 Assistant iPad / iOS v1.0: All-India + Carpet HSN Presets, Vali
   assert.match(content, /iPadSplitWorkspace/);
   assert.match(content, /Fill This Tab/);
 });
+
+test("Ocan Scanner iPad / iOS v1.0: Native Scanner, Signature Studio, Add Text & Stamps, ID Card 2-in-1, Offline OCR, Drive Sync ('ocan scaner' PDF+JSON) & iOS 15 clean", () => {
+  const vm = require("node:vm");
+  const base = path.join(ROOT, "ocan-scanner-ios");
+  const proj = fs.readFileSync(path.join(base, "project.yml"), "utf8");
+  const plist = fs.readFileSync(path.join(base, "OcanScanner/Info.plist"), "utf8");
+  const gs = fs.readFileSync(path.join(base, "OcanScanner/OCAN_SCANNER_DriveSync.gs"), "utf8");
+  const models = fs.readFileSync(path.join(base, "OcanScanner/OcanModels.swift"), "utf8");
+  const engine = fs.readFileSync(path.join(base, "OcanScanner/ImageFilterEngine.swift"), "utf8");
+  const sync = fs.readFileSync(path.join(base, "OcanScanner/DriveSyncManager.swift"), "utf8");
+  const sig = fs.readFileSync(path.join(base, "OcanScanner/SignatureStudioView.swift"), "utf8");
+  const editor = fs.readFileSync(path.join(base, "OcanScanner/PageEditorView.swift"), "utf8");
+  const detail = fs.readFileSync(path.join(base, "OcanScanner/DocumentDetailView.swift"), "utf8");
+  const content = fs.readFileSync(path.join(base, "OcanScanner/ContentView.swift"), "utf8");
+  const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/ocan-scanner-ios.yml"), "utf8");
+
+  assert.match(proj, /PRODUCT_BUNDLE_IDENTIFIER:\s*com\.adwik\.ocanscanner/);
+  assert.match(proj, /MARKETING_VERSION:\s*"1\.0"/);
+  assert.match(plist, /NSCameraUsageDescription/);
+  assert.match(plist, /UIFileSharingEnabled/);
+  assert.match(wf, /RELEASE_TAG:\s*ocan-scanner-ios-v1\.0/);
+  assert.match(wf, /runs-on:\s*macos-15-intel/);
+
+  // Apps Script syntax + exact Google Drive folder name "ocan scaner" & JSON + PDF uploadBoth
+  assert.doesNotThrow(() => new vm.Script(gs), "OCAN_SCANNER_DriveSync.gs must be valid JavaScript");
+  assert.match(gs, /var FOLDER_NAME = "ocan scaner"/);
+  assert.match(gs, /var JSON_FILE_NAME = "ocan_scanner_data\.json"/);
+  assert.match(gs, /action === "uploadBoth"/);
+
+  // Core features: Signature drawing + photo extraction, Custom Text + Stamps, ID Card 2-in-1, Vision OCR, Drive Sync
+  assert.match(models, /ocan_scanner_data\.json/);
+  assert.match(engine, /extractTransparentSignature/);
+  assert.match(engine, /composeIdCardPage/);
+  assert.match(engine, /VNRecognizeTextRequest/);
+  assert.match(engine, /renderCompositePage/);
+  assert.match(sig, /SignatureStudioView/);
+  assert.match(editor, /DraggableSignatureOverlay/);
+  assert.match(editor, /DraggableTextOverlay/);
+  assert.match(editor, /Self Attested/);
+  assert.match(detail, /Save to Drive \(ocan scaner\)/);
+  assert.match(sync, /uploadBoth/);
+  assert.match(content, /IdCardComposerSheet/);
+
+  // iOS 15 compatibility guard across all Swift files
+  for (const src of [models, engine, sync, sig, editor, detail, content]) {
+    assert.doesNotMatch(src, /\.autocorrectionDisabled\(/);
+  }
+});
