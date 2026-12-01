@@ -4,21 +4,39 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 import androidx.core.app.NotificationCompat;
 
 /**
- * Lightweight Foreground Service that keeps CloudGST's Turbo GST OTP IMAP listener
- * alive even when the user switches to another app or locks the screen.
+ * Battery-friendly Foreground Service for CloudGST's built-in Turbo GST OTP listener.
+ * Runs ONLY while CloudGST is open or minimized (alive in Recents):
+ *  - START_NOT_STICKY + android:stopWithTask="true" + onTaskRemoved() guarantees
+ *    0% battery usage the instant the user closes or swipes CloudGST from Recents.
+ *  - Dynamic ACTION_SCREEN_OFF / ACTION_SCREEN_ON receiver pauses the IMAP socket
+ *    60s after the screen locks while minimized, and silently resumes on unlock.
  */
 public class GstOtpService extends Service {
 
     private static volatile boolean serviceRunning = false;
+    private static final long SCREEN_OFF_GRACE_MS = 60_000L;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable screenOffPauseRunnable = () -> {
+        if (!GstOtpEngine.isAppForeground()) {
+            GstOtpEngine.ImapMonitor.get(this).pauseForScreenOff();
+        }
+    };
+
+    private BroadcastReceiver screenReceiver = null;
 
     public static void startServiceSafe(Context ctx) {
         try {
@@ -56,16 +74,54 @@ public class GstOtpService extends Service {
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getActivity(ctx, 9102, openIntent, flags);
 
-        String sub = (statusText == null || statusText.isEmpty()) ? "Turbo GST OTP Listener Active" : statusText;
+        String sub = (statusText == null || statusText.isEmpty())
+                ? "Active while open/minimized · Stops on close"
+                : statusText;
         return new NotificationCompat.Builder(ctx, GstOtpEngine.CHANNEL_OTP_STATUS)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("CloudGST · GST OTP Active")
+                .setContentTitle("CloudGST · GST OTP (Battery Saver)")
                 .setContentText(sub)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOngoing(true)
                 .setSilent(true)
                 .setContentIntent(pi)
                 .build();
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        registerScreenReceiver();
+    }
+
+    private void registerScreenReceiver() {
+        if (screenReceiver != null) return;
+        screenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || intent.getAction() == null) return;
+                String action = intent.getAction();
+                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                    handler.removeCallbacks(screenOffPauseRunnable);
+                    handler.postDelayed(screenOffPauseRunnable, SCREEN_OFF_GRACE_MS);
+                } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                    handler.removeCallbacks(screenOffPauseRunnable);
+                    GstOtpEngine.ImapMonitor.get(GstOtpService.this).resumeFromScreenOn();
+                }
+            }
+        };
+        try {
+            IntentFilter f = new IntentFilter();
+            f.addAction(Intent.ACTION_SCREEN_OFF);
+            f.addAction(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenReceiver, f);
+            }
+        } catch (Throwable ignored) {
+            screenReceiver = null;
+        }
     }
 
     @Override
@@ -84,18 +140,36 @@ public class GstOtpService extends Service {
             return START_NOT_STICKY;
         }
         GstOtpEngine.ImapMonitor.get(this).startIfEnabled();
-        return START_STICKY;
+        // START_NOT_STICKY: NEVER resurrect in the background after the app is closed!
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // User swiped CloudGST out of Recents -> shut down OTP listener immediately (0% battery when closed)
+        handler.removeCallbacksAndMessages(null);
+        serviceRunning = false;
+        GstOtpEngine.ImapMonitor.get(this).stopForAppExit();
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
     public void onTimeout(int startId) {
+        handler.removeCallbacksAndMessages(null);
         serviceRunning = false;
+        GstOtpEngine.ImapMonitor.get(this).stopForAppExit();
         stopSelf();
     }
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
         serviceRunning = false;
+        if (screenReceiver != null) {
+            try { unregisterReceiver(screenReceiver); } catch (Throwable ignored) { }
+            screenReceiver = null;
+        }
         super.onDestroy();
     }
 

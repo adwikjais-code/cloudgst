@@ -1129,6 +1129,10 @@ public class MainActivity extends FragmentActivity {
         try {
             GstOtpEngine.ImapMonitor.get(this).removeArrivalListener(otpArrivalListener);
             GstOtpEngine.ImapMonitor.get(this).removeStateListener(otpStateListener);
+            if (isFinishing()) {
+                // User exited CloudGST -> stop OTP listener & foreground service completely (0% battery when closed)
+                GstOtpEngine.ImapMonitor.get(this).stopForAppExit();
+            }
         } catch (Exception ignored) { }
         try {
             if (inputManager != null && inputDeviceListener != null) {
