@@ -218,10 +218,12 @@ test("CloudGST Android v6.3.32: Battery-Saver Built-in Turbo GST OTP (Open/Minim
   assert.match(portalAct, /injectOtpDetectorHook/);
 });
 
-test("GST REG-01 Assistant iPad / iOS v1.0: All-India + Carpet HSN Presets, Valid AngularJS Auto-Fill Script, NOC PDF <= 100KB & Document Compressor", () => {
+test("GST REG-01 Assistant iPad / iOS v1.1: Document-First OCR Auto-Fill (PAN/Aadhaar/Bill), Remaining Details Checklist, All-India + Carpet HSN Presets & NOC PDF", () => {
   const vm = require("node:vm");
   const models = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/Reg01Models.swift"), "utf8");
   const engine = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/Reg01AutoFillEngine.swift"), "utf8");
+  const extractor = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/Reg01DocumentExtractor.swift"), "utf8");
+  const intake = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/SmartDocIntakeView.swift"), "utf8");
   const noc = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/NocPdfGenerator.swift"), "utf8");
   const comp = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/DocumentCompressorView.swift"), "utf8");
   const portal = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/PortalWebView.swift"), "utf8");
@@ -231,10 +233,23 @@ test("GST REG-01 Assistant iPad / iOS v1.0: All-India + Carpet HSN Presets, Vali
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/reg01-assistant-ios.yml"), "utf8");
 
   assert.match(proj, /PRODUCT_BUNDLE_IDENTIFIER:\s*com\.adwik\.reg01assistant/);
-  assert.match(proj, /MARKETING_VERSION:\s*"1\.0"/);
+  assert.match(proj, /MARKETING_VERSION:\s*"1\.1"/);
+  assert.match(proj, /Vision\.framework/);
+  assert.match(proj, /VisionKit\.framework/);
   assert.match(plist, /UIFileSharingEnabled/);
-  assert.match(wf, /RELEASE_TAG:\s*reg01-assistant-ios-v1\.0/);
+  assert.match(wf, /RELEASE_TAG:\s*reg01-assistant-ios-v1\.1/);
   assert.match(wf, /runs-on:\s*macos-15-intel/);
+
+  // Document-First OCR Auto-Extract (PAN + Aadhaar + Electricity Bill + Remaining Details Checklist)
+  assert.match(extractor, /VNRecognizeTextRequest/);
+  assert.match(extractor, /applyPan/);
+  assert.match(extractor, /applyAadhaar/);
+  assert.match(extractor, /applyElectricityBill/);
+  assert.match(extractor, /extractPanNumber/);
+  assert.match(intake, /Step 1 · Documents Upload → Auto-Fill/);
+  assert.match(intake, /Step 2 · Bachi Hui Details/);
+  assert.match(content, /SmartDocIntakeView/);
+  assert.match(content, /leftTab:\s*LeftPaneTab\s*=\s*\.smartDocs/);
 
   // All 36 Indian States/UTs + Carpet HSN preset codes
   for (const hsn of ["5701", "5702", "5703", "5705", "5704"]) {
@@ -253,9 +268,11 @@ test("GST REG-01 Assistant iPad / iOS v1.0: All-India + Carpet HSN Presets, Vali
     .replace(/\\"/g, '"');
   assert.doesNotThrow(() => new vm.Script(unescapedJs), "REG-01 Auto-Fill JS must parse cleanly with zero syntax errors");
 
-  // NOC PDF generator, 100KB/1MB compressor, live reg.gst.gov.in portal & iPad Split View
+  // NOC PDF generator, 100KB/1MB compressor, live reg.gst.gov.in portal & iPad Split View + iOS 15 guard
   const form = fs.readFileSync(path.join(ROOT, "reg01-assistant-ios/Reg01Assistant/DraftFormView.swift"), "utf8");
-  assert.doesNotMatch(form, /\.autocorrectionDisabled\(/);
+  for (const src of [form, intake, extractor, content, comp]) {
+    assert.doesNotMatch(src, /\.autocorrectionDisabled\(/);
+  }
   assert.match(form, /\.disableAutocorrection\(true\)/);
   assert.match(noc, /CONSENT LETTER \/ NO OBJECTION CERTIFICATE/);
   assert.match(noc, /UIGraphicsPDFRenderer/);

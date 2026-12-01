@@ -3,9 +3,10 @@ import UIKit
 import UniformTypeIdentifiers
 
 enum LeftPaneTab: String, CaseIterable, Identifiable {
+    case smartDocs = "Smart Docs"
+    case form = "Full Form"
+    case docs = "Files & NOC"
     case drafts = "Drafts"
-    case form = "Client Form"
-    case docs = "Docs & NOC"
 
     var id: String { rawValue }
 }
@@ -15,7 +16,7 @@ struct ContentView: View {
     @StateObject private var portal = PortalController()
 
     @Environment(\.horizontalSizeClass) private var hSizeClass
-    @State private var leftTab: LeftPaneTab = .form
+    @State private var leftTab: LeftPaneTab = .smartDocs
     @State private var compactShowPortal: Bool = false
     @State private var portalFullscreen: Bool = false
     @State private var searchQuery: String = ""
@@ -99,7 +100,7 @@ struct ContentView: View {
                 Spacer()
                 Button {
                     _ = store.createNewEtsyCarpetDraft()
-                    leftTab = .form
+                    leftTab = .smartDocs
                 } label: {
                     Label("New", systemImage: "plus.circle.fill")
                         .font(.caption.weight(.bold))
@@ -132,6 +133,24 @@ struct ContentView: View {
             }
 
             switch leftTab {
+            case .smartDocs:
+                if let idx = store.index(of: store.selectedDraftId) {
+                    SmartDocIntakeView(
+                        draft: $store.drafts[idx],
+                        onSave: { store.save() },
+                        onFillPortal: {
+                            if let active = store.selectedDraft {
+                                if hSizeClass != .regular { compactShowPortal = true }
+                                portal.fill(draft: active, target: .auto)
+                            }
+                        },
+                        onOpenFullForm: { leftTab = .form }
+                    )
+                } else {
+                    Text("Tap + New to create a client draft.")
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             case .drafts:
                 draftsListView
             case .form:
@@ -197,7 +216,7 @@ struct ContentView: View {
 
                             Button("Clone Preset") {
                                 _ = store.cloneAsTemplate(from: d)
-                                leftTab = .form
+                                leftTab = .smartDocs
                             }
                             .buttonStyle(.bordered)
                             .font(.caption2)

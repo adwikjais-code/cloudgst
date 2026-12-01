@@ -229,6 +229,58 @@ struct Reg01Draft: Codable, Identifiable, Equatable {
     // Part B — Goods & Services (Top 5 HSN)
     var hsnCodes: [HsnItem] = Reg01Preset.etsyCarpet.hsnCodes
 
+    // Smart Document Intake Tracking (v1.1 — optional for v1.0 JSON backward compatibility)
+    var panDocScanned: Bool? = false
+    var aadhaarDocScanned: Bool? = false
+    var billDocScanned: Bool? = false
+    var photoDocCompressed: Bool? = false
+    var lastOcrSummary: String? = ""
+
+    var isPanScanned: Bool {
+        get { panDocScanned ?? false }
+        set { panDocScanned = newValue }
+    }
+    var isAadhaarScanned: Bool {
+        get { aadhaarDocScanned ?? false }
+        set { aadhaarDocScanned = newValue }
+    }
+    var isBillScanned: Bool {
+        get { billDocScanned ?? false }
+        set { billDocScanned = newValue }
+    }
+    var isPhotoReady: Bool {
+        get { photoDocCompressed ?? false }
+        set { photoDocCompressed = newValue }
+    }
+
+    var fullFatherName: String {
+        [fatherFirstName, fatherMiddleName, fatherLastName]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    mutating func splitFatherName(_ fullName: String) {
+        let tokens = fullName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        guard !tokens.isEmpty else { return }
+        if tokens.count == 1 {
+            fatherFirstName = tokens[0]
+            fatherMiddleName = ""
+            fatherLastName = ""
+        } else if tokens.count == 2 {
+            fatherFirstName = tokens[0]
+            fatherMiddleName = ""
+            fatherLastName = tokens[1]
+        } else {
+            fatherFirstName = tokens[0]
+            fatherLastName = tokens.last ?? ""
+            fatherMiddleName = tokens.dropFirst().dropLast().joined(separator: " ")
+        }
+    }
+
     static func todayDDMMYYYY() -> String {
         let f = DateFormatter()
         f.dateFormat = "dd/MM/yyyy"
