@@ -1609,8 +1609,8 @@
           }
           if (_phoneMode) {
             const monDisp = (typeof gpGetSelectedMonthDisplay === "function" ? gpGetSelectedMonthDisplay() : "");
-            const parseTcsFromPhone = (tcsResp) => {
-              const outTcs = { rows: [], totalGrossTaxable: 0, totalReturned: 0, totalNetValue: 0, totalTcs: 0, mode: "none" };
+            const parseTcsFromPhone = (tcsResp, wantFp) => {
+              const outTcs = { rows: [], totalGrossTaxable: 0, totalReturned: 0, totalNetValue: 0, totalTcs: 0, mode: "none", taxPeriodMismatch: "" };
               try {
                 const b64 = tcsResp && tcsResp.gstr2b && tcsResp.gstr2b.jsonBase64;
                 if (!b64) return outTcs;
@@ -1705,6 +1705,19 @@
                     outTcs.rows.push({ ecoGstin: gstin, ecoName, grossTaxableAmount: gross, returnedValue: ret, netValueSupplies: net, tcsIgst: igst, tcsCgst: cgst, tcsSgst: sgst });
                   }
                 }
+                // Portal ka TCS Summary kai baar FY/hidden tables ke rows bhi bheje deta hai —
+                // unhe is month ke totals me shamil mat karo. Koi row requested period se match na ho to
+                // galat figures save karne ke bajaye TCS ko fetch-failure jaisa treat karo (caller handle karega).
+                if (typeof gpFilterTcsRowsByPeriod === "function" && wantFp) {
+                  const filt = gpFilterTcsRowsByPeriod(outTcs.rows, wantFp);
+                  if (filt.dropped) outTcs._dbg = (outTcs._dbg || "") + " | taxPeriod dropped " + filt.dropped + "/" + (filt.kept + filt.dropped);
+                  if (filt.mismatchAll) {
+                    outTcs.taxPeriodMismatch = filt.want || wantFp;
+                    outTcs.rows = [];
+                  } else {
+                    outTcs.rows = filt.rows;
+                  }
+                }
                 outTcs.totalGrossTaxable = outTcs.rows.reduce((s, r) => s + (r.grossTaxableAmount || 0), 0);
                 outTcs.totalReturned = outTcs.rows.reduce((s, r) => s + (r.returnedValue || 0), 0);
                 outTcs.totalNetValue = outTcs.rows.reduce((s, r) => s + (r.netValueSupplies || 0), 0);
@@ -1725,13 +1738,20 @@
             if (options.tcs) {
               st.progressText = "🛍 Phone se E-Commerce / TCS la rahe hain…";
               gpRenderSerialList();
+              const wantFp = (typeof gpGetSelectedFp === "function") ? gpGetSelectedFp() : "";
               try {
                 const tcsRaw = await gpPhoneFetch2b("TCS|" + fy, monDisp, st.phoneSlot || 0, ctrl.signal);
-                const parsedTcs = parseTcsFromPhone(tcsRaw);
+                const parsedTcs = parseTcsFromPhone(tcsRaw, wantFp);
                 res2b.ecommerceTcs = parsedTcs;
-                res2b.status.tcs = { state: parsedTcs.rows.length ? "ok" : "empty", message: parsedTcs.rows.length ? (parsedTcs.rows.length + " ECO row mili") : "Is month koi TCS record nahi hai." };
-                if (!parsedTcs.rows.length && parsedTcs._dbg) {
-                  res2b.partial = { tcs: false, text: "TCS 0 rows (" + parsedTcs._dbg + ")" };
+                if (parsedTcs.taxPeriodMismatch) {
+                  // Portal ne dusre period ka TCS diya — galat figures kabhi save na hon; is month ka purana valid data merge hoga
+                  res2b.status.tcs = { state: "failed", message: "Portal ne is month (" + wantFp + ") ka TCS nahi diya — dusre period ka data dikh raha tha. Galat number save NAHI kiya. Dobara try karein." };
+                  res2b.partial = { tcs: true, text: "E-Com/TCS: portal ne requested period ka TCS nahi diya — galat figure save nahi kiya, dobara try karein." };
+                } else {
+                  res2b.status.tcs = { state: parsedTcs.rows.length ? "ok" : "empty", message: parsedTcs.rows.length ? (parsedTcs.rows.length + " ECO row mili") : "Is month koi TCS record nahi hai." };
+                  if ((!parsedTcs.rows.length) && parsedTcs._dbg) {
+                    res2b.partial = { tcs: false, text: "TCS 0 rows (" + parsedTcs._dbg + ")" };
+                  }
                 }
               } catch (te) {
                 if (te && te.aborted) throw te;

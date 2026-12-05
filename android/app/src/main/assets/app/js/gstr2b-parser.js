@@ -191,6 +191,70 @@
     };
   }
 
+  // "Tax Period" cell ko mmYYYY (jaise "102026") me normalize — unparseable par "" (row drop NAHI karti)
+  var __GP_MONTH_MAP = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, SEPT: 9, OCT: 10, NOV: 11, DEC: 12 };
+  function gpTcsTaxPeriodToFp(v) {
+    var s = String(v == null ? "" : v).trim().toUpperCase();
+    if (!s) return "";
+    var pad2 = function (n) { return (n < 10 ? "0" : "") + n; };
+    var m;
+    // 6-digit mmYYYY (102026)
+    if ((m = s.match(/^(\d{2})(\d{4})$/))) {
+      var mmA = Number(m[1]);
+      if (mmA >= 1 && mmA <= 12) return pad2(mmA) + m[2];
+      return "";
+    }
+    // mm/yyyy ya mm-yyyy ya mm.yyyy (10/2026, 10-2026)
+    if ((m = s.match(/^(\d{1,2})[\/\-.](\d{4})$/))) {
+      var mmB = Number(m[1]);
+      if (mmB >= 1 && mmB <= 12) return pad2(mmB) + m[2];
+      return "";
+    }
+    // yyyy-mm (2026-10)
+    if ((m = s.match(/^(\d{4})[\/\-.](\d{1,2})$/))) {
+      var mmC = Number(m[2]);
+      if (mmC >= 1 && mmC <= 12) return pad2(mmC) + m[1];
+      return "";
+    }
+    // Month-name wala format: "October 2026", "Oct-26", "31 Oct, 2026", "NOV 2026"
+    var tokens = s.match(/[A-Z]{3,9}/g) || [];
+    var mi = 0;
+    for (var i = 0; i < tokens.length; i++) {
+      mi = __GP_MONTH_MAP[tokens[i]] || __GP_MONTH_MAP[tokens[i].slice(0, 3)] || 0;
+      if (mi) break;
+    }
+    if (mi) {
+      var ym = s.match(/\d{4}/);
+      var yr = "";
+      if (ym) yr = ym[0];
+      else {
+        var after = s.match(/[A-Z]{3,9}[^0-9]{0,5}(\d{2})/);
+        if (after) { var yy = Number(after[1]); yr = (yy >= 50 ? "19" : "20") + after[1]; }
+      }
+      if (yr && yr.length === 4) return pad2(mi) + yr;
+    }
+    return "";
+  }
+
+  // TCS rows ko requested period (mmYYYY) par filter — portal ka summary page kai baar FY-ke-saare /
+  // hidden tables ke rows bhi dikha deta hai; unhe is month ke saath mat jodo (warna har month me same E-Com save hota hai).
+  // - taxPeriod missing/unparseable wali rows KEEP (portal format pata nahi — galat drop se achha hai risk)
+  // - parsable rows me se sirf requested period wali keep
+  // - agar parsable rows me se EK bhi requested period ka na mile (mismatchAll) tab rows=[] — caller isko
+  //   TCS-fetch-failure jaisa treat kare (missing.tcs), galat figures kabhi chupchap save na hon
+  function gpFilterTcsRowsByPeriod(rows, wantFp) {
+    var arr = Array.isArray(rows) ? rows : [];
+    var want = gpTcsTaxPeriodToFp(wantFp);
+    var kept = [], dropped = 0;
+    for (var i = 0; i < arr.length; i++) {
+      var r = arr[i];
+      var p = r && r.taxPeriod ? gpTcsTaxPeriodToFp(r.taxPeriod) : "";
+      if (!want || !p || p === want) kept.push(r);
+      else dropped++;
+    }
+    return { rows: kept, kept: kept.length, dropped: dropped, mismatchAll: dropped > 0 && kept.length === 0, want: want };
+  }
+
   function gpBuildGstr2bStatusToken(flags) {
     var f = flags || {};
     var miss = f.missing || {};
@@ -316,6 +380,8 @@
     gpPackB2bJson: gpPackB2bJson,
     gpParseGstr2bStatusFlags: gpParseGstr2bStatusFlags,
     gpBuildGstr2bStatusToken: gpBuildGstr2bStatusToken,
-    gpMergePortalSaveData: gpMergePortalSaveData
+    gpMergePortalSaveData: gpMergePortalSaveData,
+    gpTcsTaxPeriodToFp: gpTcsTaxPeriodToFp,
+    gpFilterTcsRowsByPeriod: gpFilterTcsRowsByPeriod
   };
 });

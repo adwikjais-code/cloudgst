@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.36
+  RELEASE_TAG: android-v6.3.37
 
 jobs:
   build:
@@ -111,30 +111,31 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.36 — History Chips Order Hotfix)
+          ## CloudGST Android APK (v6.3.37 — E-Com/TCS Month-wise History Fix)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.36.apk** download karein.
+          1. Neeche **CloudGST-v6.3.37.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.36 Update (Hotfix):
-          - 🕓 **History Chips — Sahi Date Order:** Chips ab Indian FY (Apr–Mar) ke calendar order me dikhte hain — Jan/Feb/Mar '26 ab Dec '25 se **upar (newer)** dikhenge. Pehle FY-start year se sort hone par Jan–Mar 2026 galat tarike se niche chale jate the.
-          - 📝 No other changes — carry over from v6.3.35.
+          Naya v6.3.37 Update:
+          - 🛍️ **E-Com/TCS Month-wise FIX:** Purane months ki history me ab har mahine ka **apna actual E-Com/TCS** dikhega — pehle har purane month me **last month ka hi E-Com** dikh raha tha. Ab portal ke TCS rows ka "Tax Period" column check karke sirf usi month ka data save hota hai. Agar portal requested month ka TCS na de to galat number kabhi save nahi hota (us month ka purana valid TCS rehta hai / "TCS fail" chip dikhta hai).
+          - ⚠️ **Zaruri:** Purani (identical) E-Com entries khud theek NAHI hongi — purane months ko ek baar **Re-Fetch** karein, tab correct month-wise values sheet me save honge.
+          - 📝 No other changes — carry over from v6.3.36.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.36.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_36.zip" app)
-          ls -lh "CloudGST-v6.3.36.apk" "CloudGST_web_v6_3_36.zip"
+          cp CloudGST.apk CloudGST-v6.3.37.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_37.zip" app)
+          ls -lh "CloudGST-v6.3.37.apk" "CloudGST_web_v6_3_37.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.36.apk" "CloudGST.apk" "CloudGST_web_v6_3_36.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.37.apk" "CloudGST.apk" "CloudGST_web_v6_3_37.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.36 (History Chips Order Hotfix)" \
+            --title "CloudGST Android v6.3.37 (E-Com/TCS Month-wise History Fix)" \
             --notes-file notes.md

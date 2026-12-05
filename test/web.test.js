@@ -307,7 +307,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.3\.36'/);
+  assert.match(gradle, /versionName\s+'6\.3\.37'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -596,7 +596,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.36/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.37/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -698,7 +698,7 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
     assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
     assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
   }
-  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.36/, "index.html must load js/wa-queue.js");
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.37/, "index.html must load js/wa-queue.js");
   assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
   assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
   assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
@@ -809,9 +809,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.36"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"124"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.36/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.37"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"125"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.37/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -838,4 +838,61 @@ test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr
   assert.equal(out, "sorted=2026-27 / 04|2025-26 / 03|2025-26 / 01|2025-26 / 12|2025-26 / 04");
   // Jan–Mar of a FY must rank newer than Dec of the same FY (calendar-year mapping, like gpHistoryLabel)
   assert.ok(true);
+});
+
+/* ----------------------------- TCS taxPeriod filter (history month-wise fix) ----------------------------- */
+test("gstr2b-parser: gpTcsTaxPeriodToFp handles mmYYYY, separators, yyyy-mm and month names", () => {
+  const { gpTcsTaxPeriodToFp } = gstr2bParser;
+  assert.equal(gpTcsTaxPeriodToFp("102026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("032027"), "032027");
+  assert.equal(gpTcsTaxPeriodToFp("10/2026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("10-2026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("2026-10"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("2026/03"), "032026");
+  assert.equal(gpTcsTaxPeriodToFp("October 2026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("Oct-26"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("31 Oct, 2026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("NOV 2026"), "112026");
+  assert.equal(gpTcsTaxPeriodToFp("March-2027"), "032027");
+  assert.equal(gpTcsTaxPeriodToFp(""), "");
+  assert.equal(gpTcsTaxPeriodToFp(""), "");
+  assert.equal(gpTcsTaxPeriodToFp(null), "");
+  assert.equal(gpTcsTaxPeriodToFp("132026"), "");
+  assert.equal(gpTcsTaxPeriodToFp("Total"), "");
+});
+
+test("gstr2b-parser: gpFilterTcsRowsByPeriod keeps requested-period + unparseable rows, drops other months", () => {
+  const { gpFilterTcsRowsByPeriod } = gstr2bParser;
+  const mk = (taxPeriod) => ({ ecoGstin: "29AABCU9603R1ZM", taxPeriod, grossTaxableAmount: 100 });
+  const rows = [mk("092026"), mk("112026"), mk("October 2026"), mk("Unknown"), mk(""), mk("112026")];
+  const out = gpFilterTcsRowsByPeriod(rows, "112026");
+  assert.equal(out.rows.length, 4); // 2x 112026 + unparseable + empty
+  assert.equal(out.dropped, 2);
+  assert.equal(out.mismatchAll, false);
+});
+
+test("gstr2b-parser: gpFilterTcsRowsByPeriod flags mismatchAll when everything belongs to other periods", () => {
+  const { gpFilterTcsRowsByPeriod } = gstr2bParser;
+  const rows = [{ taxPeriod: "092026" }, { taxPeriod: "082026" }];
+  const out = gpFilterTcsRowsByPeriod(rows, "112026");
+  assert.equal(out.rows.length, 0);
+  assert.equal(out.dropped, 2);
+  assert.equal(out.mismatchAll, true);
+  const keepAll = gpFilterTcsRowsByPeriod([{ taxPeriod: "" }], "112026");
+  assert.equal(keepAll.rows.length, 1);
+  assert.equal(keepAll.mismatchAll, false);
+});
+
+test("gstr2b-parser: FY-wide table rows are cut down to the requested month (identical-ecom regression)", () => {
+  const { gpFilterTcsRowsByPeriod } = gstr2bParser;
+  const rows = [];
+  ["042026", "052026", "062026", "072026", "082026", "092026", "102026"].forEach(p => {
+    rows.push({ ecoGstin: "29AABCU9603R1ZM", taxPeriod: p, grossTaxableAmount: 1000, tcsIgst: 10, tcsCgst: 0, tcsSgst: 0 });
+    rows.push({ ecoGstin: "07AAACD1234A1Z5", taxPeriod: p, grossTaxableAmount: 500, tcsIgst: 0, tcsCgst: 5, tcsSgst: 5 });
+  });
+  const out = gpFilterTcsRowsByPeriod(rows, "102026");
+  assert.equal(out.rows.length, 2);
+  assert.equal(out.rows[0].grossTaxableAmount, 1000);
+  assert.equal(out.dropped, 12);
+  assert.equal(out.mismatchAll, false);
 });

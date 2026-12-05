@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.36
+  RELEASE_TAG: windows-v6.3.37
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.36 — History Chips Order Hotfix)
+          ## CloudGST Windows PC App (v6.3.37 — E-Com/TCS Month-wise History Fix)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,9 +113,10 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naye Features (v6.3.36):
-          - 🕓 **History Chips — Sahi Date Order:** Chips ab Indian FY (Apr–Mar) ke calendar order me dikhte hain — Jan/Feb/Mar '26 ab Dec '25 se **upar (newer)** dikhenge. Pehle FY-start year se sort hone par Jan–Mar 2026 galat tarike se niche chale jate the.
-          - 📝 No other changes — carry over from v6.3.35.
+          ### Naye Features (v6.3.37):
+          - 🛍️ **E-Com/TCS Month-wise FIX:** Purane months ki history me ab har mahine ka **apna actual E-Com/TCS** dikhega — pehle har purane month me **last month ka hi E-Com** dikh raha tha. Ab portal ke TCS rows ka "Tax Period" column check karke sirf usi month ka data save hota hai. Agar portal requested month ka TCS na de to galat number kabhi save nahi hota (us month ka purana valid TCS rehta hai / "TCS fail" chip dikhta hai).
+          - ⚠️ **Zaruri:** Purani (identical) E-Com entries khud theek NAHI hongi — purane months ko ek baar **Re-Fetch** karein, tab correct month-wise values sheet me save honge.
+          - 📝 No other changes — carry over from v6.3.36.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" hata diya**
@@ -134,5 +135,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.36 (History Chips Order Hotfix — Setup & Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.37 (History Chips Order Hotfix — Setup & Portable .exe)" \
             --notes-file notes_win.md
