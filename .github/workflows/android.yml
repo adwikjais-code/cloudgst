@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.35
+  RELEASE_TAG: android-v6.3.36
 
 jobs:
   build:
@@ -111,32 +111,30 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.35 — Hotfix)
+          ## CloudGST Android APK (v6.3.36 — History Chips Order Hotfix)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.35.apk** download karein.
+          1. Neeche **CloudGST-v6.3.36.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.35 Update (Hotfix):
-          - 🕓 **History Chips — Dead-Tap Fix:** Portal_History/Sheet me agar koi unparseable period key milta, to uska chip dikh jata tha par tap karne par kuch nahi hota tha. Ab aise keys ko chip banaya hi nahi jayega.
-          - 📝 No other user-facing change — carry over from v6.3.34.
+          Naya v6.3.36 Update (Hotfix):
+          - 🕓 **History Chips — Sahi Date Order:** Chips ab Indian FY (Apr–Mar) ke calendar order me dikhte hain — Jan/Feb/Mar '26 ab Dec '25 se **upar (newer)** dikhenge. Pehle FY-start year se sort hone par Jan–Mar 2026 galat tarike se niche chale jate the.
+          - 📝 No other changes — carry over from v6.3.35.
 
-          Included from v6.3.34:
-          - 🕓 **History Quick-Jump Chips:** Portal control bar me "🕓 History:" row — pehle fetched tax periods ek tap me select (client-count badge, current period highlighted).
-          - 🧹 **"Clear Old Month in Sheet" hata diya:** Sheet-clear wala button/feature poora remove (Apps Script `clearPortalDataForNewMonth` action bhi hata diya gaya — redeploy par woh delete ho jayega).
-          - 🗂️ **Portal History Sync** (GSTR-2B / E-Com TCS month-wise via `Portal_History` tab)
-          - ✅ **Doc Collected Overwrite Fix** + ⬇️ **GSTR-1 JSON Save Fix**
-          - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter Button**
+          Included from v6.3.34/6.3.35:
+          - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
+          - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
+          - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.35.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_35.zip" app)
-          ls -lh "CloudGST-v6.3.35.apk" "CloudGST_web_v6_3_35.zip"
+          cp CloudGST.apk CloudGST-v6.3.36.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_36.zip" app)
+          ls -lh "CloudGST-v6.3.36.apk" "CloudGST_web_v6_3_36.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.35.apk" "CloudGST.apk" "CloudGST_web_v6_3_35.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.36.apk" "CloudGST.apk" "CloudGST_web_v6_3_36.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.35 (Hotfix)" \
+            --title "CloudGST Android v6.3.36 (History Chips Order Hotfix)" \
             --notes-file notes.md

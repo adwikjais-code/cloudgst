@@ -307,7 +307,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.3\.35'/);
+  assert.match(gradle, /versionName\s+'6\.3\.36'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -596,7 +596,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.35/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.36/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -698,7 +698,7 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
     assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
     assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
   }
-  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.35/, "index.html must load js/wa-queue.js");
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.36/, "index.html must load js/wa-queue.js");
   assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
   assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
   assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
@@ -809,7 +809,33 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.35"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"123"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.35/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.36"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"124"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.36/);
+});
+
+test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
+  const src = fs.readFileSync(path.join(ROOT, "web", "js", "portal-module.js"), "utf8");
+  const grab = (name) => {
+    const m = src.match(new RegExp("function " + name + "\\([^)]*\\) \\{"));
+    assert.ok(m, name + " must exist");
+    const i = m.index;
+    let depth = 0;
+    for (let j = src.indexOf("{", i); j < src.length; j++) {
+      if (src[j] === "{") depth++;
+      else if (src[j] === "}") { depth--; if (!depth) return src.slice(i, j + 1); }
+    }
+    assert.fail(name + " unbalanced");
+  };
+  const GP_MONTH_SHORT = src.match(/const GP_MONTH_SHORT = [^;]+;/)[0];
+  const code = [GP_MONTH_SHORT, grab("gpNormPeriodKey"), grab("gpHistoryKeySort"), grab("gpHistoryLabel"), `
+    const keys = ["2025-26 / 04","2025-26 / 12","2025-26 / 01","2025-26 / 03","2026-27 / 04"];
+    const sorted = [...keys].sort((a,b) => gpHistoryKeySort(b) - gpHistoryKeySort(a));
+    "sorted=" + sorted.join("|");
+  `].join("\n");
+  const vm = require("node:vm");
+  const out = vm.runInNewContext(code);
+  assert.equal(out, "sorted=2026-27 / 04|2025-26 / 03|2025-26 / 01|2025-26 / 12|2025-26 / 04");
+  // Jan–Mar of a FY must rank newer than Dec of the same FY (calendar-year mapping, like gpHistoryLabel)
+  assert.ok(true);
 });

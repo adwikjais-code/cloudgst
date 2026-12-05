@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.35
+  RELEASE_TAG: ios-v6.3.36
 
 jobs:
   build:
@@ -122,21 +122,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.35 — Hotfix)
+          ## CloudGST iPad / iPhone IPA (v6.3.36 — History Chips Order Hotfix)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naye Features & Fixes (v6.3.35):
-          - 📷 **Camera Crash Fix (High):** File upload field me "Take Photo" tap karne par iOS app SIGABRT se crash ho jata tha — ab `NSCameraUsageDescription` + `NSPhotoLibraryUsageDescription` + `NSPhotoLibraryAddUsageDescription` declare hain.
-          - 📶 **Local Network (LAN) Fix (Medium):** `NSLocalNetworkUsageDescription` add kiya — LAN PC Bridge (`http://192.168.x.x:3000`) se connect karne par iOS 14+ ab permission maang kar allowed rakhega (pehle silently fail ho sakta tha).
-          - 🔒 **localStorage Stability (LocalAssetServer):** Jo port successfully bind hua (18472 ya pehle-se-stored port), woh ab UserDefaults me persist hota hai — har launch/resume par wahi fixed port reuse hoga, origin flip nahi hoga, aur localStorage (clients, sync URL, settings) kabhi "khaali" nahi dikhega.
-          - 🕓 **History Chips — Dead-Tap Fix:** unparseable period keys ab chip banenge hi nahi.
+          ### Naye Features & Fixes (v6.3.36):
+          - 🕓 **History Chips — Sahi Date Order:** Chips ab Indian FY (Apr–Mar) ke calendar order me dikhte hain — Jan/Feb/Mar '26 ab Dec '25 se **upar (newer)** dikhenge. Pehle FY-start year se sort hone par Jan–Mar 2026 galat tarike se niche chale jate the.
+          - 📝 No other changes — carry over from v6.3.35.
 
-          Included from v6.3.34:
+          Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
+          - 📷 **Camera/Photo permission keys** + 📶 **NSLocalNetworkUsageDescription** (LAN PC Bridge)
+          - 🔒 **LocalAssetServer port persistence** (localStorage origin stability)
           - 🔒 **Face-ID Re-lock Fix** + 🗂️ **Portal History Sync** + 🚫 **`W ROV` Filter**
           EOF
           cat verify_ios.md >> notes_ios.md
@@ -144,5 +144,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.35 (Hotfix)" \
+            --title "CloudGST iPad / iPhone v6.3.36 (History Chips Order Hotfix)" \
             --notes-file notes_ios.md
