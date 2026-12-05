@@ -107,6 +107,83 @@
         return gpIsPeriodMatch(pd.period) ? pd : null;
       }
 
+      const GP_MONTH_SHORT = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      function gpHistoryKeySort(nk) {
+        const m = String(nk || "").match(/^(\d{4})-\d{2}\s*\/\s*(\d{1,2})$/);
+        if (!m) return 0;
+        return Number(m[1]) * 100 + Number(m[2]);
+      }
+      function gpHistoryLabel(nk) {
+        const m = String(nk || "").match(/^(\d{4})-\d{2}\s*\/\s*(\d{1,2})$/);
+        if (!m) return String(nk || "");
+        const fyStart = Number(m[1]);
+        const mm = Number(m[2]);
+        const yr = mm >= 4 ? fyStart : fyStart + 1;
+        return `${GP_MONTH_SHORT[mm] || mm} '${String(yr).slice(-2)}`;
+      }
+      function gpHistoryFyFromKey(nk) {
+        const m = String(nk || "").match(/^(\d{4})-\d{2}/);
+        if (!m) return "";
+        const fyStart = Number(m[1]);
+        return `${fyStart}-${String((fyStart + 1) % 100).padStart(2, "0")}`;
+      }
+      function gpHistoryMonthFromKey(nk) {
+        const m = String(nk || "").match(/\/\s*(\d{1,2})$/);
+        return m ? String(Number(m[1])).padStart(2, "0") : "";
+      }
+      function gpHistoryCounts() {
+        const counts = new Map();
+        gpGetAppClients().forEach(c => {
+          const ref = (c && c._ref) ? c._ref : c;
+          const hist = (ref && ref.portalHistory && typeof ref.portalHistory === "object") ? ref.portalHistory : null;
+          if (!hist) return;
+          Object.keys(hist).forEach(pk => {
+            const nk = gpNormPeriodKey(pk);
+            if (nk && hist[pk]) counts.set(nk, (counts.get(nk) || 0) + 1);
+          });
+        });
+        return counts;
+      }
+      function gpRenderHistoryChips() {
+        const row = document.getElementById("gpHistoryRow");
+        const box = document.getElementById("gpHistoryChips");
+        if (!row || !box) return;
+        const entries = [...gpHistoryCounts().entries()]
+          .sort((a, b) => gpHistoryKeySort(b[0]) - gpHistoryKeySort(a[0]))
+          .slice(0, 24);
+        if (!entries.length) { row.classList.add("hidden"); row.classList.remove("flex"); box.innerHTML = ""; return; }
+        const wantKey = gpNormPeriodKey(gpGetSelectedPeriod());
+        box.innerHTML = entries.map(([nk, count]) => {
+          const on = nk === wantKey;
+          const cls = on
+            ? "gp-hist-chip shrink-0 px-2 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap transition bg-indigo-600 border-indigo-600 text-white shadow-sm"
+            : "gp-hist-chip shrink-0 px-2 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap transition bg-white border-slate-200 text-slate-600 hover:border-indigo-400 hover:text-indigo-700";
+          return `<button type="button" data-gp-hist="${gpEsc(nk)}" title="${gpEsc(nk)} — ${count} client${count === 1 ? "" : "s"} ka data" class="${cls}">${gpEsc(gpHistoryLabel(nk))} <span class="${on ? "text-indigo-200" : "text-slate-400"}">${count}</span></button>`;
+        }).join("");
+        row.classList.remove("hidden");
+        row.classList.add("flex");
+      }
+      function gpSelectHistoryPeriod(nk) {
+        const fy = gpHistoryFyFromKey(nk);
+        const mm = gpHistoryMonthFromKey(nk);
+        const fySel = document.getElementById("gpFySel");
+        const monSel = document.getElementById("gpMonSel");
+        if (!fy || !mm || !fySel || !monSel) return;
+        if (!Array.from(fySel.options).some(o => o.value === fy)) {
+          const opt = document.createElement("option");
+          opt.value = fy;
+          opt.textContent = `FY ${fy}`;
+          fySel.insertBefore(opt, fySel.firstChild);
+        }
+        fySel.value = fy;
+        monSel.value = mm;
+        gpExpanded.clear();
+        gpUpdateFolderBanner();
+        gpRenderSerialList();
+        try { fySel.blur(); monSel.blur(); } catch (_) {}
+        gpToast(`🕓 ${gpHistoryLabel(nk)} select ho gaya — 🔐 Fetch se is period ka fresh data bhi le sakte hain`);
+      }
+
       const gpToast = (msg) => {
         if (typeof showToast === "function") showToast(msg);
       };
@@ -805,6 +882,7 @@
           if (_bs && gpBridgeOffline) _bs.textContent = "Bridge server jawab nahi de raha (" + (gpGetBridgeUrl() || "URL set nahi") + ") — app apne aap dobara try karta rahega.";
         } catch (_) {}
         gpUpdateBadgesAndProgress();
+        gpRenderHistoryChips();
         const list = gpGetFilteredClients();
         const thead = document.getElementById("gpSerialTableHead");
         const tbody = document.getElementById("gpSerialTableBody");
@@ -1263,31 +1341,6 @@
         document.getElementById("gpWaDocModalOverlay")?.classList.remove("hidden");
       }
 
-      async function gpClearOldMonthInSheet() {
-        if (typeof postVerifiedToAppsScript !== "function" || !scriptUrl) {
-          return gpToast("⚠️ Pehle GST Details Sheet URL connect karein.");
-        }
-        const btn = document.getElementById("gpClearSheetMonthBtn");
-        if (btn) { btn.disabled = true; btn.textContent = "⏳ Clearing Sheet..."; }
-        try {
-          const res = await postVerifiedToAppsScript({ action: "clearPortalDataForNewMonth" });
-          if (res.ok) {
-            if (typeof clients !== "undefined" && Array.isArray(clients)) {
-              clients.forEach(c => { c.portalData = null; });
-              if (typeof saveClients === "function") saveClients();
-            }
-            gpExpanded.clear();
-            gpRenderSerialList();
-            gpToast("🧹 GST Details Sheet se pichhle month ka portal data clear ho gaya — ab naya month fetch karein!");
-          } else {
-            gpToast("❌ Sheet clear fail: " + (res.message || "Apps Script update karein"));
-          }
-        } catch (e) {
-          gpToast("❌ Clear error: " + e.message);
-        } finally {
-          if (btn) { btn.disabled = false; btn.textContent = "🧹 Clear Old Month in Sheet"; }
-        }
-      }
       function gpRenderB2bModal() {
         const c = gpGetAppClients().find(x => x.clientKey === gpActiveB2bKey);
         const pd = c ? gpGetActivePortalData(c) : null;
@@ -2758,10 +2811,15 @@
         if (id) gpLoadSavedJsonById(id);
       });
       document.getElementById("gpRefreshSavedJsonBtn")?.addEventListener("click", () => gpRefreshSavedJsonList(false));
+      document.getElementById("gpHistoryChips")?.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest("[data-gp-hist]") : null;
+        if (!btn) return;
+        e.preventDefault();
+        gpSelectHistoryPeriod(btn.getAttribute("data-gp-hist") || "");
+      });
       document.getElementById("gpLoadAllSavedJsonBtn")?.addEventListener("click", () => gpLoadAllSavedJson());
       document.getElementById("gpClearFolderBtn")?.addEventListener("click", () => { gpMatchedJsons.clear(); gpUpdateFolderBanner(); gpRenderSerialList(); });
       document.getElementById("gpToggleCredsModeBtn")?.addEventListener("click", () => { gpCredsMode = !gpCredsMode; gpRenderSerialList(); });
-      document.getElementById("gpClearSheetMonthBtn")?.addEventListener("click", gpClearOldMonthInSheet);
       document.getElementById("gpFySel")?.addEventListener("change", (e) => { gpExpanded.clear(); gpUpdateFolderBanner(); gpRenderSerialList(); try { e.target.blur(); } catch (_) {} });
       document.getElementById("gpMonSel")?.addEventListener("change", (e) => { gpExpanded.clear(); gpUpdateFolderBanner(); gpRenderSerialList(); try { e.target.blur(); } catch (_) {} });
       document.querySelectorAll("#gpWaDocModalOverlay .gp-wa-tpl-btn").forEach(b => b.addEventListener("click", () => {
