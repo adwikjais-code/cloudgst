@@ -463,7 +463,8 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+        // NO customUserAgent — v6.3.38: GST portal WAF (30-11-2026 update) rejects a fake macOS-Safari UA
+        // coming from an iPad/iPhone WKWebView. Default (natural) UA matches Safari and is accepted.
         view.addSubview(webView)
 
         NSLayoutConstraint.activate([
@@ -1755,7 +1756,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         popup.isHidden = true
         popup.navigationDelegate = self
         popup.uiDelegate = self
-        popup.customUserAgent = self.webView.customUserAgent
+        // popup uses default (natural) UA — v6.3.38
         view.addSubview(popup)
         popupWebViews.append(popup)
         return popup

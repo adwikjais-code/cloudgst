@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.37
+  RELEASE_TAG: ios-v6.3.38
 
 jobs:
   build:
@@ -122,17 +122,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.37 — E-Com/TCS Month-wise History Fix)
+          ## CloudGST iPad / iPhone IPA (v6.3.38 — iOS GST Portal WAF Fix + E-Com/TCS History Fix)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naye Features & Fixes (v6.3.37):
-          - 🛍️ **E-Com/TCS Month-wise FIX:** Purane months ki history me ab har mahine ka **apna actual E-Com/TCS** dikhega — pehle har purane month me **last month ka hi E-Com** dikh raha tha. Ab portal ke TCS rows ka "Tax Period" column check karke sirf usi month ka data save hota hai. Agar portal requested month ka TCS na de to galat number kabhi save nahi hota (us month ka purana valid TCS rehta hai / "TCS fail" chip dikhta hai).
-          - ⚠️ **Zaruri:** Purani (identical) E-Com entries khud theek NAHI hongi — purane months ko ek baar **Re-Fetch** karein, tab correct month-wise values sheet me save honge.
-          - 📝 No other changes — carry over from v6.3.36.
+          ### Naye Features & Fixes (v6.3.38):
+          - 🛡️ **GST PORTAL FIX (MAIN):** Ab 'The requested URL was rejected. Please consult with your administrator. Your support ID is: ...' wala error NAHI aayega. **Root cause:** app WebView ek fake desktop macOS Safari UA bhejta tha; portal ke 30-11-2026 WAF update ne ise block karna shuru kiya — Safari chalta tha kyunki wahan asli fingerprint hota hai. **Fix:** WebView ab apna natural Safari-matching UA bhejti hai (visible portal + hidden phone-mode login/captcha/fetch dono).
+          - 🛍️ **E-Com/TCS Month-wise FIX (carry over from v6.3.37):** Requested month ke TCS rows hi save honge. Purani identical E-Com entries khud theek NAHI hongi — purane months **Re-Fetch** karein.
+          - 📝 No other changes — carry over from v6.3.37.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
@@ -145,5 +145,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.37 (E-Com/TCS Month-wise History Fix)" \
+            --title "CloudGST iPad / iPhone v6.3.38 (GST Portal WAF Fix + E-Com History Fix)" \
             --notes-file notes_ios.md
