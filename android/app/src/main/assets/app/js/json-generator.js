@@ -4162,7 +4162,7 @@
             const bytes = new TextEncoder().encode(jsonText);
             let bin = "";
             for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-            window.CloudGSTNative.saveBase64(btoa(bin), fileName, "application/json");
+            window.CloudGSTNative.saveBase64(fileName, btoa(bin));
             showToast(`⬇️ ${fileName} device me save ho raha hai!`);
             return;
           }

@@ -66,12 +66,24 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     func onAppDidEnterBackground() {
         wasBackgrounded = true
+        if needsLock() {
+            // Lock turant wapas lagao: background snapshot me koi private data na dikhe,
+            // aur foreground par Face ID / Touch ID / Passcode dobaara maange bina kuch unlock na ho
+            bioUnlocked = false
+            if lockView == nil {
+                showLockScreen(autoAsk: false)
+            }
+        }
         server?.pauseForBackground()
         GstOtpNotificationCenter.shared.scheduleBackgroundRefresh()
     }
 
     func onAppWillEnterForeground() {
-        guard lockView == nil else { return }
+        if lockView != nil {
+            // Re-prompt after background — askBiometric() success par hi data load hoga
+            askBiometric()
+            return
+        }
         server?.ensureRunning(forceRestart: true) { [weak self] indexURL in
             self?.verifyWebViewHealth(indexURL: indexURL)
         }
@@ -775,7 +787,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         showToast("Touch ID / Passcode lock ON")
     }
 
-    private func showLockScreen() {
+    private func showLockScreen(autoAsk: Bool = true) {
         let overlay = UIView(frame: view.bounds)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         overlay.backgroundColor = UIColor(red: 0x12 / 255.0, green: 0x26 / 255.0, blue: 0x5C / 255.0, alpha: 1.0)
@@ -816,7 +828,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
         view.addSubview(overlay)
         lockView = overlay
-        askBiometric()
+        if autoAsk { askBiometric() }
     }
 
     @objc private func unlockTapped() { askBiometric() }

@@ -1962,6 +1962,7 @@ function doGet(e) {
   var parentFolder = null;
   var parentFolderLoaded = false;
 
+  var portalHistMaps = readPortalHistoryMap_(ss);
   var result = [];
   var uid = 1;
 
@@ -2086,6 +2087,16 @@ function doGet(e) {
             missing: (has2bFail || hasTcsFail) ? { gstr2b: has2bFail, tcs: hasTcsFail } : undefined,
             partialNote: partialParts.length ? ('Adhoora fetch — ' + partialParts.join(' | ')) : ''
           };
+        })(),
+        portalHistory: (function() {
+          var gKey = (r[cols.gstin - 1] || '').toString().trim().toUpperCase();
+          var nKey = tabName.toUpperCase() + ':' + cleanUpper;
+          var hOut = {};
+          var fromG = (gKey && portalHistMaps.byGstin[gKey]) ? portalHistMaps.byGstin[gKey] : null;
+          var fromN = portalHistMaps.byName[nKey] || null;
+          if (fromN) { Object.keys(fromN).forEach(function(pk) { hOut[pk] = fromN[pk]; }); }
+          if (fromG) { Object.keys(fromG).forEach(function(pk) { hOut[pk] = fromG[pk]; }); }
+          return Object.keys(hOut).length ? hOut : null;
         })()
       });
     }
@@ -2096,6 +2107,186 @@ function doGet(e) {
   var noticeLog = readNoticeLog_(ss);
   return ContentService.createTextOutput(JSON.stringify({ status: 'ok', dataVer: curDataVer, filingStatusMonth: getCurrentIstYearMonth_(), appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData, noticeLog: noticeLog }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function normPortalPeriod_(p) {
+  var sp = String(p || '').trim();
+  if (!sp) return '';
+  var m1 = sp.match(/^(\d{4}-\d{2})\s*\/\s*(\d{1,2})$/);
+  if (m1) return m1[1] + ' / ' + ('0' + m1[2]).slice(-2);
+  var m2 = sp.match(/^(\d{2})(\d{4})$/);
+  if (m2) {
+    var mm = parseInt(m2[1], 10);
+    var yr = parseInt(m2[2], 10);
+    var startYr = mm >= 4 ? yr : yr - 1;
+    return startYr + '-' + String(startYr + 1).slice(-2) + ' / ' + m2[1];
+  }
+  return sp;
+}
+
+function ensurePortalHistorySheet_(ss) {
+  var sh = ss.getSheetByName('Portal_History');
+  var headers = [
+    'Category', 'Client', 'GSTIN', 'Period',
+    'IGST', 'CGST', 'SGST', 'Cess', 'Ineligible', 'Suppliers',
+    'Ecom Gross', 'Ecom Net', 'Ecom TCS', 'Ecom Platforms',
+    'B2B Sellers JSON', 'Eco List JSON', 'Drive Link', 'Updated At',
+    'Doc Collected', 'GSTR2B Status'
+  ];
+  if (!sh) {
+    sh = ss.insertSheet('Portal_History');
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sh.setFrozenRows(1);
+  } else if (sh.getLastRow() < 1) {
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function upsertPortalHistory_(ss, rec) {
+  try {
+    var perKey = normPortalPeriod_(rec.period);
+    if (!perKey) return;
+    var sh = ensurePortalHistorySheet_(ss);
+    var wantGst = String(rec.gstin || '').trim().toUpperCase();
+    var wantClean = cleanClientName(rec.client);
+    var wantCat = String(rec.category || '').trim().toUpperCase();
+    var lastR = sh.getLastRow();
+    var matchRow = 0;
+    if (lastR >= 2) {
+      var vals = sh.getRange(2, 1, lastR - 1, 4).getDisplayValues();
+      for (var i = 0; i < vals.length; i++) {
+        var rCat = String(vals[i][0] || '').trim().toUpperCase();
+        var rClean = cleanClientName(vals[i][1]);
+        var rGst = String(vals[i][2] || '').trim().toUpperCase();
+        var rPer = normPortalPeriod_(vals[i][3]);
+        if (rPer !== perKey) continue;
+        if ((wantGst && rGst && rGst === wantGst) || (wantClean && rClean && rClean === wantClean && (!wantCat || !rCat || rCat === wantCat))) {
+          matchRow = i + 2;
+          break;
+        }
+      }
+    }
+    var docKnown = (typeof rec.docCollected === 'boolean');
+    var rowArr = [
+      String(rec.category || ''), String(rec.client || ''), wantGst, perKey,
+      Number(rec.igst || 0), Number(rec.cgst || 0), Number(rec.sgst || 0),
+      Number(rec.cess || 0), Number(rec.ineligible || 0), Number(rec.suppliers || 0),
+      Number(rec.ecomGross || 0), Number(rec.ecomNet || 0), Number(rec.ecomTcs || 0),
+      String(rec.ecomPlatforms || ''), String(rec.b2bSellersJson || ''), String(rec.ecoListJson || ''),
+      String(rec.driveLink || ''), String(rec.updatedAt || ''),
+      docKnown ? rec.docCollected : false, String(rec.gstr2bStatus || '')
+    ];
+    if (matchRow > 0) {
+      if (!docKnown) {
+        // Caller ne Doc Collected bheja hi nahi — existing checkbox preserve karo, false se overwrite mat karo
+        try { rowArr[18] = sh.getRange(matchRow, 19).getValue() === true; } catch (keepErr) { rowArr[18] = false; }
+      }
+      sh.getRange(matchRow, 1, 1, rowArr.length).setValues([rowArr]);
+      if (docKnown) {
+        var cCell = sh.getRange(matchRow, 19);
+        cCell.insertCheckboxes();
+        cCell.setValue(rec.docCollected);
+      }
+    } else {
+      sh.appendRow(rowArr);
+      var newR = sh.getLastRow();
+      var nCell = sh.getRange(newR, 19);
+      nCell.insertCheckboxes();
+      nCell.setValue(docKnown ? rec.docCollected : false);
+    }
+  } catch (he) { console.error('upsertPortalHistory_ failed for period ' + (rec && rec.period) + ': ' + he); }
+}
+
+function updatePortalHistoryDoc_(ss, category, client, gstin, period, docCollected) {
+  try {
+    var perKey = normPortalPeriod_(period);
+    if (!perKey) return;
+    var sh = ss.getSheetByName('Portal_History');
+    if (!sh || sh.getLastRow() < 2) return;
+    var wantGst = String(gstin || '').trim().toUpperCase();
+    var wantClean = cleanClientName(client);
+    var wantCat = String(category || '').trim().toUpperCase();
+    var vals = sh.getRange(2, 1, sh.getLastRow() - 1, 4).getDisplayValues();
+    for (var i = 0; i < vals.length; i++) {
+      var rCat = String(vals[i][0] || '').trim().toUpperCase();
+      var rClean = cleanClientName(vals[i][1]);
+      var rGst = String(vals[i][2] || '').trim().toUpperCase();
+      var rPer = normPortalPeriod_(vals[i][3]);
+      if (rPer !== perKey) continue;
+      if ((wantGst && rGst && rGst === wantGst) || (wantClean && rClean && rClean === wantClean && (!wantCat || !rCat || rCat === wantCat))) {
+        var cCell = sh.getRange(i + 2, 19);
+        cCell.insertCheckboxes();
+        cCell.setValue(Boolean(docCollected));
+        break;
+      }
+    }
+  } catch (hde) { console.error('updatePortalHistoryDoc_ failed for period ' + period + ': ' + hde); }
+}
+
+function readPortalHistoryMap_(ss) {
+  var byGstin = {};
+  var byName = {};
+  try {
+    var sh = ss.getSheetByName('Portal_History');
+    if (!sh || sh.getLastRow() < 2) return { byGstin: byGstin, byName: byName };
+    var lastR = sh.getLastRow();
+    var numCols = Math.min(20, sh.getLastColumn());
+    var rows = sh.getRange(2, 1, lastR - 1, numCols).getDisplayValues();
+    var raws = sh.getRange(2, 1, lastR - 1, numCols).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var cat = String(r[0] || '').trim().toUpperCase();
+      var nm = String(r[1] || '').trim();
+      var gst = String(r[2] || '').trim().toUpperCase();
+      var perKey = normPortalPeriod_(r[3]);
+      if (!perKey || (!gst && !nm)) continue;
+      var cleanUpper = nm.toUpperCase().replace(/\*/g, '').trim();
+      var b2bArr = []; try { if (r[14]) b2bArr = JSON.parse(String(r[14])); } catch (_) {}
+      var ecoArr = []; try { if (r[15]) ecoArr = JSON.parse(String(r[15])); } catch (_) {}
+      var pDocC = numCols >= 19 ? (raws[i][18] === true || String(r[18] || '').toUpperCase() === 'TRUE') : false;
+      var p2bSt = numCols >= 20 ? String(r[19] || '').trim().toUpperCase() : '';
+      var p2bTokens = p2bSt ? p2bSt.split('|').map(function(x) { return x.trim(); }) : [];
+      var has2bNotGen = p2bTokens.indexOf('NOT_GENERATED') > -1 || p2bSt.indexOf('NOT') === 0;
+      var has2bFail = p2bTokens.indexOf('2B_FAILED') > -1;
+      var hasTcsFail = p2bTokens.indexOf('TCS_FAILED') > -1;
+      var partialParts = [];
+      if (has2bFail) partialParts.push('GSTR-2B portal se fetch nahi hua');
+      if (hasTcsFail) partialParts.push('E-Com / TCS portal se fetch nahi hua');
+      var obj = {
+        period: perKey, noticesCount: 0, noticesSummary: '',
+        igst: Number(String(r[4] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        cgst: Number(String(r[5] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        sgst: Number(String(r[6] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        cess: Number(String(r[7] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        ineligible: Number(String(r[8] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        suppliers: Number(String(r[9] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        ecomGross: Number(String(r[10] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        ecomNet: Number(String(r[11] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        ecomTcs: Number(String(r[12] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+        ecomPlatforms: String(r[13] || '').trim(),
+        b2bSellers: b2bArr, ecoList: ecoArr,
+        driveLink: String(r[16] || '').trim(),
+        updatedAt: String(r[17] || '').trim(),
+        docCollected: pDocC,
+        gstr2bStatus: p2bSt,
+        gstr2bNotGenerated: has2bNotGen,
+        missing: (has2bFail || hasTcsFail) ? { gstr2b: has2bFail, tcs: hasTcsFail } : undefined,
+        partialNote: partialParts.length ? ('Adhoora fetch — ' + partialParts.join(' | ')) : ''
+      };
+      if (gst) {
+        if (!byGstin[gst]) byGstin[gst] = {};
+        byGstin[gst][perKey] = obj;
+      }
+      if (cleanUpper) {
+        var nk = (cat || 'PAID CLINTS') + ':' + cleanUpper;
+        if (!byName[nk]) byName[nk] = {};
+        byName[nk][perKey] = obj;
+      }
+    }
+  } catch (rhe) { console.error('readPortalHistoryMap_ failed: ' + rhe); }
+  return { byGstin: byGstin, byName: byName };
 }
 
 function readNoticeLog_(ss) {
@@ -2495,7 +2686,7 @@ function handleSyncAction(ss, data) {
             var createdFile = folder.createFile(blob);
             driveLink = createdFile.getUrl();
           }
-        } catch (de) {}
+        } catch (de) { console.error('GSTR-2B Drive file save failed for ' + (data.client || wantGstin) + ': ' + de); }
       } else {
         driveLink = existingDrive;
       }
@@ -2524,6 +2715,20 @@ function handleSyncAction(ss, data) {
         pDocCell.insertCheckboxes();
         pDocCell.setValue(Boolean(data.docCollected));
       }
+      upsertPortalHistory_(ss, {
+        category: targetTab,
+        client: data.client || '',
+        gstin: wantGstin,
+        period: String(data.period || ((data.fy || '') + ' / ' + (data.month || ''))),
+        igst: data.igst, cgst: data.cgst, sgst: data.sgst, cess: data.cess,
+        ineligible: data.ineligible, suppliers: data.suppliers,
+        ecomGross: data.ecomGross, ecomNet: data.ecomNet, ecomTcs: data.ecomTcs,
+        ecomPlatforms: data.ecomPlatforms,
+        b2bSellersJson: data.b2bSellersJson, ecoListJson: data.ecoListJson,
+        driveLink: driveLink, updatedAt: nowStr,
+        docCollected: (typeof data.docCollected === 'boolean') ? data.docCollected : undefined,
+        gstr2bStatus: data.gstr2bStatus
+      });
       SpreadsheetApp.flush();
 
       return { status: 'ok', row: targetRow, tab: targetTab, driveLink: driveLink, updatedAt: nowStr };
@@ -2561,6 +2766,9 @@ function handleSyncAction(ss, data) {
         var dCell = dSheet.getRange(dRow, dCols.docCollected);
         dCell.insertCheckboxes();
         dCell.setValue(Boolean(data.docCollected));
+      }
+      if (data.period) {
+        updatePortalHistoryDoc_(ss, data.category || '', data.client || '', wGst, data.period, Boolean(data.docCollected));
       }
       SpreadsheetApp.flush();
       return { status: 'ok', row: dRow, docCollected: Boolean(data.docCollected) };

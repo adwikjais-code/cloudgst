@@ -47,19 +47,64 @@
         const mm = String(document.getElementById("gpMonSel")?.value || "10").padStart(2, "0");
         return `${fy} / ${mm}`;
       }
+      function gpNormPeriodKey(p) {
+        const sp = String(p || "").trim();
+        if (!sp) return "";
+        const m1 = sp.match(/^(\d{4}-\d{2})\s*\/\s*(\d{1,2})$/);
+        if (m1) return `${m1[1]} / ${m1[2].padStart(2, "0")}`;
+        const m2 = sp.match(/^(\d{2})(\d{4})$/);
+        if (m2) {
+          const mm = parseInt(m2[1], 10);
+          const yr = parseInt(m2[2], 10);
+          const startYr = mm >= 4 ? yr : yr - 1;
+          return `${startYr}-${String(startYr + 1).slice(-2)} / ${m2[1]}`;
+        }
+        return sp;
+      }
+      window.gpNormPeriodKey = gpNormPeriodKey;
       function gpIsPeriodMatch(savedPeriod) {
         const sp = String(savedPeriod || "").trim();
         if (!sp) return false;
         const wantLabel = gpGetSelectedPeriod();
         const wantFp = gpGetSelectedFp();
         if (sp === wantLabel || sp === wantFp) return true;
+        if (gpNormPeriodKey(sp) === gpNormPeriodKey(wantLabel)) return true;
         const norm = sp.replace(/\s+/g, "");
         if (norm === wantLabel.replace(/\s+/g, "")) return true;
         return false;
       }
+      function gpEnsurePortalHistory(ref) {
+        if (!ref) return null;
+        if (!ref.portalHistory || typeof ref.portalHistory !== "object") {
+          ref.portalHistory = {};
+        }
+        if (ref.portalData && ref.portalData.period) {
+          const k = gpNormPeriodKey(ref.portalData.period);
+          if (k && !ref.portalHistory[k]) ref.portalHistory[k] = ref.portalData;
+        }
+        return ref.portalHistory;
+      }
+      function gpHasAnyPortalData(c) {
+        if (!c) return false;
+        if (c.portalData) return true;
+        const hist = (c._ref && c._ref.portalHistory) || c.portalHistory;
+        return !!(hist && typeof hist === "object" && Object.keys(hist).length > 0);
+      }
       function gpGetActivePortalData(c) {
-        if (!c || !c.portalData) return null;
-        return gpIsPeriodMatch(c.portalData.period) ? c.portalData : null;
+        if (!c) return null;
+        const ref = c._ref || c;
+        const wantKey = gpNormPeriodKey(gpGetSelectedPeriod());
+        const hist = (ref && ref.portalHistory && typeof ref.portalHistory === "object") ? ref.portalHistory : (c.portalHistory && typeof c.portalHistory === "object" ? c.portalHistory : null);
+        if (hist) {
+          if (wantKey && hist[wantKey]) return hist[wantKey];
+          for (const k of Object.keys(hist)) {
+            const entry = hist[k];
+            if (entry && (gpNormPeriodKey(k) === wantKey || gpIsPeriodMatch(entry.period))) return entry;
+          }
+        }
+        const pd = (ref && ref.portalData) || c.portalData;
+        if (!pd) return null;
+        return gpIsPeriodMatch(pd.period) ? pd : null;
       }
 
       const gpToast = (msg) => {
@@ -128,6 +173,7 @@
             mobile: String(c.mobile || "").trim(),
             category: c.category || "PAID CLINTS",
             portalData: c.portalData || null,
+            portalHistory: (c.portalHistory && typeof c.portalHistory === "object") ? c.portalHistory : null,
             _ref: c
           };
         });
@@ -361,8 +407,11 @@
 
       async function gpSaveToGstDetailsSheet(clientWrap, data, saveDrive) {
         const periodLabel = `${data.fy || document.getElementById("gpFySel")?.value || "2026-27"} / ${String(data.month || document.getElementById("gpMonSel")?.value || "10").padStart(2, "0")}`;
-        const prevSamePeriod = clientWrap._ref.portalData && gpIsPeriodMatch(clientWrap._ref.portalData.period);
-        const _prevPd = prevSamePeriod ? clientWrap._ref.portalData : null;
+        const periodKey = gpNormPeriodKey(periodLabel);
+        const hist = gpEnsurePortalHistory(clientWrap._ref);
+        const _prevPd = (hist && periodKey && hist[periodKey])
+          ? hist[periodKey]
+          : (clientWrap._ref.portalData && gpNormPeriodKey(clientWrap._ref.portalData.period) === periodKey ? clientWrap._ref.portalData : null);
         const merged = gpMergePortalSaveData(_prevPd, data, periodLabel);
         const localPortalObj = merged.localPortalObj;
         localPortalObj.updatedAt = new Date().toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -372,6 +421,7 @@
         const ecoPlat = merged.ecomPlatforms;
         const ecoList = merged.ecoList;
 
+        if (hist && periodKey) hist[periodKey] = localPortalObj;
         clientWrap._ref.portalData = localPortalObj;
         if (typeof saveClients === "function") saveClients();
 
@@ -402,7 +452,9 @@
           b2bSellersJson: _b2bPack.json,
           b2bJsonNote: _b2bPack.note,
           ecoListJson: JSON.stringify(ecoList),
-          docCollected: prevDocCol,
+          // docCollected sirf tab bhejo jab sheet/local history me uska known state ho —
+          // fresh device/offline state me undefined bhejne se sheet ka tick false se overwrite ho jata hai
+          docCollected: _prevPd ? prevDocCol : undefined,
           gstr2bStatus: merged.gstr2bStatus,
           saveDrive: !!saveDrive,
           gstr2bFileName: data.gstr2b?.fileName || "",
@@ -410,8 +462,8 @@
         });
 
         if (res.ok) {
-          if (res.data?.driveLink) clientWrap._ref.portalData.driveLink = res.data.driveLink;
-          if (res.data?.updatedAt) clientWrap._ref.portalData.updatedAt = res.data.updatedAt;
+          if (res.data?.driveLink) localPortalObj.driveLink = res.data.driveLink;
+          if (res.data?.updatedAt) localPortalObj.updatedAt = res.data.updatedAt;
           if (typeof saveClients === "function") saveClients();
           const isPartialSave = !!(localPortalObj.partialNote || localPortalObj.missing?.gstr2b || localPortalObj.missing?.tcs);
           const okLabel = isPartialSave
@@ -488,7 +540,7 @@
         const ready = all.filter(c => c.portalId && c.rawPassword).length;
         const activeFetched = all.filter(c => !!gpGetActivePortalData(c));
         const fetched = activeFetched.length;
-        const hasAnyOldData = all.some(c => !!c.portalData && !gpGetActivePortalData(c));
+        const hasAnyOldData = all.some(c => gpHasAnyPortalData(c) && !gpGetActivePortalData(c));
         const pct = all.length ? Math.round((fetched / all.length) * 100) : 0;
 
         const rb = document.getElementById("gpReadyBadge");
@@ -530,7 +582,7 @@
       }
 
       function gpBuildDrawerHtml(c, st) {
-        const pd = c.portalData;
+        const pd = gpGetActivePortalData(c);
         if (!pd) return "";
         let sellers = Array.isArray(pd.b2bSellers) && pd.b2bSellers.length ? pd.b2bSellers : (st.liveRawData ? gpExtractB2bSellersFromData(st.liveRawData) : []);
         const ecoList = (Array.isArray(pd.ecoList) && pd.ecoList.length)
@@ -1153,6 +1205,7 @@
             category: c.category,
             client: c.clientName,
             gstin: c.gstin,
+            period: pd.period || gpGetSelectedPeriod(),
             docCollected: !!checked
           }).catch(e => ({ ok: false, message: e?.message || "Network error" }));
           if (res.ok) {
@@ -1237,10 +1290,11 @@
       }
       function gpRenderB2bModal() {
         const c = gpGetAppClients().find(x => x.clientKey === gpActiveB2bKey);
-        if (!c || !c.portalData) return;
+        const pd = c ? gpGetActivePortalData(c) : null;
+        if (!c || !pd) return;
         const st = gpGetState(c.clientKey);
-        const rawSellers = (Array.isArray(c.portalData.b2bSellers) && c.portalData.b2bSellers.length)
-          ? c.portalData.b2bSellers
+        const rawSellers = (Array.isArray(pd.b2bSellers) && pd.b2bSellers.length)
+          ? pd.b2bSellers
           : (st.liveRawData ? gpExtractB2bSellersFromData(st.liveRawData) : []);
         const q = (document.getElementById("gpB2bSearchInp")?.value || "").trim().toLowerCase();
         const sellers = rawSellers.filter(s => {
@@ -1250,7 +1304,7 @@
         });
 
         document.getElementById("gpB2bModalTitle").textContent = `${c.clientName} — GSTR-2B B2B Invoices`;
-        document.getElementById("gpB2bModalSub").textContent = `${c.firm || ""} • ${c.gstin || ""} • Period: ${c.portalData.period || "—"}`;
+        document.getElementById("gpB2bModalSub").textContent = `${c.firm || ""} • ${c.gstin || ""} • Period: ${pd.period || "—"}`;
 
         let sumInv = 0, sumTax = 0, sumI = 0, sumC = 0, sumS = 0, hasAnyInv = false;
         const rowsHtml = [];
@@ -2196,7 +2250,7 @@
 
 
       document.getElementById("gpExpandAllBtn")?.addEventListener("click", () => {
-        const fetchedKeys = gpGetFilteredClients().filter(c => !!c.portalData).map(c => c.clientKey);
+        const fetchedKeys = gpGetFilteredClients().filter(c => !!gpGetActivePortalData(c)).map(c => c.clientKey);
         const allOpen = fetchedKeys.length > 0 && fetchedKeys.every(k => gpExpanded.has(k));
         if (allOpen) fetchedKeys.forEach(k => { gpExpanded.delete(k); gpClearAutoHide(k); });
         else fetchedKeys.forEach(k => { gpExpanded.add(k); gpScheduleAutoHide(k); });
@@ -2248,7 +2302,7 @@
       document.getElementById("gpExportCsvBtn")?.addEventListener("click", () => {
         const rows = [["Sr", "Category", "Client", "GSTIN", "Period", "IGST", "CGST", "SGST", "Cess", "Suppliers", "ECom_Gross", "ECom_TCS", "ECO_Platforms", "Drive_Link", "Updated"]];
         gpGetAppClients().forEach(c => {
-          const pd = c.portalData || {};
+          const pd = gpGetActivePortalData(c) || {};
           rows.push([c.sheetSr, c.category, c.clientName, c.gstin, pd.period || "", pd.igst || 0, pd.cgst || 0, pd.sgst || 0, pd.cess || 0, pd.suppliers || 0, pd.ecomGross || 0, pd.ecomTcs || 0, pd.ecomPlatforms || "", pd.driveLink || "", pd.updatedAt || ""]);
         });
         const csv = rows.map(r => r.map(v => '"' + String(v ?? "").replace(/"/g, '""') + '"').join(",")).join("\n");
@@ -2325,8 +2379,8 @@
           try { canLock = !window.CloudGSTNative.bioStatus || window.CloudGSTNative.bioStatus() !== "none"; }
           catch (_) { canLock = true; }
           btn.textContent = canLock
-            ? `🔒 App lock (fingerprint): ${on ? "ON" : "OFF"}`
-            : "🔒 App lock: phone me fingerprint/PIN set nahi hai";
+            ? `🔒 App lock (Face ID / Touch ID): ${on ? "ON" : "OFF"}`
+            : "🔒 App lock: device me Face ID / Touch ID / Passcode set nahi hai";
           btn.className = "px-3 py-2 rounded-xl text-xs font-semibold border transition " + (!canLock
             ? "bg-amber-50 text-amber-800 border-amber-300"
             : (on ? "bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700"
