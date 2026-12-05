@@ -8,7 +8,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private static let authDashboard = URL(string: "https://services.gst.gov.in/services/auth/dashboard")!
     private static let returnsDashboard = URL(string: "https://return.gst.gov.in/returns/auth/dashboard")!
-    private static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+    // v6.3.38: NO fake desktop UA — WebView uses its natural Safari-matching UA (portal WAF accepts it).
     private static let tickDelay: TimeInterval = 2.4
     private static let hardTimeoutSec: TimeInterval = 165
 
@@ -160,7 +160,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         cfg.websiteDataStore = dataStore
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768), configuration: cfg)
-        wv.customUserAgent = Self.desktopUA
+        // default UA (Safari-matching) — v6.3.38
         wv.navigationDelegate = self
         wv.uiDelegate = self
         wv.alpha = 0.01

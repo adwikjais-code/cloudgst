@@ -8,11 +8,13 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
     typealias Callback = (_ requestId: String, _ payloadJson: String) -> Void
 
     private static let loginURL = URL(string: "https://services.gst.gov.in/services/login")!
-    private static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
-
+    // v6.3.38: NO fake desktop UA anywhere. WKWebView sends its natural (Safari-matching) UA.
+    // Native captcha request reuses the WebView's real UA (captured from navigator.userAgent).
     private let slot: Int
     private let dataStore: WKWebsiteDataStore
     private let callback: Callback
+
+    private var naturalUA: String? = nil
 
     private var webView: WKWebView?
     private var reqId: String = ""
@@ -175,7 +177,10 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
         cfg.websiteDataStore = dataStore
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768), configuration: cfg)
-        wv.customUserAgent = Self.desktopUA
+        // default UA (Safari-matching) — v6.3.38; capture real UA for the native captcha request
+        wv.evaluateJavaScript("navigator.userAgent") { [weak self] value, _ in
+            if let ua = value as? String, !ua.isEmpty { self?.naturalUA = ua }
+        }
         wv.navigationDelegate = self
         wv.alpha = 0.01
         wv.isUserInteractionEnabled = false
@@ -338,7 +343,7 @@ final class PhoneLogin: NSObject, WKNavigationDelegate {
                 .joined(separator: "; ")
             var req = URLRequest(url: url, timeoutInterval: 15)
             if !cookieHeader.isEmpty { req.setValue(cookieHeader, forHTTPHeaderField: "Cookie") }
-            req.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
+            if let ua = self.naturalUA, !ua.isEmpty { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
             req.setValue(Self.loginURL.absoluteString, forHTTPHeaderField: "Referer")
             URLSession.shared.dataTask(with: req) { [weak self] data, resp, error in
                 DispatchQueue.main.async {
