@@ -165,8 +165,59 @@ function looksLikePeriod(v) {
 }
 
 // tables = [{head:[[{t,cs,rs}]], body:[[cell,...]]}]
-function parseTcsTables(tables) {
-  const rows = [];
+// "Tax Period" cell -> mmYYYY (jaise "102026"). Unparseable par "" (row drop nahi karte).
+const __MONTH_MAP = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, SEPT: 9, OCT: 10, NOV: 11, DEC: 12 };
+function tcsTaxPeriodToFp(v) {
+  const s = String(v == null ? "" : v).trim().toUpperCase();
+  if (!s) return "";
+  const pad2 = n => (n < 10 ? "0" : "") + n;
+  let m;
+  if ((m = s.match(/^(\d{2})(\d{4})$/))) {
+    const mm = Number(m[1]);
+    return (mm >= 1 && mm <= 12) ? pad2(mm) + m[2] : "";
+  }
+  if ((m = s.match(/^(\d{1,2})[\/\-.](\d{4})$/))) {
+    const mm = Number(m[1]);
+    return (mm >= 1 && mm <= 12) ? pad2(mm) + m[2] : "";
+  }
+  if ((m = s.match(/^(\d{4})[\/\-.](\d{1,2})$/))) {
+    const mm = Number(m[2]);
+    return (mm >= 1 && mm <= 12) ? pad2(mm) + m[1] : "";
+  }
+  const tokens = s.match(/[A-Z]{3,9}/g) || [];
+  let mi = 0;
+  for (const t of tokens) { mi = __MONTH_MAP[t] || __MONTH_MAP[t.slice(0, 3)] || 0; if (mi) break; }
+  if (mi) {
+    const ym = s.match(/\d{4}/);
+    let yr = "";
+    if (ym) yr = ym[0];
+    else {
+      const after = s.match(/[A-Z]{3,9}[^0-9]{0,5}(\d{2})/);
+      if (after) { const yy = Number(after[1]); yr = (yy >= 50 ? "19" : "20") + after[1]; }
+    }
+    if (yr && yr.length === 4) return pad2(mi) + yr;
+  }
+  return "";
+}
+// Rows ko requested period (mmYYYY) par filter — summary page kai baar FY-ke-saare / hidden
+// tables ke rows bhi bheje deta hai; unhe is month ke totals me shamil mat karo.
+// taxPeriod unparseable/missing wali rows KEEP; parsable me se sirf requested; agar EK bhi
+// requested period ka na mile (mismatchAll) to rows=[] + flag — caller isko TCS failure maane.
+function filterTcsRowsByPeriod(rows, wantFp) {
+  const arr = Array.isArray(rows) ? rows : [];
+  const want = tcsTaxPeriodToFp(wantFp);
+  const kept = [];
+  let dropped = 0;
+  for (const r of arr) {
+    const p = r && r.taxPeriod ? tcsTaxPeriodToFp(r.taxPeriod) : "";
+    if (!want || !p || p === want) kept.push(r);
+    else dropped++;
+  }
+  return { rows: kept, kept: kept.length, dropped, mismatchAll: dropped > 0 && kept.length === 0, want };
+}
+
+function parseTcsTables(tables, wantFp) {
+  let rows = [];
   const warnings = [];
   const headersSeen = [];
   let mode = "none";
@@ -216,9 +267,22 @@ function parseTcsTables(tables) {
       }
     }
   }
+  // Is month ke requested period (mmYYYY) ke bahar ke rows totals me shamil mat karo
+  let taxPeriodMismatch = false;
+  if (wantFp) {
+    const filt = filterTcsRowsByPeriod(rows, wantFp);
+    if (filt.dropped) warnings.push(`TCS table ki ${filt.dropped} row(s) dusre period ki thi (requested ${filt.want || wantFp}) — hata di.`);
+    if (filt.mismatchAll) {
+      rows = [];
+      taxPeriodMismatch = true;
+      warnings.push(`Portal ne requested period (${filt.want || wantFp}) ka ek bhi TCS record nahi diya — galat figure save nahi kiya.`);
+    } else {
+      rows = filt.rows;
+    }
+  }
   const sum = f => rows.reduce((s, r) => s + (f(r) || 0), 0);
   return {
-    rows, mode, warnings, headersSeen,
+    rows, mode, warnings, headersSeen, taxPeriodMismatch,
     totals: {
       totalGrossTaxable: sum(r => r.grossTaxableAmount),
       totalReturned: sum(r => r.returnedValue),
@@ -2134,14 +2198,19 @@ function startServer() {
           mark("summaryPage", { buttons: snap.buttons });
           dbg.steps.tcsBodyExcerpt = snap.bodyText.slice(0, 1500);
 
-          const parsed = parseTcsTables(snap.tables);
+          const parsed = parseTcsTables(snap.tables, (typeof per !== "undefined" && per && per.period) ? per.period : "");
           dbg.steps.tcsParseMode = parsed.mode;
           dbg.steps.tcsHeaders = parsed.headersSeen;
           dbg.steps.tcsTableCount = snap.tables.length;
           result.ecommerceTcs = Object.assign({ rows: parsed.rows, mode: parsed.mode }, parsed.totals);
           parsed.warnings.forEach(w => result.warnings.push("[tcs] " + w));
 
-          if (parsed.rows.length) {
+          if (parsed.taxPeriodMismatch) {
+            // Portal ne requested period ka TCS nahi diya (dusre period ka data tha) — galat figure kabhi save na ho;
+            // status=failed se partialOutcome partial.tcs banayega -> app us month ka purana valid TCS rakhega
+            setStatus("tcs", "failed", `Portal ne ${String(per.period)} ka TCS nahi diya (jo dikhaya wo dusre period ka tha) — galat number save nahi kiya. Is month ka TCS dobara try karein.`);
+            dbg.steps.tcsTaxPeriodMismatch = String(per.period);
+          } else if (parsed.rows.length) {
             if (parsed.mode !== "header") setStatus("tcs", "uncertain", "Column header pehchane nahi gaye — numbers portal se zaroor match karein.");
             else if (cnt === 0) setStatus("tcs", "ok", `${parsed.rows.length} ECO row mili (tile par count 0 dikh raha tha, par summary table me data hai).`);
             else if (cnt !== null && cnt !== parsed.rows.length) setStatus("tcs", "uncertain", `Portal ne ${cnt} record bataye par ${parsed.rows.length} row padhi gayi (page 2 ho sakta hai) — portal se match karein.`);
@@ -2376,7 +2445,7 @@ function startServer() {
 }
 
 module.exports = {
-  parseTcsRecordCount, parseAmt, buildColumnLabels, mapTcsColumns, parseTcsTables, parseNoticeTables,
+  parseTcsRecordCount, parseAmt, buildColumnLabels, mapTcsColumns, parseTcsTables, parseNoticeTables, tcsTaxPeriodToFp, filterTcsRowsByPeriod,
   summarizeGstr2B, periodFor, safeFileName, getQuarterForMonth, ERR_TEXT_RE, OK_TEXT_RE,
   // naye helpers bhi test ke liye bahar (browser ke bina testable)
   readJsonFilesFromBuffer, buildB2bSellers, partialOutcome, getMonthName, normalizePeriod,

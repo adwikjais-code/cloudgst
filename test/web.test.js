@@ -839,3 +839,60 @@ test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr
   // Jan–Mar of a FY must rank newer than Dec of the same FY (calendar-year mapping, like gpHistoryLabel)
   assert.ok(true);
 });
+
+/* ----------------------------- TCS taxPeriod filter (history month-wise fix) ----------------------------- */
+test("gstr2b-parser: gpTcsTaxPeriodToFp handles mmYYYY, separators, yyyy-mm and month names", () => {
+  const { gpTcsTaxPeriodToFp } = gstr2bParser;
+  assert.equal(gpTcsTaxPeriodToFp("102026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("032027"), "032027");
+  assert.equal(gpTcsTaxPeriodToFp("10/2026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("10-2026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("2026-10"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("2026/03"), "032026");
+  assert.equal(gpTcsTaxPeriodToFp("October 2026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("Oct-26"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("31 Oct, 2026"), "102026");
+  assert.equal(gpTcsTaxPeriodToFp("NOV 2026"), "112026");
+  assert.equal(gpTcsTaxPeriodToFp("March-2027"), "032027");
+  assert.equal(gpTcsTaxPeriodToFp(""), "");
+  assert.equal(gpTcsTaxPeriodToFp(""), "");
+  assert.equal(gpTcsTaxPeriodToFp(null), "");
+  assert.equal(gpTcsTaxPeriodToFp("132026"), "");
+  assert.equal(gpTcsTaxPeriodToFp("Total"), "");
+});
+
+test("gstr2b-parser: gpFilterTcsRowsByPeriod keeps requested-period + unparseable rows, drops other months", () => {
+  const { gpFilterTcsRowsByPeriod } = gstr2bParser;
+  const mk = (taxPeriod) => ({ ecoGstin: "29AABCU9603R1ZM", taxPeriod, grossTaxableAmount: 100 });
+  const rows = [mk("092026"), mk("112026"), mk("October 2026"), mk("Unknown"), mk(""), mk("112026")];
+  const out = gpFilterTcsRowsByPeriod(rows, "112026");
+  assert.equal(out.rows.length, 4); // 2x 112026 + unparseable + empty
+  assert.equal(out.dropped, 2);
+  assert.equal(out.mismatchAll, false);
+});
+
+test("gstr2b-parser: gpFilterTcsRowsByPeriod flags mismatchAll when everything belongs to other periods", () => {
+  const { gpFilterTcsRowsByPeriod } = gstr2bParser;
+  const rows = [{ taxPeriod: "092026" }, { taxPeriod: "082026" }];
+  const out = gpFilterTcsRowsByPeriod(rows, "112026");
+  assert.equal(out.rows.length, 0);
+  assert.equal(out.dropped, 2);
+  assert.equal(out.mismatchAll, true);
+  const keepAll = gpFilterTcsRowsByPeriod([{ taxPeriod: "" }], "112026");
+  assert.equal(keepAll.rows.length, 1);
+  assert.equal(keepAll.mismatchAll, false);
+});
+
+test("gstr2b-parser: FY-wide table rows are cut down to the requested month (identical-ecom regression)", () => {
+  const { gpFilterTcsRowsByPeriod } = gstr2bParser;
+  const rows = [];
+  ["042026", "052026", "062026", "072026", "082026", "092026", "102026"].forEach(p => {
+    rows.push({ ecoGstin: "29AABCU9603R1ZM", taxPeriod: p, grossTaxableAmount: 1000, tcsIgst: 10, tcsCgst: 0, tcsSgst: 0 });
+    rows.push({ ecoGstin: "07AAACD1234A1Z5", taxPeriod: p, grossTaxableAmount: 500, tcsIgst: 0, tcsCgst: 5, tcsSgst: 5 });
+  });
+  const out = gpFilterTcsRowsByPeriod(rows, "102026");
+  assert.equal(out.rows.length, 2);
+  assert.equal(out.rows[0].grossTaxableAmount, 1000);
+  assert.equal(out.dropped, 12);
+  assert.equal(out.mismatchAll, false);
+});

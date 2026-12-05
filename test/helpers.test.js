@@ -7,7 +7,8 @@ const assert = require("node:assert/strict");
 
 const {
   periodFor, getMonthName, getQuarterForMonth, parseAmt, buildColumnLabels,
-  mapTcsColumns, parseTcsTables, parseTcsRecordCount, parseNoticeTables,
+  mapTcsColumns, parseTcsTables, parseTcsRecordCount, parseNoticeTables, tcsTaxPeriodToFp,
+  filterTcsRowsByPeriod,
   summarizeGstr2B, safeFileName, readJsonFilesFromBuffer, buildB2bSellers,
   normalizePeriod, partialOutcome, ERR_TEXT_RE, OK_TEXT_RE
 } = require("../server.js");
@@ -636,4 +637,49 @@ test("partialOutcome: option off ho to us section ko count hi nahi karte", () =>
   assert.deepEqual(o.asked, ["GSTR-2B"]);
   const o2 = partialOutcome({ gstr2b: { state: "failed", message: "x" } }, { gstr2b: true, tcs: false });
   assert.equal(o2.allFailed, true);
+});
+
+/* ----------------------------- TCS taxPeriod filter (identical-ecom regression) ----------------------------- */
+test("tcsTaxPeriodToFp: period formats normalize to mmYYYY", () => {
+  assert.equal(tcsTaxPeriodToFp("102026"), "102026");
+  assert.equal(tcsTaxPeriodToFp("10/2026"), "102026");
+  assert.equal(tcsTaxPeriodToFp("2027-03"), "032027");
+  assert.equal(tcsTaxPeriodToFp("November 2026"), "112026");
+  assert.equal(tcsTaxPeriodToFp("Nov-26"), "112026");
+  assert.equal(tcsTaxPeriodToFp("Total"), "");
+});
+
+test("parseTcsTables(wantFp): FY-ke-saare rows me se sirf requested month ke rows totals me shamil hote hain", () => {
+  const tcsHeader = [
+    [cell("GSTIN/UIN of E-Commerce Operator", 1, 2), cell("Trade/Legal Name", 1, 2), cell("Taxable Value", 3, 1), cell("Tax Amount", 3, 1), cell("Tax Period", 1, 2)],
+    [cell("Gross"), cell("Returned"), cell("Net"), cell("Integrated Tax"), cell("Central Tax"), cell("State/UT Tax")]
+  ];
+  const body = [];
+  ["092026", "102026", "112026"].forEach(p => {
+    body.push(["29AABCU9603R1ZM", "ECO ONE", "1,00,000.00", "0.00", "1,00,000.00", "0.00", "500.00", "500.00", p]);
+  });
+  const out = parseTcsTables([{ head: tcsHeader, body }], "102026");
+  assert.equal(out.rows.length, 1);
+  assert.equal(out.rows[0].taxPeriod, "102026");
+  assert.equal(out.totals.totalGrossTaxable, 100000);
+  assert.equal(out.totals.totalTcs, 1000);
+  assert.equal(out.taxPeriodMismatch, false);
+});
+
+test("parseTcsTables(wantFp): agar EK BHI row requested period ki na ho to rows khali + taxPeriodMismatch flag", () => {
+  const body = [
+    ["29AABCU9603R1ZM", "ECO ONE", "1,00,000.00", "0.00", "1,00,000.00", "0.00", "500.00", "500.00", "092026"],
+    ["07AAACD1234A1Z5", "ECO TWO", "50,000.00", "0.00", "50,000.00", "0.00", "250.00", "250.00", "082026"]
+  ];
+  const tcsHeader = [
+    [cell("GSTIN/UIN of E-Commerce Operator", 1, 2), cell("Trade/Legal Name", 1, 2), cell("Taxable Value", 3, 1), cell("Tax Amount", 3, 1), cell("Tax Period", 1, 2)],
+    [cell("Gross"), cell("Returned"), cell("Net"), cell("Integrated Tax"), cell("Central Tax"), cell("State/UT Tax")]
+  ];
+  const out = parseTcsTables([{ head: tcsHeader, body }], "112026");
+  assert.equal(out.rows.length, 0);
+  assert.equal(out.taxPeriodMismatch, true);
+  // bina wantFp ke purana behaviour (backward compat)
+  const out2 = parseTcsTables([{ head: tcsHeader, body }]);
+  assert.equal(out2.rows.length, 2);
+  assert.equal(out2.taxPeriodMismatch, false);
 });
