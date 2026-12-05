@@ -170,7 +170,7 @@
         document.getElementById("pinLockOverlay").classList.add("hidden");
         document.getElementById("pinErrorMsg").classList.add("hidden");
         document.getElementById("pinInput").value = "";
-        if (typeof showToast === "function") showToast("👆 Fingerprint verified — app unlock ho gaya!");
+        if (typeof showToast === "function") showToast("🔓 Face ID / Touch ID verified — app unlock ho gaya!");
       } catch (_) {}
     };
 
@@ -867,14 +867,36 @@
           }
 
           if (Array.isArray(data.clients) && data.clients.length > 0) {
+            const _normPer = (p) => {
+              if (typeof window.gpNormPeriodKey === "function") return window.gpNormPeriodKey(p);
+              const sp = String(p || "").trim();
+              const m1 = sp.match(/^(\d{4}-\d{2})\s*\/\s*(\d{1,2})$/);
+              return m1 ? `${m1[1]} / ${m1[2].padStart(2, "0")}` : sp;
+            };
             const portalByKey = new Map();
             const portalByName = new Map();
+            const portalHistByKey = new Map();
+            const portalHistByName = new Map();
             clients.forEach(c => {
-              if (!c.portalData) return;
               const k = getClientKey(c);
               const nm = `${String(c.category || "").toUpperCase()}:${cleanClientKeyName(c.client)}`;
-              if (k) portalByKey.set(k, c.portalData);
-              portalByName.set(nm, c.portalData);
+              const hist = {};
+              if (c.portalHistory && typeof c.portalHistory === "object") {
+                Object.keys(c.portalHistory).forEach(pk => {
+                  const nk = _normPer(pk);
+                  if (nk && c.portalHistory[pk]) hist[nk] = c.portalHistory[pk];
+                });
+              }
+              if (c.portalData) {
+                if (k) portalByKey.set(k, c.portalData);
+                portalByName.set(nm, c.portalData);
+                const pk = _normPer(c.portalData.period);
+                if (pk) hist[pk] = c.portalData;
+              }
+              if (Object.keys(hist).length) {
+                if (k) portalHistByKey.set(k, hist);
+                portalHistByName.set(nm, hist);
+              }
             });
             const pwByUid = new Map();
             const pwByGstin = new Map();
@@ -909,7 +931,37 @@
                   c.rov = loc.rov; c._rovLocal = true; c._rovTs = loc.ts || Date.now();
                 }
               }
-              const locPortal = (k && portalByKey.get(k)) || portalByName.get(nm) || null;
+              const sheetHistRaw = (c.portalHistory && typeof c.portalHistory === "object") ? c.portalHistory : null;
+              const locHist = (k && portalHistByKey.get(k)) || portalHistByName.get(nm) || null;
+              const mergedHist = {};
+              if (locHist) {
+                Object.keys(locHist).forEach(pk => {
+                  const nk = _normPer(pk);
+                  if (nk && locHist[pk]) mergedHist[nk] = locHist[pk];
+                });
+              }
+              if (sheetHistRaw) {
+                Object.keys(sheetHistRaw).forEach(pk => {
+                  const nk = _normPer(pk);
+                  const shEntry = sheetHistRaw[pk];
+                  if (!nk || !shEntry) return;
+                  const locEntry = mergedHist[nk];
+                  if (locEntry) {
+                    const recentLocalDoc = locEntry._docLocalTs && (Date.now() - locEntry._docLocalTs < 30000);
+                    if (shEntry.docCollected === undefined || (recentLocalDoc && Boolean(locEntry.docCollected) !== Boolean(shEntry.docCollected))) {
+                      shEntry.docCollected = Boolean(locEntry.docCollected);
+                      if (locEntry._docLocalTs) shEntry._docLocalTs = locEntry._docLocalTs;
+                    }
+                  }
+                  mergedHist[nk] = shEntry;
+                });
+              }
+              c.portalHistory = mergedHist;
+              const sheetPeriodKey = c.portalData ? _normPer(c.portalData.period) : "";
+              const locPortal = (sheetPeriodKey && c.portalHistory[sheetPeriodKey])
+                || (k && portalByKey.get(k))
+                || portalByName.get(nm)
+                || null;
               if (!c.portalData) {
                 if (locPortal) c.portalData = locPortal;
               } else {
@@ -940,6 +992,10 @@
                     }
                   }
                 }
+              }
+              if (c.portalData && c.portalData.period) {
+                const pk = _normPer(c.portalData.period);
+                if (pk) c.portalHistory[pk] = c.portalData;
               }
               if (c.password) return;
               const matchedPw =

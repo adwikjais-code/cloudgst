@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.31
+  RELEASE_TAG: ios-v6.3.33
 
 jobs:
   build:
@@ -122,14 +122,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.31 — W ROV Filter + Turbo OTP Polish)
+          ## CloudGST iPad / iPhone IPA (v6.3.33 — Portal History Sync + Face-ID Re-lock Fix)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naye Features & Fixes (v6.3.31):
+          ### Naye Features & Fixes (v6.3.33):
+- 🗂️ **Portal History Sync (GSTR-2B / E-Com TCS):** Har tax period ka 2B/TCS data ab Sheet me nayi `Portal_History` tab me save hota hai — fresh install/doosra iPad bhi poori month-wise portal history dikhata hai.
+- ✅ **Doc Collected Overwrite Fix:** Re-fetch Sheet ka Doc Collected tick false se overwrite nahi karta.
+- ⬇️ **GSTR-1 JSON Save Fix:** JSON export sahi (filename, base64) order me.
+- 🔒 **Face-ID Re-lock Fix:** App background se wapas aane par ab Face ID / Touch ID / Passcode dobaara maangega — bina auth ke unlock nahi hoga (pehle background→foreground par lock bypass ho jata tha).
+- 🔇 **Face ID / Touch ID UI wording** + 6.3.31/6.3.32 ke saare updates.
+
+Pichle Updates (v6.3.31) bhi included:
           - 🚫 **`W ROV` Filter Button (Client Page):** Kisi bhi active filter (`Pending`, `Filed`, `PAID`, `Apne`, `Etsy`, `Regular`, `Due`, `Reference`, `Search`) ke saath **`🚫 W ROV`** click karte hi ROV Balance wale clients turant filter out ho jayenge!
           - 🔇 **No Repeat Old OTP on App Open:** `wakeAndCheckNewMail()` + 10-minute freshness cutoff + zero duplicate re-copy (from v6.3.30).
           - 📅 **Packed Monthly Auto-Untick Apps Script:** Latest `APPS_SCRIPT_AppSync.gs` included in Copy Apps Script.
@@ -139,5 +146,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.31 (W ROV Filter + Turbo OTP)" \
+            --title "CloudGST iPad / iPhone v6.3.33 (Portal History Sync + Face-ID Re-lock Fix)" \
             --notes-file notes_ios.md
