@@ -3,24 +3,42 @@ package com.cloudgst.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.DownloadManager;
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.input.InputManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -38,18 +56,29 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.fragment.app.FragmentActivity;
 import androidx.webkit.WebViewAssetLoader;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 /**
- * CloudGST — Android wrapper (v5.9.0).
+ * CloudGST — Android wrapper (v6.0.0 — 5-Tab Parallel Multi-Profile Phone Mode).
  *  - UI: assets/app/ (https://appassets.androidplatform.net se serve) => browser jaisa behaviour
  *  - Swipe-back / back gesture: JS (cloudGstHandleBack) se poochta hai -> modal, page, phir app band
  *  - Fingerprint / Touch ID lock: Android 7 (API 24) se hi chalta hai (androidx.biometric),
@@ -61,10 +90,11 @@ import java.util.concurrent.Executor;
 public class MainActivity extends FragmentActivity {
 
     public static final String APP_URL = "https://appassets.androidplatform.net/assets/app/index.html";
-    public static final String APP_VERSION = "android-5.9.14";
+    public static final String APP_VERSION = "android-" + BuildConfig.VERSION_NAME;
 
     private static final int REQ_FILE = 1001;
     private static final int REQ_STORAGE = 1002;
+    private static final int REQ_NOTIF = 1003;
     private static final String PREFS = "cloudgst";
     private static final String PREF_BIO_LOCK = "bio_lock";
     private static final String TAG = "CloudGST";
@@ -72,16 +102,51 @@ public class MainActivity extends FragmentActivity {
     private WebView web;
     private FrameLayout rootView;
     private View lockView;
+    private View otpPillDot;
+    private boolean wasBackgrounded = false;
+    private final GstOtpEngine.OtpArrivalListener otpArrivalListener = entry -> {
+        if (isFinishing() || lockView != null) return;
+        String suffix = GstOtpEngine.OtpStore.get(this).isAutoCopyEnabled() ? " (Copied!)" : "";
+        toastUi("🔑 GST OTP: " + entry.otp + " · " + entry.clientName + suffix);
+        refreshOtpPillStyle();
+    };
+    private final GstOtpEngine.OtpStateListener otpStateListener = (status, running) -> refreshOtpPillStyle();
     private ValueCallback<Uri[]> filePathCallback;
     private boolean appLoaded = false;
     private boolean bioUnlocked = false;
-    private PhoneFetch phoneFetch;
-    private PhoneLogin phoneLogin;
-    private String phoneLoginId = "";
-    /** Phone-mode fetch ka poora JSON payload (JS chunks me kheenchta hai). */
-    private String phonePayload = "";
-    private String phonePayloadId = "";
+    private static final int MAX_SLOTS = 5;
+    private final PhoneFetch[] phoneFetches = new PhoneFetch[MAX_SLOTS];
+    private final PhoneLogin[] phoneLogins = new PhoneLogin[MAX_SLOTS];
+    private final StringBuilder[] uploadBuffers = new StringBuilder[MAX_SLOTS];
+    private final Map<String, String> phonePayloads = Collections.synchronizedMap(
+            new LinkedHashMap<String, String>(64, 0.75f, false) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > 50;
+                }
+            });
     private SharedPreferences prefs;
+    private InputManager inputManager;
+    private InputManager.InputDeviceListener inputDeviceListener;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean externalKeyboardConnected = false;
+
+    private static final int MAX_SHARE_BYTES = 20 * 1024 * 1024;
+    private static final int MAX_SHARE_FILES = 10;
+    private static final class PendingShareFile {
+        final String name;
+        final String mime;
+        final int size;
+        final String b64;
+        PendingShareFile(String name, String mime, int size, String b64) {
+            this.name = name;
+            this.mime = mime;
+            this.size = size;
+            this.b64 = b64;
+        }
+    }
+    private final List<PendingShareFile> pendingShares = new ArrayList<>();
+    private volatile boolean pageFinished = false;
 
     /** Storage permission ke baad pending save (sirf Android 7/8 ke liye). */
     private String pendingName, pendingB64;
@@ -93,9 +158,29 @@ public class MainActivity extends FragmentActivity {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
 
         rootView = new FrameLayout(this);
-        web = new WebView(this);
+        web = new WebView(this) {
+            @Override
+            public boolean onCheckIsTextEditor() {
+                if (externalKeyboardConnected) return false;
+                return super.onCheckIsTextEditor();
+            }
+
+            @Override
+            public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+                if (externalKeyboardConnected) return null;
+                return super.onCreateInputConnection(outAttrs);
+            }
+        };
         rootView.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            rootView.setOnApplyWindowInsetsListener((v, insets) -> {
+                if (externalKeyboardConnected && insets != null && insets.isVisible(WindowInsets.Type.ime())) {
+                    mainHandler.post(this::hideSoftKeyboard);
+                }
+                return v.onApplyWindowInsets(insets);
+            });
+        }
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -141,14 +226,17 @@ public class MainActivity extends FragmentActivity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                pageFinished = true;
                 view.evaluateJavascript(
                         "window.document.documentElement.classList.add('native-app');",
                         null);
                 injectDownloadBridge(view);
+                injectExternalKeyboardGuard(view);
                 if (bioUnlocked) {
                     view.evaluateJavascript(
                             "(window.cloudGstNativeUnlocked&&window.cloudGstNativeUnlocked())", null);
                 }
+                notifyPendingShareToWeb();
             }
         });
 
@@ -197,7 +285,16 @@ public class MainActivity extends FragmentActivity {
 
         web.addJavascriptInterface(new NativeBridge(this), "CloudGSTNative");
 
+        // ---- Floating GST OTP Pill (bottom-right, matching iPad CloudGST) ----
+        addFloatingOtpPill();
+
         setContentView(rootView);
+
+        // Start built-in Turbo GST OTP listener if already configured & enabled
+        GstOtpEngine.ImapMonitor.get(this).addArrivalListener(otpArrivalListener);
+        GstOtpEngine.ImapMonitor.get(this).addStateListener(otpStateListener);
+        GstOtpEngine.ImapMonitor.get(this).startIfEnabled();
+        refreshOtpPillStyle();
 
         // ---- back / swipe gesture (Android 13+ predictive back) ----
         if (Build.VERSION.SDK_INT >= 33) {
@@ -216,6 +313,34 @@ public class MainActivity extends FragmentActivity {
         } else {
             loadApp();
         }
+        captureSharedIntent(getIntent());
+
+        // ---- external physical/Bluetooth/USB keyboard detection -> suppress on-screen keyboard ----
+        try {
+            inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
+            if (inputManager != null) {
+                inputDeviceListener = new InputManager.InputDeviceListener() {
+                    @Override
+                    public void onInputDeviceAdded(int deviceId) {
+                        syncExternalKeyboardState();
+                    }
+
+                    @Override
+                    public void onInputDeviceRemoved(int deviceId) {
+                        syncExternalKeyboardState();
+                    }
+
+                    @Override
+                    public void onInputDeviceChanged(int deviceId) {
+                        syncExternalKeyboardState();
+                    }
+                };
+                inputManager.registerInputDeviceListener(inputDeviceListener, new Handler(Looper.getMainLooper()));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "inputDeviceListener init fail", t);
+        }
+        syncExternalKeyboardState();
     }
 
     private void loadApp() {
@@ -246,6 +371,302 @@ public class MainActivity extends FragmentActivity {
                 + "}catch(e){}return oc.call(this);};"
                 + "})();";
         view.evaluateJavascript(js, null);
+    }
+
+    // ================= external keyboard: hide on-screen soft keyboard =================
+
+    private static boolean hasTypingKeys(InputDevice dev) {
+        try {
+            boolean[] has = dev.hasKeys(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_SPACE);
+            return has != null && has.length == 3 && has[0] && has[1] && has[2];
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isPhysicalKeyboardDevice(InputDevice dev) {
+        if (dev == null || dev.isVirtual()) return false;
+        int src = dev.getSources();
+        if ((src & InputDevice.SOURCE_KEYBOARD) != InputDevice.SOURCE_KEYBOARD) return false;
+        if (dev.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && dev.isExternal() && hasTypingKeys(dev)) {
+            return true;
+        }
+        return hasTypingKeys(dev);
+    }
+
+    private static boolean isTypingKeyCode(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_SPACE
+                || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                || keyCode == KeyEvent.KEYCODE_DEL
+                || keyCode == KeyEvent.KEYCODE_TAB
+                || (keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z)
+                || (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9)
+                || (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9);
+    }
+
+    private boolean detectExternalKeyboard() {
+        try {
+            Configuration cfg = getResources().getConfiguration();
+            if ((cfg.keyboard == Configuration.KEYBOARD_QWERTY
+                    || cfg.keyboard == Configuration.KEYBOARD_12KEY)
+                    && cfg.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO) {
+                return true;
+            }
+        } catch (Throwable ignored) { }
+        try {
+            for (int id : InputDevice.getDeviceIds()) {
+                if (isPhysicalKeyboardDevice(InputDevice.getDevice(id))) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    boolean isExternalKeyboardConnected() {
+        return externalKeyboardConnected;
+    }
+
+    private void syncExternalKeyboardState() {
+        final boolean detected = detectExternalKeyboard();
+        externalKeyboardConnected = detected;
+        runOnUiThread(() -> applyExternalKeyboardMode(detected));
+    }
+
+    private void applyExternalKeyboardMode(final boolean connected) {
+        try {
+            if (connected && lockView == null) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+                getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                        | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+                getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                        | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+        } catch (Throwable ignored) { }
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && web != null) {
+                imm.restartInput(web);
+            }
+        } catch (Throwable ignored) { }
+        if (connected) {
+            hideSoftKeyboard();
+            mainHandler.postDelayed(this::hideSoftKeyboard, 120);
+        }
+        if (web != null) {
+            try {
+                web.evaluateJavascript(
+                        "(function(){try{if(window.__cgExtKbChanged)window.__cgExtKbChanged("
+                                + (connected ? "true" : "false") + ");}catch(e){}})()",
+                        null);
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    void hideSoftKeyboard() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsController wic = getWindow().getInsetsController();
+                if (wic != null) wic.hide(WindowInsets.Type.ime());
+                if (web != null && web.getWindowInsetsController() != null) {
+                    web.getWindowInsetsController().hide(WindowInsets.Type.ime());
+                }
+            }
+        } catch (Throwable ignored) { }
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm == null) return;
+            View[] views = new View[] {
+                    getCurrentFocus(),
+                    web,
+                    rootView,
+                    getWindow() != null ? getWindow().getDecorView() : null
+            };
+            for (View v : views) {
+                if (v != null && v.getWindowToken() != null) {
+                    imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void injectExternalKeyboardGuard(WebView view) {
+        String js = "(function(){"
+                + "if(window.__cgExtKbInit){"
+                + "  try{if(window.__cgExtKbChanged&&window.CloudGSTNative&&CloudGSTNative.hasExternalKeyboard)"
+                + "    window.__cgExtKbChanged(!!CloudGSTNative.hasExternalKeyboard());}catch(e){}"
+                + "  return;}"
+                + "window.__cgExtKbInit=1;"
+                + "window.__cgExtKb=false;"
+                + "function applyEl(el,on){"
+                + "  if(!el||!el.tagName)return;"
+                + "  var tg=el.tagName.toUpperCase();"
+                + "  if(tg!=='INPUT'&&tg!=='TEXTAREA')return;"
+                + "  var ty=(el.type||'text').toLowerCase();"
+                + "  if(ty==='checkbox'||ty==='radio'||ty==='button'||ty==='submit'||ty==='file'||ty==='hidden')return;"
+                + "  if(on){"
+                + "    if(!el.hasAttribute('data-cg-im-saved'))el.setAttribute('data-cg-im-saved',el.getAttribute('inputmode')||'');"
+                + "    el.setAttribute('inputmode','none');"
+                + "  }else if(el.hasAttribute('data-cg-im-saved')){"
+                + "    var orig=el.getAttribute('data-cg-im-saved');"
+                + "    el.removeAttribute('data-cg-im-saved');"
+                + "    if(orig)el.setAttribute('inputmode',orig);else el.removeAttribute('inputmode');"
+                + "  }"
+                + "}"
+                + "function applyAll(on){try{document.querySelectorAll('input,textarea').forEach(function(el){applyEl(el,on);});}catch(e){}}"
+                + "try{"
+                + "  var origFocus=HTMLElement.prototype.focus;"
+                + "  HTMLElement.prototype.focus=function(){"
+                + "    try{if(window.__cgExtKb)applyEl(this,true);}catch(e){}"
+                + "    var r=origFocus.apply(this,arguments);"
+                + "    try{if(window.__cgExtKb&&window.CloudGSTNative&&CloudGSTNative.hideSoftKeyboard)CloudGSTNative.hideSoftKeyboard();}catch(e){}"
+                + "    return r;"
+                + "  };"
+                + "}catch(e){}"
+                + "window.__cgExtKbChanged=function(on){"
+                + "  window.__cgExtKb=!!on;applyAll(window.__cgExtKb);"
+                + "  if(window.__cgExtKb&&window.CloudGSTNative&&CloudGSTNative.hideSoftKeyboard){try{CloudGSTNative.hideSoftKeyboard();}catch(e){}}"
+                + "};"
+                + "document.addEventListener('pointerdown',function(ev){if(window.__cgExtKb)applyEl(ev.target,true);},true);"
+                + "document.addEventListener('focusin',function(ev){"
+                + "  if(!window.__cgExtKb)return;applyEl(ev.target,true);"
+                + "  if(window.CloudGSTNative&&CloudGSTNative.hideSoftKeyboard){try{CloudGSTNative.hideSoftKeyboard();}catch(e){}}"
+                + "},true);"
+                + "try{"
+                + "  var mo=new MutationObserver(function(muts){"
+                + "    if(!window.__cgExtKb)return;"
+                + "    muts.forEach(function(m){if(!m.addedNodes)return;m.addedNodes.forEach(function(n){"
+                + "      if(n.nodeType!==1)return;applyEl(n,true);"
+                + "      if(n.querySelectorAll)n.querySelectorAll('input,textarea').forEach(function(el){applyEl(el,true);});"
+                + "    });});"
+                + "  });"
+                + "  if(document.body)mo.observe(document.body,{childList:true,subtree:true});"
+                + "}catch(e){}"
+                + "try{if(window.CloudGSTNative&&CloudGSTNative.hasExternalKeyboard)"
+                + "  window.__cgExtKbChanged(!!CloudGSTNative.hasExternalKeyboard());}catch(e){}"
+                + "})();";
+        view.evaluateJavascript(js, null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        GstOtpEngine.setAppForeground(true);
+        syncExternalKeyboardState();
+        refreshOtpPillStyle();
+        if (wasBackgrounded) {
+            wasBackgrounded = false;
+            GstOtpEngine.ImapMonitor.get(this).wakeAndCheckNewMail();
+        } else {
+            GstOtpEngine.ImapMonitor.get(this).startIfEnabled();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        GstOtpEngine.setAppForeground(false);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        wasBackgrounded = true;
+    }
+
+    private void addFloatingOtpPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(12), dp(8), dp(14), dp(8));
+        pill.setElevation(dp(6));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(20));
+        bg.setColor(Color.parseColor("#0f172a"));
+        bg.setStroke(dp(1), Color.parseColor("#334155"));
+        pill.setBackground(bg);
+
+        otpPillDot = new View(this);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dLp.rightMargin = dp(7);
+        pill.addView(otpPillDot, dLp);
+
+        TextView label = new TextView(this);
+        label.setText("🔑 OTP");
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(12.5f);
+        label.setTypeface(null, Typeface.BOLD);
+        pill.addView(label);
+
+        pill.setOnClickListener(v -> GstOtpSettingsDialog.show(
+                this,
+                null,
+                this::requestOtpNotificationPermissionIfNeeded));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.rightMargin = dp(14);
+        lp.bottomMargin = dp(18);
+        rootView.addView(pill, lp);
+    }
+
+    private void refreshOtpPillStyle() {
+        if (otpPillDot == null) return;
+        GstOtpEngine.OtpStore store = GstOtpEngine.OtpStore.get(this);
+        String st = store.getStatus();
+        boolean active = GstOtpEngine.ImapMonitor.get(this).isRunning() || store.isServiceEnabled();
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        if (st.startsWith("Listening")) {
+            dot.setColor(Color.parseColor("#22c55e"));
+        } else if (active) {
+            dot.setColor(Color.parseColor("#f59e0b"));
+        } else {
+            dot.setColor(Color.parseColor("#94a3b8"));
+        }
+        otpPillDot.setBackground(dot);
+    }
+
+    private void requestOtpNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+            }
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        syncExternalKeyboardState();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        try {
+            if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+                InputDevice dev = event.getDevice();
+                boolean fromPhysicalKb = isPhysicalKeyboardDevice(dev)
+                        || (dev != null && !dev.isVirtual() && event.getDeviceId() > 0 && isTypingKeyCode(event.getKeyCode()));
+                if (fromPhysicalKb) {
+                    if (!externalKeyboardConnected) {
+                        externalKeyboardConnected = true;
+                        applyExternalKeyboardMode(true);
+                    } else {
+                        hideSoftKeyboard();
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return super.dispatchKeyEvent(event);
     }
 
     // ================= back handling =================
@@ -397,7 +818,8 @@ public class MainActivity extends FragmentActivity {
             prompt.authenticate(b.build());
         } catch (Throwable t) {
             Log.w(TAG, "biometric prompt fail", t);
-            unlockApp();
+            // Fail-closed: prompt fail hone par app khula na chhodein
+            toastUi("Fingerprint/PIN prompt nahi khul paya — Unlock button se dobara try karein");
         }
     }
 
@@ -406,12 +828,183 @@ public class MainActivity extends FragmentActivity {
         if (lockView != null && lockView.getParent() != null) {
             rootView.removeView(lockView);
         }
+        lockView = null;
         if (web != null && appLoaded) {
             // app khud ka password popup na dikhaye (fingerprint hi unlock hai)
             web.evaluateJavascript(
                     "(window.cloudGstNativeUnlocked&&window.cloudGstNativeUnlocked())", null);
         }
         loadApp();
+        syncExternalKeyboardState();
+        notifyPendingShareToWeb();
+    }
+
+    // ================= incoming Android Share (WhatsApp / Files / Gallery -> CloudGST) =================
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureSharedIntent(intent);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void captureSharedIntent(final Intent intent) {
+        if (intent == null) return;
+        final String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
+
+        final List<Uri> uris = new ArrayList<>();
+        try {
+            if (Intent.ACTION_SEND.equals(action)) {
+                Uri u = Build.VERSION.SDK_INT >= 33
+                        ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class)
+                        : intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (u != null) uris.add(u);
+            } else {
+                ArrayList<Uri> list = Build.VERSION.SDK_INT >= 33
+                        ? intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class)
+                        : intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (list != null) {
+                    for (Uri u : list) {
+                        if (u != null) uris.add(u);
+                    }
+                }
+            }
+            if (uris.isEmpty() && intent.getClipData() != null) {
+                ClipData cd = intent.getClipData();
+                for (int i = 0; i < cd.getItemCount(); i++) {
+                    Uri u = cd.getItemAt(i).getUri();
+                    if (u != null) uris.add(u);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "captureSharedIntent parse fail", t);
+        }
+        if (uris.isEmpty()) return;
+
+        final String fallbackMime = intent.getType();
+        final List<Uri> limited = uris.size() > MAX_SHARE_FILES ? uris.subList(0, MAX_SHARE_FILES) : uris;
+        // Read bytes immediately while temporary URI permission grant is valid (off UI thread)
+        new Thread(() -> {
+            final List<PendingShareFile> loaded = new ArrayList<>();
+            int skippedLarge = 0;
+            for (Uri u : limited) {
+                try {
+                    PendingShareFile pf = readSharedUri(u, fallbackMime);
+                    if (pf != null) loaded.add(pf);
+                    else skippedLarge++;
+                } catch (Throwable t) {
+                    Log.w(TAG, "readSharedUri fail: " + u, t);
+                }
+            }
+            if (loaded.isEmpty()) {
+                if (skippedLarge > 0) toastUi("⚠️ Shared file 20 MB se badi hai — upload nahi ho sakti.");
+                else toastUi("⚠️ Shared file padh nahi paye.");
+                return;
+            }
+            synchronized (pendingShares) {
+                pendingShares.clear();
+                pendingShares.addAll(loaded);
+            }
+            if (skippedLarge > 0) {
+                toastUi("⚠️ " + skippedLarge + " file 20 MB se badi thi, skip kar di gayi.");
+            }
+            runOnUiThread(this::notifyPendingShareToWeb);
+        }).start();
+    }
+
+    private PendingShareFile readSharedUri(Uri uri, String fallbackMime) throws Exception {
+        String mime = null;
+        try { mime = getContentResolver().getType(uri); } catch (Throwable ignored) { }
+        if ((mime == null || mime.isEmpty() || "*/*".equals(mime)) && fallbackMime != null && !"*/*".equals(fallbackMime)) {
+            mime = fallbackMime;
+        }
+        String name = null;
+        try (Cursor c = getContentResolver().query(uri, new String[]{ OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) name = c.getString(idx);
+            }
+        } catch (Throwable ignored) { }
+        if (name == null || name.trim().isEmpty()) {
+            String seg = uri.getLastPathSegment();
+            name = (seg != null && !seg.trim().isEmpty()) ? seg.replaceAll(".*/", "") : ("Shared_" + System.currentTimeMillis());
+        }
+        name = name.trim();
+        if (!name.contains(".") && mime != null) {
+            String ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+            if (ext != null && !ext.isEmpty()) name = name + "." + ext;
+        }
+        if (mime == null || mime.isEmpty()) {
+            String lower = name.toLowerCase();
+            if (lower.endsWith(".csv")) mime = "text/csv";
+            else if (lower.endsWith(".xlsx")) mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            else if (lower.endsWith(".xls")) mime = "application/vnd.ms-excel";
+            else mime = guessMime(name);
+        }
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        int total = 0;
+        byte[] buf = new byte[16384];
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_SHARE_BYTES) return null;
+                bos.write(buf, 0, n);
+            }
+        }
+        byte[] data = bos.toByteArray();
+        String b64 = Base64.encodeToString(data, Base64.NO_WRAP);
+        return new PendingShareFile(name, mime, data.length, b64);
+    }
+
+    private void notifyPendingShareToWeb() {
+        if (lockView != null || web == null || !pageFinished) return;
+        boolean has;
+        synchronized (pendingShares) {
+            has = !pendingShares.isEmpty();
+        }
+        if (!has) return;
+        web.evaluateJavascript(
+                "(function(){try{if(window.cloudGstHandleSharedFiles)window.cloudGstHandleSharedFiles();}catch(e){}})()",
+                null);
+    }
+
+    String getPendingShareMetaJson() {
+        JSONArray arr = new JSONArray();
+        synchronized (pendingShares) {
+            for (int i = 0; i < pendingShares.size(); i++) {
+                PendingShareFile f = pendingShares.get(i);
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("idx", i);
+                    o.put("name", f.name);
+                    o.put("mime", f.mime);
+                    o.put("size", f.size);
+                    o.put("b64Len", f.b64.length());
+                    arr.put(o);
+                } catch (Exception ignored) { }
+            }
+        }
+        return arr.toString();
+    }
+
+    String getPendingShareChunk(int idx, int offset, int len) {
+        synchronized (pendingShares) {
+            if (idx < 0 || idx >= pendingShares.size()) return "";
+            String s = pendingShares.get(idx).b64;
+            if (offset < 0 || offset >= s.length()) return "";
+            int end = Math.min(s.length(), offset + Math.max(1, len));
+            return s.substring(offset, end);
+        }
+    }
+
+    void clearPendingShare() {
+        synchronized (pendingShares) {
+            pendingShares.clear();
+        }
     }
 
     // ================= downloads =================
@@ -534,8 +1127,23 @@ public class MainActivity extends FragmentActivity {
     @Override
     protected void onDestroy() {
         try {
-            if (phoneFetch != null) phoneFetch.destroy();
-            if (phoneLogin != null) phoneLogin.destroy();
+            GstOtpEngine.ImapMonitor.get(this).removeArrivalListener(otpArrivalListener);
+            GstOtpEngine.ImapMonitor.get(this).removeStateListener(otpStateListener);
+            if (isFinishing()) {
+                // User exited CloudGST -> stop OTP listener & foreground service completely (0% battery when closed)
+                GstOtpEngine.ImapMonitor.get(this).stopForAppExit();
+            }
+        } catch (Exception ignored) { }
+        try {
+            if (inputManager != null && inputDeviceListener != null) {
+                inputManager.unregisterInputDeviceListener(inputDeviceListener);
+            }
+        } catch (Exception ignored) { }
+        try {
+            for (int i = 0; i < MAX_SLOTS; i++) {
+                if (phoneFetches[i] != null) phoneFetches[i].destroy();
+                if (phoneLogins[i] != null) phoneLogins[i].destroy();
+            }
         } catch (Exception ignored) { }
         if (web != null) {
             web.destroy();
@@ -549,149 +1157,161 @@ public class MainActivity extends FragmentActivity {
     }
 
     /** JS se bulane wala bridge: window.CloudGSTNative.* */
-    // ================= Phone mode: bina cloud, background (invisible) fetch =================
+    // ================= Phone mode: 5-Tab Multi-Profile background (invisible) fetch =================
 
-    /**
-     * JS bridge thread se bulaya jata hai — isliye WebView/View ka poora kaam UI thread par.
-     * (v5.9.6 me yahi galti thi: non-UI thread se WebView banane par app turant band ho jata tha.)
-     */
-    String startPhoneFetch(final String fyLabel, final String monLabel) {
-        final String id = "pf" + System.currentTimeMillis();
+    int clampSlot(int slot) {
+        int max = PhoneLogin.multiProfileSupported() ? MAX_SLOTS : 1;
+        if (slot < 0) return 0;
+        return Math.min(slot, max - 1);
+    }
+
+    String startPhoneFetchSlot(final int rawSlot, final String fyLabel, final String monLabel) {
+        final int slot = clampSlot(rawSlot);
+        final String id = "pf_" + slot + "_" + System.currentTimeMillis() + "_" + (int) (Math.random() * 9000 + 1000);
         final String fy = fyLabel == null ? "" : fyLabel;
         final String mon = monLabel == null ? "" : monLabel;
         runOnUiThread(() -> {
             try {
-                if (phoneFetch == null) {
-                    phoneFetch = new PhoneFetch(this, (rid, payload) -> runOnUiThread(
+                if (phoneFetches[slot] == null) {
+                    phoneFetches[slot] = new PhoneFetch(this, slot, (rid, payload) -> runOnUiThread(
                             () -> deliverPhonePayload(rid, payload)));
                 }
-                phoneFetch.start(id, fy, mon, rootView);
+                phoneFetches[slot].start(id, fy, mon, rootView);
             } catch (Throwable t) {
-                Log.e(TAG, "phone fetch start fail", t);
+                Log.e(TAG, "phone fetch start fail slot=" + slot, t);
                 deliverPhonePayload(id, "{\"ok\":false,\"source\":\"phone\",\"code\":\"start_failed\","
-                        + "\"error\":\"Phone mode start nahi ho paya (" + String.valueOf(t.getMessage())
-                        + "). ☁️ Cloud mode try karein.\"}");
+                        + "\"error\":\"Phone mode Tab " + (slot + 1) + " start nahi ho paya (" + String.valueOf(t.getMessage()) + ").\"}");
             }
         });
         return id;
     }
 
-    /** Phone-mode result app JS ko deta hai (chunks me, kyunki 2B JSON bada hota hai). */
+    void initPhoneUploadSlot(final int rawSlot) {
+        final int slot = clampSlot(rawSlot);
+        synchronized (uploadBuffers) {
+            uploadBuffers[slot] = new StringBuilder(65536);
+        }
+    }
+
+    void appendPhoneUploadSlot(final int rawSlot, final String chunk) {
+        final int slot = clampSlot(rawSlot);
+        if (chunk == null || chunk.isEmpty()) return;
+        synchronized (uploadBuffers) {
+            if (uploadBuffers[slot] == null) uploadBuffers[slot] = new StringBuilder(65536);
+            // Cap upload JSON base64 buffer at 30MB to prevent OOM
+            if (uploadBuffers[slot].length() + chunk.length() <= 30 * 1024 * 1024) {
+                uploadBuffers[slot].append(chunk);
+            }
+        }
+    }
+
+    String startPhoneUploadGstr1Slot(final int rawSlot, final String fyLabel, final String monLabel, final String fileName) {
+        final int slot = clampSlot(rawSlot);
+        final String b64;
+        synchronized (uploadBuffers) {
+            b64 = uploadBuffers[slot] == null ? "" : uploadBuffers[slot].toString();
+            uploadBuffers[slot] = null;
+        }
+        final String id = "pu_" + slot + "_" + System.currentTimeMillis() + "_" + (int) (Math.random() * 9000 + 1000);
+        final String fy = fyLabel == null ? "" : fyLabel;
+        final String mon = monLabel == null ? "" : monLabel;
+        final String fname = fileName == null ? "GSTR1.json" : fileName;
+        runOnUiThread(() -> {
+            try {
+                if (phoneFetches[slot] == null) {
+                    phoneFetches[slot] = new PhoneFetch(this, slot, (rid, payload) -> runOnUiThread(
+                            () -> deliverPhonePayload(rid, payload)));
+                }
+                phoneFetches[slot].startUploadGstr1(id, fy, mon, fname, b64, rootView);
+            } catch (Throwable t) {
+                Log.e(TAG, "phone upload start fail slot=" + slot, t);
+                deliverPhonePayload(id, "{\"ok\":false,\"source\":\"phone\",\"code\":\"start_failed\","
+                        + "\"error\":\"Phone mode GSTR-1 upload Tab " + (slot + 1) + " start nahi ho paya (" + String.valueOf(t.getMessage()) + ").\"}");
+            }
+        });
+        return id;
+    }
+
     void deliverPhonePayload(String id, String payload) {
         try {
-            phonePayload = payload == null ? "" : payload;
-            phonePayloadId = id == null ? "" : id;
+            if (id == null || id.isEmpty()) return;
+            phonePayloads.put(id, payload == null ? "" : payload);
             if (web == null) return;
             web.evaluateJavascript(
                     "(function(){try{if(window.gpPhoneFetchReady)window.gpPhoneFetchReady("
-                            + org.json.JSONObject.quote(phonePayloadId) + ");}catch(e){}})()", null);
+                            + org.json.JSONObject.quote(id) + ");}catch(e){}})()", null);
         } catch (Throwable t) {
             Log.e(TAG, "deliverPhonePayload fail", t);
         }
     }
 
-    // ---------- 📱 Phone login (cloud jaisa: captcha app me, login back me) ----------
-
-    void startPhoneLogin(final String id, final String user, final String pass) {
+    void startPhoneLoginSlot(final int rawSlot, final String id, final String user, final String pass) {
+        final int slot = clampSlot(rawSlot);
         try {
-            phoneLoginId = id == null ? "" : id;
-            if (phoneLogin == null) {
-                phoneLogin = new PhoneLogin(this, payload -> runOnUiThread(
-                        () -> deliverPhonePayload(phoneLoginId, payload)));
+            if (phoneLogins[slot] == null) {
+                phoneLogins[slot] = new PhoneLogin(this, slot, (rid, payload) -> runOnUiThread(
+                        () -> deliverPhonePayload(rid, payload)));
             }
-            if (phoneLogin.isBusy()) {
-                deliverPhonePayload(phoneLoginId, "{\"ok\":false,\"source\":\"phone\",\"code\":\"busy\","
-                        + "\"error\":\"Phone login pehle se chal raha hai — thoda rukein.\"}");
+            if (phoneLogins[slot].isBusy()) {
+                deliverPhonePayload(id, "{\"ok\":false,\"source\":\"phone\",\"code\":\"busy\","
+                        + "\"error\":\"Tab " + (slot + 1) + " par login pehle se chal raha hai.\"}");
                 return;
             }
-            phoneLogin.start(phoneLoginId, user, pass, rootView);
+            phoneLogins[slot].start(id, user, pass, rootView);
         } catch (Throwable t) {
-            Log.e(TAG, "phone login start fail", t);
-            deliverPhonePayload(phoneLoginId, "{\"ok\":false,\"source\":\"phone\",\"code\":\"start_failed\","
-                    + "\"error\":\"Phone login start nahi ho paya. ☁️ Cloud mode try karein.\"}");
+            Log.e(TAG, "phone login start fail slot=" + slot, t);
+            deliverPhonePayload(id, "{\"ok\":false,\"source\":\"phone\",\"code\":\"start_failed\","
+                    + "\"error\":\"Phone login start nahi ho paya.\"}");
         }
     }
 
-    void phoneLoginSubmitCaptcha(final String captcha) {
+    void phoneLoginSubmitCaptchaSlot(final int rawSlot, final String captcha) {
+        final int slot = clampSlot(rawSlot);
         try {
-            if (phoneLogin == null) return;
-            phoneLogin.submitCaptcha(captcha);
+            if (phoneLogins[slot] == null) return;
+            phoneLogins[slot].submitCaptcha(captcha);
         } catch (Throwable t) {
-            Log.e(TAG, "phone login captcha fail", t);
+            Log.e(TAG, "phone login captcha fail slot=" + slot, t);
         }
     }
 
-    void phoneLoginSubmitOtp(final String otp) {
+    void phoneLoginSubmitOtpSlot(final int rawSlot, final String otp) {
+        final int slot = clampSlot(rawSlot);
         try {
-            if (phoneLogin == null) return;
-            phoneLogin.submitOtp(otp);
+            if (phoneLogins[slot] == null) return;
+            phoneLogins[slot].submitOtp(otp);
         } catch (Throwable t) {
-            Log.e(TAG, "phone login otp fail", t);
+            Log.e(TAG, "phone login otp fail slot=" + slot, t);
         }
     }
 
-    // ===== App ke ANDAR login overlay (alag portal screen/redirect nahi) =====
-    private LinearLayout loginOverlay;
-    private FrameLayout loginBody;
+    void cancelPhoneSlot(final int rawSlot) {
+        final int slot = clampSlot(rawSlot);
+        try {
+            if (phoneLogins[slot] != null) phoneLogins[slot].cancel();
+        } catch (Throwable t) {
+            Log.w(TAG, "cancelPhoneSlot login fail slot=" + slot, t);
+        }
+        try {
+            if (phoneFetches[slot] != null) phoneFetches[slot].cancel();
+        } catch (Throwable t) {
+            Log.w(TAG, "cancelPhoneSlot fetch fail slot=" + slot, t);
+        }
+        synchronized (uploadBuffers) {
+            uploadBuffers[slot] = null;
+        }
+    }
 
     void setLoginOverlayVisible(boolean show) {
+        // 100% hidden phone mode: GST Portal screen/overlay kabhi screen par nahi khulega.
         try {
-            if (show) {
-                if (loginOverlay == null) {
-                    loginOverlay = new LinearLayout(this);
-                    loginOverlay.setOrientation(LinearLayout.VERTICAL);
-                    loginOverlay.setBackgroundColor(Color.parseColor("#0f172a"));
-
-                    LinearLayout bar = new LinearLayout(this);
-                    bar.setOrientation(LinearLayout.HORIZONTAL);
-                    bar.setGravity(Gravity.CENTER_VERTICAL);
-                    bar.setPadding(dp(12), dp(10), dp(8), dp(10));
-                    bar.setBackgroundColor(Color.parseColor("#0f172a"));
-
-                    TextView t = new TextView(this);
-                    t.setText("🔐 GST Portal login — captcha/OTP daalein, login hote hi apne aap aage chala jayega");
-                    t.setTextColor(Color.parseColor("#e2e8f0"));
-                    t.setTextSize(12f);
-                    bar.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                    Button close = new Button(this);
-                    close.setText("✕");
-                    close.setTextColor(Color.parseColor("#e2e8f0"));
-                    close.setBackgroundColor(Color.parseColor("#1e293b"));
-                    close.setOnClickListener(v -> setLoginOverlayVisible(false));
-                    bar.addView(close);
-                    loginOverlay.addView(bar, new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-                    loginBody = new FrameLayout(this);
-                    loginOverlay.addView(loginBody, new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-                }
-                if (loginOverlay.getParent() == null) {
-                    rootView.addView(loginOverlay, new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                }
-                loginOverlay.bringToFront();
-                if (phoneLogin != null && phoneLogin.web() != null && loginBody != null) {
-                    WebView wv = phoneLogin.web();
-                    ViewGroup p = (ViewGroup) wv.getParent();
-                    if (p != null && p != loginBody) p.removeView(wv);
-                    loginBody.removeAllViews();
-                    loginBody.addView(wv, new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                    wv.setAlpha(1f);
-                    wv.setClickable(true);
-                    wv.setFocusable(true);
-                    wv.setFocusableInTouchMode(true);
-                }
-            } else {
-                if (loginOverlay != null && loginOverlay.getParent() != null) {
-                    rootView.removeView(loginOverlay);
-                }
-                // WebView wapas chhupa hua (app ke peechhe)
-                if (phoneLogin != null && phoneLogin.web() != null && loginBody != null) {
-                    WebView wv = phoneLogin.web();
-                    loginBody.removeAllViews();
+            for (int i = 0; i < MAX_SLOTS; i++) {
+                if (phoneLogins[i] != null && phoneLogins[i].web() != null) {
+                    WebView wv = phoneLogins[i].web();
+                    wv.setAlpha(0f);
+                    wv.setClickable(false);
+                    wv.setFocusable(false);
+                    wv.setFocusableInTouchMode(false);
                     if (wv.getParent() == null) {
                         rootView.addView(wv, 0, new FrameLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -699,38 +1319,52 @@ public class MainActivity extends FragmentActivity {
                 }
             }
         } catch (Throwable t) {
-            Log.e(TAG, "login overlay fail", t);
+            Log.e(TAG, "login overlay hide fail", t);
         }
     }
 
-    /** App JS poll karta hai — push (evaluateJavascript) fail ho jaye to bhi jawab pahunchta hai. */
     String phonePayloadFor(String id) {
         try {
-            if (id == null || !id.equals(phonePayloadId)) return "";
-            return phonePayload == null ? "" : phonePayload;
+            if (id == null || id.isEmpty()) return "";
+            String v = phonePayloads.get(id);
+            return v == null ? "" : v;
         } catch (Throwable t) {
             return "";
         }
     }
 
-    /** Abhi kaam kis step par hai (progress/debug ke liye). */
+    void clearPhonePayload(String id) {
+        try {
+            if (id != null && !id.isEmpty()) phonePayloads.remove(id);
+        } catch (Throwable ignored) { }
+    }
+
     String phoneStage() {
         try {
-            if (phoneLogin != null && phoneLogin.isBusy()) return "login:" + phoneLogin.stage();
-            if (phoneFetch != null && phoneFetch.isBusy()) return "fetch:" + phoneFetch.stage();
-            if (phoneLogin != null) return "login:" + phoneLogin.stage();
-            if (phoneFetch != null) return "fetch:" + phoneFetch.stage();
-        } catch (Throwable ignored) { }
-        return "";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < MAX_SLOTS; i++) {
+                if (phoneLogins[i] != null && phoneLogins[i].isBusy()) {
+                    if (sb.length() > 0) sb.append(" | ");
+                    sb.append("T").append(i + 1).append(":login:").append(phoneLogins[i].stage());
+                } else if (phoneFetches[i] != null && phoneFetches[i].isBusy()) {
+                    if (sb.length() > 0) sb.append(" | ");
+                    sb.append("T").append(i + 1).append(":fetch:").append(phoneFetches[i].stage());
+                }
+            }
+            return sb.length() > 0 ? sb.toString() : "idle";
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     String phonePayloadChunk(String id, int offset, int len) {
         try {
-        if (id == null || !id.equals(phonePayloadId) || phonePayload == null) return "";
-        int L = Math.max(1, Math.min(len, 400000));
-        if (offset < 0 || offset >= phonePayload.length()) return "";
-        int end = Math.min(phonePayload.length(), offset + L);
-        return phonePayload.substring(offset, end);
+            if (id == null || id.isEmpty()) return "";
+            String p = phonePayloads.get(id);
+            if (p == null) return "";
+            int L = Math.max(1, Math.min(len, 400000));
+            if (offset < 0 || offset >= p.length()) return "";
+            return p.substring(offset, Math.min(p.length(), offset + L));
         } catch (Throwable t) {
             return "";
         }
@@ -854,22 +1488,91 @@ public class MainActivity extends FragmentActivity {
             });
         }
 
-        /** 📱 Phone login (cloud jaisa): chhupe WebView me login page, captcha image app ko. */
+        /** Kitne parallel isolated tabs support hain (Multi-Profile par 5, warna 1). */
         @JavascriptInterface
-        public String phoneLoginStart(final String user, final String pass) {
-            final String id = "pl" + System.currentTimeMillis();
-            act.runOnUiThread(() -> act.startPhoneLogin(id, user, pass));
+        public int phoneMaxParallel() {
+            return PhoneLogin.multiProfileSupported() ? MAX_SLOTS : 1;
+        }
+
+        @JavascriptInterface
+        public String phoneLoginStartSlot(final int slot, final String user, final String pass) {
+            final int s = act.clampSlot(slot);
+            final String id = "pl_" + s + "_" + System.currentTimeMillis() + "_" + (int) (Math.random() * 9000 + 1000);
+            act.runOnUiThread(() -> act.startPhoneLoginSlot(s, id, user, pass));
             return id;
         }
 
         @JavascriptInterface
+        public void phoneLoginCaptchaSlot(final int slot, final String captcha) {
+            act.runOnUiThread(() -> act.phoneLoginSubmitCaptchaSlot(slot, captcha));
+        }
+
+        @JavascriptInterface
+        public void phoneLoginOtpSlot(final int slot, final String otp) {
+            act.runOnUiThread(() -> act.phoneLoginSubmitOtpSlot(slot, otp));
+        }
+
+        @JavascriptInterface
+        public void phoneCancelSlot(final int slot) {
+            act.runOnUiThread(() -> act.cancelPhoneSlot(slot));
+        }
+
+        @JavascriptInterface
+        public String phoneFetch2bSlot(final int slot, final String fyLabel, final String monLabel) {
+            try {
+                return act.startPhoneFetchSlot(slot, fyLabel, monLabel);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean phoneUploadAvailable() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean phoneUploadInit(final int slot) {
+            try {
+                act.initPhoneUploadSlot(slot);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean phoneUploadAppend(final int slot, final String b64Chunk) {
+            try {
+                act.appendPhoneUploadSlot(slot, b64Chunk);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String phoneUploadGstr1Slot(final int slot, final String fyLabel, final String monLabel, final String fileName) {
+            try {
+                return act.startPhoneUploadGstr1Slot(slot, fyLabel, monLabel, fileName);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public String phoneLoginStart(final String user, final String pass) {
+            return phoneLoginStartSlot(0, user, pass);
+        }
+
+        @JavascriptInterface
         public void phoneLoginCaptcha(final String captcha) {
-            act.runOnUiThread(() -> act.phoneLoginSubmitCaptcha(captcha));
+            phoneLoginCaptchaSlot(0, captcha);
         }
 
         @JavascriptInterface
         public void phoneLoginOtp(final String otp) {
-            act.runOnUiThread(() -> act.phoneLoginSubmitOtp(otp));
+            phoneLoginOtpSlot(0, otp);
         }
 
         @JavascriptInterface
@@ -877,54 +1580,64 @@ public class MainActivity extends FragmentActivity {
             return true;
         }
 
-        /** App ke andar login overlay dikhao/chhupao (portal screen par redirect nahi). */
         @JavascriptInterface
         public void phoneLoginVisible(final boolean show) {
             act.runOnUiThread(() -> act.setLoginOverlayVisible(show));
         }
 
-        /** JS isse poll karti hai (har 1.2s) — jawab ka bharosa. */
         @JavascriptInterface
         public String phonePayloadFor(final String id) {
-            try {
-                return act.phonePayloadFor(id);
-            } catch (Throwable t) {
-                return "";
-            }
+            return act.phonePayloadFor(id);
+        }
+
+        @JavascriptInterface
+        public void clearPhonePayload(final String id) {
+            act.clearPhonePayload(id);
         }
 
         @JavascriptInterface
         public String phoneStage() {
-            try {
-                return act.phoneStage();
-            } catch (Throwable t) {
-                return "";
-            }
+            return act.phoneStage();
         }
 
-        /** Phone mode: phone par login session se GSTR-2B JSON (chhupe WebView me, screen par kuch nahi). */
         @JavascriptInterface
         public String phoneFetch2b(final String fyLabel, final String monLabel) {
-            try {
-                return act.startPhoneFetch(fyLabel, monLabel);
-            } catch (Exception e) {
-                return "";
-            }
+            return phoneFetch2bSlot(0, fyLabel, monLabel);
         }
 
-        /** Phone mode result chunks (bade JSON ke liye). */
         @JavascriptInterface
         public String phoneFetchChunk(final String id, final int offset, final int len) {
-            try {
-                return act.phonePayloadChunk(id, offset, len);
-            } catch (Exception e) {
-                return "";
-            }
+            return act.phonePayloadChunk(id, offset, len);
         }
 
         @JavascriptInterface
         public boolean phoneFetchAvailable() {
             return true;
+        }
+
+        @JavascriptInterface
+        public boolean hasExternalKeyboard() {
+            return act.isExternalKeyboardConnected();
+        }
+
+        @JavascriptInterface
+        public void hideSoftKeyboard() {
+            act.runOnUiThread(() -> act.hideSoftKeyboard());
+        }
+
+        @JavascriptInterface
+        public String getPendingShareMeta() {
+            return act.getPendingShareMetaJson();
+        }
+
+        @JavascriptInterface
+        public String getPendingShareChunk(final int idx, final int offset, final int len) {
+            return act.getPendingShareChunk(idx, offset, len);
+        }
+
+        @JavascriptInterface
+        public void clearPendingShare() {
+            act.clearPendingShare();
         }
 
         @JavascriptInterface

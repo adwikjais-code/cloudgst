@@ -1,0 +1,165 @@
+name: Ocan Scanner iPad / iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ocan-scanner-ios/**'
+      - '.github/workflows/ocan-scanner-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ocan-scanner-ios-v1.0
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate 1024x1024 opaque AppIcon
+        run: |
+          swift - <<'SWIFT'
+          import AppKit
+          import Foundation
+
+          let dstPath = "ocan-scanner-ios/OcanScanner/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+          let size = NSSize(width: 1024, height: 1024)
+          guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+          ) else { fatalError("bitmap alloc failed") }
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+
+          // Deep teal-to-ocean gradient
+          let grad = NSGradient(
+            starting: NSColor(red: 0.04, green: 0.19, blue: 0.28, alpha: 1.0),
+            ending: NSColor(red: 0.05, green: 0.48, blue: 0.42, alpha: 1.0)
+          )!
+          grad.draw(in: NSRect(origin: .zero, size: size), angle: -45)
+
+          // Document sheet outline with corner scan marks
+          let docRect = NSRect(x: 200, y: 185, width: 624, height: 654)
+          let docPath = NSBezierPath(roundedRect: docRect, xRadius: 68, yRadius: 68)
+          NSColor(white: 1.0, alpha: 0.13).setFill()
+          docPath.fill()
+          NSColor(white: 1.0, alpha: 0.85).setStroke()
+          docPath.lineWidth = 18
+          docPath.stroke()
+
+          // Glowing scan laser bar across document
+          let barRect = NSRect(x: 150, y: 495, width: 724, height: 22)
+          let barPath = NSBezierPath(roundedRect: barRect, xRadius: 11, yRadius: 11)
+          NSColor(red: 0.32, green: 0.96, blue: 0.72, alpha: 1.0).setFill()
+          barPath.fill()
+
+          // Crisp title "OCAN"
+          let pStyle = NSMutableParagraphStyle()
+          pStyle.alignment = .center
+          let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 195, weight: .black),
+            .foregroundColor: NSColor.white,
+            .paragraphStyle: pStyle
+          ]
+          "OCAN".draw(in: NSRect(x: 0, y: 545, width: 1024, height: 230), withAttributes: titleAttrs)
+
+          // Bottom subtitle "SCANNER"
+          let subAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 100, weight: .heavy),
+            .foregroundColor: NSColor(red: 0.78, green: 0.99, blue: 0.92, alpha: 1.0),
+            .paragraphStyle: pStyle
+          ]
+          "SCANNER".draw(in: NSRect(x: 0, y: 270, width: 1024, height: 130), withAttributes: subAttrs)
+
+          NSGraphicsContext.restoreGraphicsState()
+          guard let cg = rep.cgImage else { fatalError("cgImage nil") }
+          let ctx = CGContext(
+            data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+          )!
+          ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+          let opaque = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+          let png = opaque.representation(using: .png, properties: [:])!
+          try png.write(to: URL(fileURLWithPath: dstPath))
+          print("Generated Ocan Scanner AppIcon-1024.png:", png.count, "bytes")
+          SWIFT
+
+      - name: Install XcodeGen & generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ocan-scanner-ios
+          xcodegen generate
+
+      - name: Build unsigned Release iphoneos app
+        run: |
+          cd ocan-scanner-ios
+          set -o pipefail
+          xcodebuild \
+            -project OcanScanner.xcodeproj \
+            -scheme OcanScanner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log || {
+              grep -E "error:" build.log | head -n 25 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+              exit 65
+            }
+
+      - name: Package Ocan-Scanner-v1.0.ipa & verify
+        run: |
+          APP_PATH="ocan-scanner-ios/build/Build/Products/Release-iphoneos/OcanScanner.app"
+          test -d "$APP_PATH"
+          rm -rf Payload Ocan-Scanner-v1.0.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/OcanScanner.app
+          zip -r9 Ocan-Scanner-v1.0.ipa Payload
+          ls -lh Ocan-Scanner-v1.0.ipa
+
+      - name: Publish GitHub Release with Ocan-Scanner-v1.0.ipa
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test -f Ocan-Scanner-v1.0.ipa
+          cat > notes_ocan.md <<'EOF'
+          ## Ocan Scanner — Native iPad / iPhone Document Scanner (v1.0 IPA)
+
+          **100% Free, Zero Login, Zero Ads, Zero Watermark, Zero Paywall!**
+
+          ### iPad par SideStore se install kaise karein:
+          1. iPad par Safari me neeche **`Ocan-Scanner-v1.0.ipa`** download karein.
+          2. **`LocalDevVPN`** Connect karein.
+          3. **`SideStore`** → **My Apps** → **`+`** → Downloads se **`Ocan-Scanner-v1.0.ipa`** select karein!
+
+          ### Key Features (v1.0):
+          - 📷 **Smart Camera Scanner (`VisionKit`):** Auto page-edge detect, perspective straighten & multi-page batch scan + Import from Photos & multi-page PDFs.
+          - 🪪 **ID Card 2-in-1 Mode:** Front + Back Aadhaar/PAN/ID Card scan karke 1 clean A4 page par automatically set kar deta hai.
+          - ✍️ **Signature Studio (Draw or Import from Photo):** Apple Pencil ya finger se smooth signature draw karein (Black/Navy/Blue/Green ink) ya paper par sign ki photo import karein (auto transparent background!) — page par kahin bhi drag, resize, rotate karke stamp karein.
+          - 📝 **Add Custom Text & Quick Stamps on Any Page:** Kisi bhi document par apna text likhein (Font Size, Bold, Color, White Cover Box, Yellow Highlight, Stamp Border) + 1-tap `Self Attested`, `True Copy`, `Date`, `PAID`, `VERIFIED` stamps!
+          - 🎨 **Pro Scan Filters + Offline OCR:** `Magic Color`, `Crisp B&W`, `Grayscale`, `Vivid`, Brightness/Contrast, Rotate 90°, aur 1-tap Apple Vision OCR text copy.
+          - 📄 **Smart PDF / JPEG Export & Compressor:** High Quality, Balanced, Compact (≤ 1 MB), aur GST Ultra-Small (≤ 100 KB) PDF export.
+          - ☁️ **Google Drive Auto-Sync (`ocan scaner`):** Har scan ka **PDF** + poora **`ocan_scanner_data.json`** backup sidha aapke Google Drive ke **`ocan scaner`** folder me save hota hai — bina roz-roz login kiye!
+          EOF
+          {
+            echo '```'
+            shasum -a 256 Ocan-Scanner-v1.0.ipa
+            ls -lh Ocan-Scanner-v1.0.ipa
+            echo '```'
+          } >> notes_ocan.md
+          gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
+          git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
+          gh release create "$RELEASE_TAG" \
+            "Ocan-Scanner-v1.0.ipa" \
+            --target "$GITHUB_SHA" \
+            --title "Ocan Scanner iPad / iPhone v1.0 (IPA)" \
+            --notes-file notes_ocan.md

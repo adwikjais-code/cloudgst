@@ -1,0 +1,133 @@
+name: Windows Desktop App (.exe)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'desktop/**'
+      - 'web/**'
+      - 'scripts/build-web.js'
+      - 'APPS_SCRIPT_AppSync.gs'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: windows-v6.3.31
+  CSC_IDENTITY_AUTO_DISCOVERY: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build web assets & run tests
+        shell: bash
+        run: |
+          npm ci --ignore-scripts
+          npm run build:web
+          npm test
+
+      - name: Stage web bundle & generate Windows ICO from J&A logo
+        shell: powershell
+        run: |
+          if (Test-Path "desktop/app") { Remove-Item -Recurse -Force "desktop/app" }
+          Copy-Item -Recurse "android/app/src/main/assets/app" "desktop/app"
+          Copy-Item "android/app/src/main/res/drawable-nodpi/splash_logo.png" "desktop/icon.png"
+
+          Add-Type -AssemblyName System.Drawing
+          $src = [System.Drawing.Image]::FromFile((Resolve-Path "desktop/icon.png").Path)
+          $sizes = @(16, 32, 48, 64, 128, 256)
+          $pngFrames = @()
+          foreach ($sz in $sizes) {
+            $bmp = New-Object System.Drawing.Bitmap($sz, $sz)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.Clear([System.Drawing.Color]::FromArgb(255, 0x12, 0x26, 0x5C))
+            $pad = [int]([Math]::Round($sz * 0.08))
+            $g.DrawImage($src, $pad, $pad, $sz - $pad * 2, $sz - $pad * 2)
+            $g.Dispose()
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $pngFrames += ,@($sz, $ms.ToArray())
+            $ms.Dispose()
+            $bmp.Dispose()
+          }
+          $src.Dispose()
+
+          $outPath = Join-Path (Resolve-Path "desktop").Path "icon.ico"
+          $fs = [System.IO.File]::Open($outPath, [System.IO.FileMode]::Create)
+          $bw = New-Object System.IO.BinaryWriter($fs)
+          # ICONDIR header
+          $bw.Write([UInt16]0)
+          $bw.Write([UInt16]1)
+          $bw.Write([UInt16]$pngFrames.Count)
+          $offset = 6 + 16 * $pngFrames.Count
+          foreach ($f in $pngFrames) {
+            $sz = $f[0]; $bytes = $f[1]
+            $bw.Write([Byte]($(if ($sz -ge 256) { 0 } else { $sz })))
+            $bw.Write([Byte]($(if ($sz -ge 256) { 0 } else { $sz })))
+            $bw.Write([Byte]0)
+            $bw.Write([Byte]0)
+            $bw.Write([UInt16]1)
+            $bw.Write([UInt16]32)
+            $bw.Write([UInt32]$bytes.Length)
+            $bw.Write([UInt32]$offset)
+            $offset += $bytes.Length
+          }
+          foreach ($f in $pngFrames) { $bw.Write($f[1]) }
+          $bw.Close()
+          $fs.Close()
+          Get-Item $outPath | Select-Object Name, Length
+
+      - name: Install desktop dependencies & build Windows .exe
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          npm install
+          npx electron-builder --win nsis portable
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Publish GitHub Release with CloudGST-Setup.exe & CloudGST-Portable.exe
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test -f desktop/dist/CloudGST-Setup.exe
+          test -f desktop/dist/CloudGST-Portable.exe
+          cat > notes_win.md <<'EOF'
+          ## CloudGST Windows PC App (v6.3.31 — W ROV Filter + Monthly Auto-Untick Script)
+
+          ### Install kaise karein (1-Click):
+          1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
+             *(Agar Windows SmartScreen "Windows protected your PC" dikhaye to **More info** → **Run anyway** par click karein — yeh app aapke khud ke repo se bana hai).*
+          2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
+          3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
+
+          ### Naye Features (v6.3.31):
+          - 🚫 **`W ROV` Filter Button (Client Page):** Kisi bhi active filter (`Pending`, `Filed`, `PAID`, `Apne`, `Etsy`, `Regular`, `Due`, `Reference`, `Search`) ke saath **`🚫 W ROV`** click karte hi ROV Balance wale clients turant filter out ho jayenge!
+          - 📅 **Packed Monthly Auto-Untick Apps Script:** Latest `APPS_SCRIPT_AppSync.gs` (har mahine 1 tarikh IST ko automatic `FILLING STATUS` untick) app ke Copy Apps Script me packed hai.
+          EOF
+          {
+            echo '```'
+            sha256sum desktop/dist/CloudGST-Setup.exe desktop/dist/CloudGST-Portable.exe
+            ls -lh desktop/dist/CloudGST-Setup.exe desktop/dist/CloudGST-Portable.exe
+            echo '```'
+          } >> notes_win.md
+          gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
+          git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
+          gh release create "$RELEASE_TAG" \
+            "desktop/dist/CloudGST-Setup.exe" \
+            "desktop/dist/CloudGST-Portable.exe" \
+            --target "$GITHUB_SHA" \
+            --title "CloudGST Windows PC v6.3.31 (W ROV Filter + Setup & Portable .exe)" \
+            --notes-file notes_win.md

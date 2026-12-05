@@ -1,10 +1,11 @@
 {
   "name": "gst-cloud-bridge",
-  "version": "1.29.1",
+  "version": "1.29.5",
   "description": "Cloud Playwright bridge for GST Portal (Notices, GSTR-2B, E-Commerce TCS Gross Taxable, GSTR-1 JSON Upload)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "build:web": "node scripts/build-web.js",
     "test": "node --test"
   },
   "dependencies": {
@@ -14,5 +15,9 @@
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "pdfjs-dist": "^3.11.174",
+    "tailwindcss": "^3.4.17"
   }
 }

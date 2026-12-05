@@ -115,7 +115,7 @@ function getTabCols(sheet) {
     cols.portalPeriod, cols.portalNoticesCount, cols.portalNotices,
     cols.gstr2bIgst, cols.gstr2bCgst, cols.gstr2bSgst, cols.gstr2bCess, cols.gstr2bIneligible, cols.gstr2bSuppliers,
     cols.ecomGross, cols.ecomNet, cols.ecomTcs, cols.ecomPlatforms, cols.b2bSellersJson, cols.ecoListJson,
-    cols.gstr2bDriveLink, cols.portalUpdatedAt, cols.docCollected
+    cols.gstr2bDriveLink, cols.portalUpdatedAt, cols.docCollected, cols.gstr2bStatus
   );
   return cols;
 }
@@ -674,8 +674,14 @@ function onOpen() {
     .addItem('🔧 Fix / Restore All Missing Formulas (DUE MON, ROV, Active)', 'restoreMissingSheetFormulas')
     .addItem('🆓 Apne Tab: PT Date -> FREE (Free Account)', 'markApneTabAsFreeAccounts')
     .addSeparator()
+    .addItem('📅 Monthly Auto-Untick ON Karein (Har Mahine 1 Tarikh Ko)', 'installMonthlyFilingResetTrigger')
+    .addItem('🔄 Abhi Sabhi Filing Status Untick Karein (Manual Reset)', 'resetMonthlyFilingStatusNow')
+    .addSeparator()
     .addItem('🗑️ Cleanup Unlinked Folders (Sirf 78 App Clients Rakhe)', 'cleanupUnwantedClientFolders')
     .addToUi();
+  try {
+    ensureMonthlyFilingStatusReset_(SpreadsheetApp.getActiveSpreadsheet(), PropertiesService.getScriptProperties());
+  } catch (mrErr) {}
 }
 
 // Menu: Purane/toote ROV IMPORTRANGE links ko STATEMENT ID ki live Master Etsy sheet se link karein (jaha ROV column maujood ho)
@@ -1385,9 +1391,246 @@ function getOrCreateFeeSheet(ss, tabName, headers) {
   return sh;
 }
 
-function readFeeData(ss) {
-  var out = { supported: true, ledger: [], profiles: {}, customFees: {}, rates: null };
+// ---- SYNC_SECRET Auth & Safe GET Helpers ----
+function getSyncSecret_() {
   try {
+    return String(PropertiesService.getScriptProperties().getProperty('SYNC_SECRET') || '').trim();
+  } catch (e) {
+    return '';
+  }
+}
+
+function timingSafeEqualStr_(a, b) {
+  var s1 = String(a || '');
+  var s2 = String(b || '');
+  var diff = s1.length ^ s2.length;
+  var maxLen = Math.max(s1.length, s2.length);
+  for (var i = 0; i < maxLen; i++) {
+    var c1 = i < s1.length ? s1.charCodeAt(i) : 0;
+    var c2 = i < s2.length ? s2.charCodeAt(i) : 0;
+    diff |= (c1 ^ c2);
+  }
+  return diff === 0;
+}
+
+function isAppsScriptAuthorized_(e, data) {
+  var expected = getSyncSecret_();
+  if (!expected) return true; // Backward compat: unconfigured Sheet tab tak open rehta hai jab tak SYNC_SECRET set na ho
+  var provided = '';
+  if (data && data.syncSecret !== undefined && data.syncSecret !== null) {
+    provided = String(data.syncSecret).trim();
+  } else if (data && data.secret !== undefined && data.secret !== null) {
+    provided = String(data.secret).trim();
+  } else if (e && e.parameter) {
+    provided = String(e.parameter.syncSecret || e.parameter.secret || '').trim();
+  }
+  return Boolean(provided) && timingSafeEqualStr_(provided, expected);
+}
+
+function isSafeGetAction_(action) {
+  return action === 'getAllRov' || action === 'getEtsyMasterUrl' || action === 'listGstr1Json' || action === 'readGstr1Json';
+}
+
+function getSheetDataVer_(props) {
+  try {
+    var p = props || PropertiesService.getScriptProperties();
+    var v = String(p.getProperty('SHEET_DATA_VER') || '').trim();
+    if (!v) {
+      v = String(Date.now());
+      p.setProperty('SHEET_DATA_VER', v);
+    }
+    return v;
+  } catch (e) {
+    return '';
+  }
+}
+
+function bumpSheetDataVer_() {
+  try {
+    var p = PropertiesService.getScriptProperties();
+    var prev = Number(p.getProperty('SHEET_DATA_VER') || 0) || 0;
+    var now = Date.now();
+    var v = String(now > prev ? now : prev + 1);
+    p.setProperty('SHEET_DATA_VER', v);
+    return v;
+  } catch (e) {
+    return '';
+  }
+}
+
+// =========================================================================
+// AUTOMATIC MONTHLY FILING STATUS RESET (PAID CLINTS + Apne -> FILLING STATUS)
+// Har mahine 1 tarikh (00:00 IST / Asia/Kolkata) par sabhi ticked (TRUE)
+// checkboxes automatic untick (FALSE) ho jaate hain taaki naye mahine ki
+// filing ke baad dobara tick kar sakein.
+// =========================================================================
+var FILING_RESET_TZ = 'Asia/Kolkata';
+var FILING_RESET_MONTH_PROP = 'FILING_STATUS_MONTH';
+
+function getCurrentIstYearMonth_() {
+  try {
+    var ym = Utilities.formatDate(new Date(), FILING_RESET_TZ, 'yyyy-MM');
+    if (/^\d{4}-\d{2}$/.test(ym)) return ym;
+  } catch (e) {}
+  var d = new Date(Date.now() + 19800000); // UTC+05:30 IST fallback
+  var y = d.getUTCFullYear();
+  var m = String(d.getUTCMonth() + 1);
+  return y + '-' + (m.length < 2 ? '0' + m : m);
+}
+
+function untickAllFilingStatusInSheet_(ss) {
+  var totalUnticked = 0;
+  var byTab = {};
+  ['PAID CLINTS', 'Apne'].forEach(function(tabName) {
+    var sheet = ss.getSheetByName(tabName);
+    if (!sheet) return;
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) return;
+    var cols = getTabCols(sheet);
+    if (!cols.filed || cols.filed < 1) return;
+
+    var range = sheet.getRange(2, cols.filed, lastRow - 1, 1);
+    var vals = range.getValues();
+    var tabUnticked = 0;
+    for (var i = 0; i < vals.length; i++) {
+      var v = vals[i][0];
+      if (v === true || String(v).trim().toUpperCase() === 'TRUE') {
+        vals[i][0] = false;
+        tabUnticked++;
+      }
+    }
+    if (tabUnticked > 0) {
+      range.setValues(vals);
+      totalUnticked += tabUnticked;
+    }
+    byTab[tabName] = tabUnticked;
+  });
+  if (totalUnticked > 0) {
+    try { SpreadsheetApp.flush(); } catch (fe) {}
+    bumpSheetDataVer_();
+  }
+  return { unticked: totalUnticked, byTab: byTab };
+}
+
+function ensureMonthlyFilingStatusReset_(ss, props) {
+  var p = props || PropertiesService.getScriptProperties();
+  var curMonth = getCurrentIstYearMonth_();
+  var lastMonth = String(p.getProperty(FILING_RESET_MONTH_PROP) || '').trim();
+  if (lastMonth === curMonth) {
+    return { reset: false, month: curMonth, unticked: 0 };
+  }
+
+  var lock = null;
+  try {
+    lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+  } catch (le) {
+    lock = null;
+  }
+
+  try {
+    lastMonth = String(p.getProperty(FILING_RESET_MONTH_PROP) || '').trim();
+    if (lastMonth === curMonth) {
+      return { reset: false, month: curMonth, unticked: 0 };
+    }
+    // Pehli baar deploy hone par current month ke existing ticks wipe nahi honge;
+    // sirf current month record hoga aur agle mahine 1 tarikh ko auto-untick hoga.
+    if (!lastMonth) {
+      p.setProperty(FILING_RESET_MONTH_PROP, curMonth);
+      return { reset: false, initialized: true, month: curMonth, unticked: 0 };
+    }
+
+    var res = untickAllFilingStatusInSheet_(ss);
+    p.setProperty(FILING_RESET_MONTH_PROP, curMonth);
+    p.setProperty('FILING_STATUS_LAST_RESET', curMonth + ' (' + res.unticked + ' unticked from ' + lastMonth + ')');
+    try { Logger.log('Monthly Filing Status Reset (' + lastMonth + ' -> ' + curMonth + '): ' + res.unticked + ' unticked'); } catch (lg) {}
+    return { reset: true, prevMonth: lastMonth, month: curMonth, unticked: res.unticked, byTab: res.byTab };
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (re) {}
+    }
+  }
+}
+
+// Time-driven trigger handler: har ghante check karta hai (IST month);
+// 99.8% runs me <10ms me exit hota hai, aur har mahine 1 tarikh 00:00-01:00 IST par
+// PAID CLINTS aur Apne dono tabs ke sabhi FILLING STATUS checkboxes untick kar deta hai.
+function resetMonthlyFilingStatus() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var props = PropertiesService.getScriptProperties();
+  return ensureMonthlyFilingStatusReset_(ss, props);
+}
+
+// Menu: 1-Click Auto Monthly Untick Trigger Enable Karein
+function installMonthlyFilingResetTrigger() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var props = PropertiesService.getScriptProperties();
+  var curMonth = getCurrentIstYearMonth_();
+  if (!props.getProperty(FILING_RESET_MONTH_PROP)) {
+    props.setProperty(FILING_RESET_MONTH_PROP, curMonth);
+  }
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'resetMonthlyFilingStatus') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('resetMonthlyFilingStatus')
+    .timeBased()
+    .everyHours(1)
+    .create();
+
+  var msg = '✅ Monthly Auto-Untick ON ho gaya!\n\n' +
+    '• Current Month locked: ' + curMonth + ' (aapke is mahine ke ticks safe hain).\n' +
+    '• Ab har naye mahine ki 1 tarikh (12:00 AM - 1:00 AM IST) ko PAID CLINTS aur Apne dono tabs ke FILLING STATUS checkboxes automatic untick (FALSE) ho jayenge.\n' +
+    '• CloudGST app bhi automatic updated Pending status dikhayega.';
+  try {
+    SpreadsheetApp.getUi().alert('Monthly Auto-Untick Enabled', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {
+    try { ss.toast(msg, 'Monthly Auto-Untick', 12); } catch (te) {}
+  }
+  return { status: 'ok', month: curMonth };
+}
+
+// Menu: Manual Reset (Confirmation ke saath abhi sabhi checkboxes untick karein)
+function resetMonthlyFilingStatusNow() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (e) {}
+  if (ui) {
+    var confirm = ui.alert(
+      'Sabhi Filing Status Untick Karein?',
+      'Kya aap PAID CLINTS aur Apne dono tabs ke sabhi ticked FILLING STATUS checkboxes ko abhi untick (FALSE) karna chahte hain?',
+      ui.ButtonSet.YES_NO
+    );
+    if (confirm !== ui.Button.YES) return { status: 'cancelled' };
+  }
+  var res = untickAllFilingStatusInSheet_(ss);
+  var curMonth = getCurrentIstYearMonth_();
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty(FILING_RESET_MONTH_PROP, curMonth);
+  props.setProperty('FILING_STATUS_LAST_RESET', curMonth + ' (manual: ' + res.unticked + ' unticked)');
+  var msg = '✅ ' + res.unticked + ' clients ka FILLING STATUS untick ho gaya! (PAID CLINTS: ' + (res.byTab['PAID CLINTS'] || 0) + ', Apne: ' + (res.byTab['Apne'] || 0) + ')';
+  try { ss.toast(msg, 'Filing Status Reset', 10); } catch (te) {}
+  return { status: 'ok', unticked: res.unticked, byTab: res.byTab, month: curMonth };
+}
+
+function getDeletedReceiptTombstones_() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty('FEE_DELETED_RECEIPTS') || '[]';
+    var arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.map(function(x) { return String(x || '').trim(); }).filter(Boolean) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function readFeeData(ss) {
+  var out = { supported: true, ledger: [], profiles: {}, customFees: {}, rates: null, revision: 0, deletedReceipts: [] };
+  try {
+    var props = PropertiesService.getScriptProperties();
+    out.revision = Number(props.getProperty('FEE_REVISION') || 0) || 0;
+    out.deletedReceipts = getDeletedReceiptTombstones_();
     var lSh = ss.getSheetByName('_FeeLedger');
     if (lSh && lSh.getLastRow() >= 2) {
       var lColCount = Math.max(lSh.getLastColumn(), 14);
@@ -1460,14 +1703,74 @@ function saveFeeData(ss, data) {
   var lock = LockService.getScriptLock();
   try { lock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Script busy, dobara try karein' }; }
   try {
+    var props = PropertiesService.getScriptProperties();
     var nowIso = new Date().toISOString();
+    var curRev = Number(props.getProperty('FEE_REVISION') || 0) || 0;
+    var baseRev = (data.baseRevision !== undefined && data.baseRevision !== null && data.baseRevision !== '')
+      ? Number(data.baseRevision) : null;
+
+    var storedDeleted = getDeletedReceiptTombstones_();
+    var incomingDeleted = Array.isArray(data.deletedReceipts) ? data.deletedReceipts : [];
+    var deletedSet = {};
+    var nextDeleted = [];
+    storedDeleted.concat(incomingDeleted).forEach(function(id) {
+      var clean = String(id || '').trim();
+      if (clean && !deletedSet[clean]) {
+        deletedSet[clean] = true;
+        nextDeleted.push(clean);
+      }
+    });
+    if (nextDeleted.length > 500) nextDeleted = nextDeleted.slice(-500);
+
+    var incomingLedger = Array.isArray(data.ledger) ? data.ledger : [];
+    var incomingProfiles = (data.profiles && typeof data.profiles === 'object') ? data.profiles : {};
+    var incomingCustom = (data.customFees && typeof data.customFees === 'object') ? data.customFees : {};
+    var incomingRates = data.rates || null;
+
+    var merged = false;
+    var ledger = [];
+    var profiles = {};
+    var customFees = {};
+    var finalRates = incomingRates;
+
+    if (baseRev !== null && !isNaN(baseRev) && curRev > baseRev && !data.forceOverwrite) {
+      // Concurrent device ne naya fee revision save kiya tha — blind overwrite ke bajaye safe merge
+      merged = true;
+      var cur = readFeeData(ss);
+      var seenSig = {};
+      var addRow = function(item) {
+        if (!item) return;
+        var rNo = String(item.receiptNo || '').trim();
+        if (rNo && deletedSet[rNo]) return;
+        var sig = rNo ? ('R:' + rNo) : ('S:' + String(item.clientKey || item.client || '') + '|' + String(item.date || '') + '|' + String(item.amount || 0));
+        if (seenSig[sig]) return;
+        seenSig[sig] = true;
+        ledger.push(item);
+      };
+      incomingLedger.forEach(addRow);
+      (cur.ledger || []).forEach(addRow);
+
+      Object.keys(cur.profiles || {}).forEach(function(k) { profiles[k] = cur.profiles[k]; });
+      Object.keys(incomingProfiles).forEach(function(k) { profiles[k] = incomingProfiles[k]; });
+
+      Object.keys(cur.customFees || {}).forEach(function(k) { customFees[k] = cur.customFees[k]; });
+      Object.keys(incomingCustom).forEach(function(k) { customFees[k] = incomingCustom[k]; });
+      if (!finalRates && cur.rates) finalRates = cur.rates;
+    } else {
+      ledger = incomingLedger.filter(function(item) {
+        var rNo = item && item.receiptNo ? String(item.receiptNo).trim() : '';
+        return !(rNo && deletedSet[rNo]);
+      });
+      profiles = incomingProfiles;
+      customFees = incomingCustom;
+    }
+
     var lHeaders = ['ReceiptNo', 'ClientKey', 'ClientName', 'Firm', 'PayDate', 'Months', 'Amount', 'Mode', 'NewPtDate', 'Remarks', 'GSTIN', 'UpdatedAt', 'ActivePaidMonths', 'SaleMonthTag'];
     var lSh = getOrCreateFeeSheet(ss, '_FeeLedger', lHeaders);
     lSh.getRange(1, 1, 1, lHeaders.length).setValues([lHeaders]).setFontWeight('bold');
     if (lSh.getLastRow() >= 2) {
       lSh.getRange(2, 1, lSh.getLastRow() - 1, Math.max(lSh.getLastColumn(), 14)).clearContent();
     }
-    var ledger = Array.isArray(data.ledger) ? data.ledger : [];
     if (ledger.length > 0) {
       var lRows = ledger.map(function(item) {
         return [
@@ -1500,8 +1803,6 @@ function saveFeeData(ss, data) {
     if (pSh.getLastRow() >= 2) {
       pSh.getRange(2, 1, pSh.getLastRow() - 1, Math.max(pSh.getLastColumn(), 11)).clearContent();
     }
-    var profiles = (data.profiles && typeof data.profiles === 'object') ? data.profiles : {};
-    var customFees = (data.customFees && typeof data.customFees === 'object') ? data.customFees : {};
     var clientNamesMap = (data.clientNames && typeof data.clientNames === 'object') ? data.clientNames : {};
     var keysMap = {};
     Object.keys(profiles).forEach(function(k) { keysMap[k] = true; });
@@ -1526,14 +1827,14 @@ function saveFeeData(ss, data) {
         Math.max(0, Number(pr.activeDueMon) || 0),
         cf,
         nowIso,
-        i === 0 && data.rates ? 'DEFAULT_RATES' : '',
-        i === 0 && data.rates ? JSON.stringify(data.rates) : '',
+        i === 0 && finalRates ? 'DEFAULT_RATES' : '',
+        i === 0 && finalRates ? JSON.stringify(finalRates) : '',
         Math.max(0, Number(pr.activePaidMon) || 0),
         actJson
       ]);
     }
-    if (pRows.length === 0 && data.rates) {
-      pRows.push(['', '', '', '', '', '', nowIso, 'DEFAULT_RATES', JSON.stringify(data.rates), 0, '']);
+    if (pRows.length === 0 && finalRates) {
+      pRows.push(['', '', '', '', '', '', nowIso, 'DEFAULT_RATES', JSON.stringify(finalRates), 0, '']);
     }
     if (pRows.length > 0) {
       pSh.getRange(2, 1, pRows.length, 2).setNumberFormat('@');
@@ -1541,11 +1842,14 @@ function saveFeeData(ss, data) {
       pSh.getRange(2, 11, pRows.length, 1).setNumberFormat('@');
       pSh.getRange(2, 1, pRows.length, 11).setValues(pRows);
     }
-    if (data.rates && Number(data.rates.apne || 0) === 0) {
+    if (finalRates && Number(finalRates.apne || 0) === 0) {
       syncApneFreeAccountsInSheet(ss, 0);
     }
+    var nextRev = curRev + 1;
+    props.setProperty('FEE_REVISION', String(nextRev));
+    props.setProperty('FEE_DELETED_RECEIPTS', JSON.stringify(nextDeleted));
     SpreadsheetApp.flush();
-    return { status: 'ok', feeSaved: true, ledgerCount: ledger.length, profileCount: allKeys.length };
+    return { status: 'ok', feeSaved: true, revision: nextRev, deletedReceipts: nextDeleted, merged: merged, ledgerCount: ledger.length, profileCount: allKeys.length };
   } catch (err) {
     return { status: 'error', message: String(err) };
   } finally {
@@ -1611,31 +1915,52 @@ function getAllRov(data) {
   }
 }
 
-// 3. doGet: Sheet -> App Sync
+// 3. doGet: Sheet -> App Sync (safe read-only; mutations blocked; SYNC_SECRET enforced when set)
 function doGet(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
 
   if (e && e.parameter && e.parameter.payload) {
     try {
       var data = JSON.parse(decodeURIComponent(e.parameter.payload));
-      if (data && data.action === 'etsyStatement') { return jsonOut(processEtsyStatement(data)); }
-      if (data && data.action === 'getEtsyMasterUrl') { return jsonOut(getEtsyMasterUrl(data)); }
-      if (data && data.action === 'getAllRov') { return jsonOut(getAllRov(data)); }
-      if (data && data.action === 'saveFeeData') { return jsonOut(saveFeeData(ss, data)); }
-      return jsonOut(handleSyncAction(ss, data));
+      if (!isAppsScriptAuthorized_(e, data)) {
+        return jsonOut({ status: 'error', code: 'unauthorized', message: 'SYNC_SECRET required or mismatch.' });
+      }
+      var act = data && data.action ? String(data.action) : '';
+      if (!isSafeGetAction_(act)) {
+        return jsonOut({ status: 'error', code: 'method_not_allowed', message: 'Mutations POST request se bhejein (GET sirf read-only sync ke liye hai).' });
+      }
+      if (act === 'getEtsyMasterUrl') { return jsonOut(getEtsyMasterUrl(data)); }
+      if (act === 'getAllRov') { return jsonOut(getAllRov(data)); }
+      if (act === 'listGstr1Json') { return jsonOut(listGstr1Json(data)); }
+      if (act === 'readGstr1Json') { return jsonOut(readGstr1Json(data)); }
+      return jsonOut({ status: 'error', code: 'method_not_allowed', message: 'Unsupported GET action.' });
     } catch(err) {
       return jsonOut({ status: 'error', message: String(err) });
     }
   }
 
+  if (!isAppsScriptAuthorized_(e, null)) {
+    return jsonOut({ status: 'error', code: 'unauthorized', message: 'SYNC_SECRET required or mismatch.' });
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  try { ensureMonthlyFilingStatusReset_(ss, props); } catch (mrErr) {}
+  var curDataVer = getSheetDataVer_(props);
+  var reqClientVer = (e && e.parameter && e.parameter.clientVer) ? String(e.parameter.clientVer).trim() : '';
+  var forceFull = (e && e.parameter && String(e.parameter.force || '') === '1');
+  if (reqClientVer && !forceFull && curDataVer && reqClientVer === curDataVer) {
+    return jsonOut({ status: 'ok', notModified: true, dataVer: curDataVer });
+  }
+
+  var hasSyncSecret = Boolean(getSyncSecret_());
   var feeData = readFeeData(ss);
   var apneRate = (feeData && feeData.rates && feeData.rates.apne !== undefined) ? Number(feeData.rates.apne) : 0;
-  if (apneRate === 0) {
+  if (forceFull && apneRate === 0) {
     try { syncApneFreeAccountsInSheet(ss, 0); } catch (ae) {}
   }
 
   var parentFolder = null;
-  try { parentFolder = DriveApp.getFolderById(CLIENTS_FOLDER_ID); } catch(err) {}
+  var parentFolderLoaded = false;
 
   var result = [];
   var uid = 1;
@@ -1663,6 +1988,12 @@ function doGet(e) {
       var folderId = cols.folderId > 0 ? (r[cols.folderId - 1] || '').toString().trim() : '';
       var statementId = cols.statementId > 0 ? (r[cols.statementId - 1] || '').toString().trim() : '';
       var folderUrl = folderId ? 'https://drive.google.com/drive/folders/' + folderId : '';
+      if (!folderId) {
+        if (!parentFolderLoaded) {
+          parentFolderLoaded = true;
+          try { parentFolder = DriveApp.getFolderById(CLIENTS_FOLDER_ID); } catch(err) {}
+        }
+      }
       if (!folderId && parentFolder) {
         try {
           var it = parentFolder.getFoldersByName(cleanUpper);
@@ -1737,24 +2068,70 @@ function doGet(e) {
           var ecoArr = []; try { if (pEcoJ) ecoArr = JSON.parse(pEcoJ); } catch (_) {}
           var pDocC = cols.docCollected > 0 ? (rawValues[i][cols.docCollected - 1] === true || String(r[cols.docCollected - 1] || '').toUpperCase() === 'TRUE') : false;
           var p2bSt = cols.gstr2bStatus > 0 ? (r[cols.gstr2bStatus - 1] || '').toString().trim().toUpperCase() : '';
-          if (!pPer && !pUpd && !pIgst && !pCgst && !pSgst && !pEGrs && !pNotC && !pDrv) return null;
+          var p2bTokens = p2bSt ? p2bSt.split('|').map(function(x) { return x.trim(); }) : [];
+          var has2bNotGen = p2bTokens.indexOf('NOT_GENERATED') > -1 || p2bSt.indexOf('NOT') === 0;
+          var has2bFail = p2bTokens.indexOf('2B_FAILED') > -1;
+          var hasTcsFail = p2bTokens.indexOf('TCS_FAILED') > -1;
+          var partialParts = [];
+          if (has2bFail) partialParts.push('GSTR-2B portal se fetch nahi hua');
+          if (hasTcsFail) partialParts.push('E-Com / TCS portal se fetch nahi hua');
+          if (!pPer && !pUpd && !pIgst && !pCgst && !pSgst && !pEGrs && !pNotC && !pDrv && !p2bSt) return null;
           return {
             period: pPer, noticesCount: pNotC, noticesSummary: pNotS,
             igst: pIgst, cgst: pCgst, sgst: pSgst, cess: pCess, ineligible: pInel, suppliers: pSupp,
             ecomGross: pEGrs, ecomNet: pENet, ecomTcs: pETcs, ecomPlatforms: pEPlt,
             driveLink: pDrv, updatedAt: pUpd, b2bSellers: b2bArr, ecoList: ecoArr, docCollected: pDocC,
-            gstr2bNotGenerated: p2bSt.indexOf('NOT') === 0
+            gstr2bStatus: p2bSt,
+            gstr2bNotGenerated: has2bNotGen,
+            missing: (has2bFail || hasTcsFail) ? { gstr2b: has2bFail, tcs: hasTcsFail } : undefined,
+            partialNote: partialParts.length ? ('Adhoora fetch — ' + partialParts.join(' | ')) : ''
           };
         })()
       });
     }
   });
 
-  var props = PropertiesService.getScriptProperties();
-  var cloudPin = props.getProperty('APP_PIN') || '123456';
+  var cloudPin = props.getProperty('APP_PIN') || '';
   var vaultSalt = props.getProperty('VAULT_SALT') || '';
-  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', appPin: cloudPin, vaultSalt: vaultSalt, clients: result, feeData: feeData }))
+  var noticeLog = readNoticeLog_(ss);
+  return ContentService.createTextOutput(JSON.stringify({ status: 'ok', dataVer: curDataVer, filingStatusMonth: getCurrentIstYearMonth_(), appPin: cloudPin, vaultSalt: vaultSalt, hasSyncSecret: hasSyncSecret, clients: result, feeData: feeData, noticeLog: noticeLog }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function readNoticeLog_(ss) {
+  var out = [];
+  try {
+    var logSheet = ss.getSheetByName('Notice_Log');
+    if (!logSheet) return out;
+    var lastR = logSheet.getLastRow();
+    if (lastR < 2) return out;
+    var startR = Math.max(2, lastR - 149);
+    var numCols = Math.max(10, Math.min(11, logSheet.getLastColumn()));
+    var vals = logSheet.getRange(startR, 1, lastR - startR + 1, numCols).getDisplayValues();
+    for (var i = vals.length - 1; i >= 0; i--) {
+      var r = vals[i];
+      var nType = String(r[5] || '').trim();
+      var subj = String(r[7] || '').trim();
+      var gstin = String(r[2] || '').trim();
+      var client = String(r[3] || '').trim();
+      if (!nType && !subj && !gstin && !client) continue;
+      out.push({
+        logRow: startR + i,
+        timestamp: String(r[0] || '').trim(),
+        messageId: String(r[1] || '').trim(),
+        gstin: gstin,
+        client: client,
+        tab: String(r[4] || '').trim(),
+        noticeType: nType,
+        noticeDate: String(r[6] || '').trim(),
+        subject: subj,
+        fromEmail: String(r[8] || '').trim(),
+        matchStatus: String(r[9] || '').trim(),
+        closedAt: numCols >= 11 ? String(r[10] || '').trim() : ''
+      });
+    }
+  } catch (err) {}
+  return out;
 }
 
 // 4. handleSyncAction: Header-aware Sahi Column par likhna (Formulas preserve rakhna) + PIN save karna
@@ -1762,6 +2139,14 @@ function handleSyncAction(ss, data) {
   if (data && data.action === 'scanGstCerts') { return scanGstCertFolder(data); }
   if (data && data.action === 'setGstCertFolder') { return setGstCertFolder(data); }
   if (!data) return { status: 'error', message: 'Empty or invalid payload' };
+
+  if (data.action === 'setSyncSecret') {
+    var nextSec = String(data.newSyncSecret !== undefined ? data.newSyncSecret : '').trim();
+    var propsSec = PropertiesService.getScriptProperties();
+    if (nextSec) propsSec.setProperty('SYNC_SECRET', nextSec);
+    else propsSec.deleteProperty('SYNC_SECRET');
+    return { status: 'ok', hasSyncSecret: Boolean(nextSec) };
+  }
 
   if (data.action === 'savePin' && data.pin) {
     PropertiesService.getScriptProperties().setProperty('APP_PIN', String(data.pin));
@@ -1771,6 +2156,243 @@ function handleSyncAction(ss, data) {
   if (data.action === 'saveVaultSalt' && data.salt) {
     PropertiesService.getScriptProperties().setProperty('VAULT_SALT', String(data.salt));
     return { status: 'ok', vaultSaltSaved: true };
+  }
+
+  if (data.action === 'sendDeviceOtp') {
+    var devId = String(data.deviceId || '').trim().slice(0, 80);
+    if (!devId) return { status: 'error', message: 'Device ID missing hai' };
+    var ownerEmail = '';
+    try { ownerEmail = String(Session.getEffectiveUser().getEmail() || '').trim(); } catch (e) {}
+    if (!ownerEmail) {
+      try { ownerEmail = String(PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL') || '').trim(); } catch (e) {}
+    }
+    if (!ownerEmail) {
+      return { status: 'error', message: 'Apps Script owner email detect nahi hua — Script Properties me OWNER_EMAIL set karein.' };
+    }
+    var otp = String(Math.floor(100000 + Math.random() * 900000));
+    var cache = CacheService.getScriptCache();
+    cache.put('CG_DEV_OTP_' + devId, JSON.stringify({ otp: otp, tries: 0 }), 600);
+    try {
+      MailApp.sendEmail({
+        to: ownerEmail,
+        subject: 'CloudGST New Device OTP: ' + otp,
+        body: 'Namaste,\n\nAapke CloudGST app me ek naye device par login attempt hua hai.\n\nDevice OTP: ' + otp + '\n(Yeh OTP 10 minute tak valid hai)\n\nAgar yeh aap nahi hain to is email ko ignore karein.'
+      });
+    } catch (me) {
+      return { status: 'error', message: 'OTP email bhejne me error: ' + String(me) };
+    }
+    var masked = ownerEmail.replace(/^(.{2})(.*)(@.*)$/, function(_, a, b, c) {
+      return a + '***' + c;
+    });
+    return { status: 'ok', email: masked };
+  }
+
+  if (data.action === 'verifyDeviceOtp') {
+    var vDevId = String(data.deviceId || '').trim().slice(0, 80);
+    var entered = String(data.otp || '').trim();
+    if (!vDevId || !/^\d{6}$/.test(entered)) {
+      return { status: 'error', message: 'Sahi 6-digit OTP dalein.' };
+    }
+    var vCache = CacheService.getScriptCache();
+    var rawRec = vCache.get('CG_DEV_OTP_' + vDevId);
+    if (!rawRec) {
+      return { status: 'error', message: 'OTP expire ho gaya hai — naya OTP mangwayein.' };
+    }
+    var rec = {};
+    try { rec = JSON.parse(rawRec); } catch (e) { rec = {}; }
+    var tries = Number(rec.tries || 0) + 1;
+    if (tries > 5) {
+      vCache.remove('CG_DEV_OTP_' + vDevId);
+      return { status: 'error', message: 'Bahut zyada galat koshish — naya OTP mangwayein.' };
+    }
+    if (String(rec.otp || '') !== entered) {
+      vCache.put('CG_DEV_OTP_' + vDevId, JSON.stringify({ otp: rec.otp, tries: tries }), 600);
+      return { status: 'error', message: 'Galat OTP! Dobara check karein.' };
+    }
+    vCache.remove('CG_DEV_OTP_' + vDevId);
+    return { status: 'ok', verified: true };
+  }
+
+  if (data.action === 'reportGstNotices' || data.action === 'reportGstNotice') {
+    var nLock = LockService.getScriptLock();
+    try { nLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
+    try {
+      var list = Array.isArray(data.notices) ? data.notices : (data.notice ? [data.notice] : [data]);
+      var logSheet = ss.getSheetByName('Notice_Log');
+      if (!logSheet) {
+        logSheet = ss.insertSheet('Notice_Log');
+        logSheet.getRange(1, 1, 1, 11).setValues([[
+          'Timestamp', 'Message_ID', 'GSTIN', 'Client', 'Tab', 'Notice_Type', 'Notice_Date', 'Subject', 'From', 'Match_Status', 'Closed_At'
+        ]]);
+        logSheet.getRange(1, 1, 1, 11).setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+        logSheet.setFrozenRows(1);
+      } else if (logSheet.getLastColumn() < 11 || !String(logSheet.getRange(1, 11).getValue() || '').trim()) {
+        logSheet.getRange(1, 11).setValue('Closed_At').setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+      }
+
+      // Existing Message_IDs check (idempotent: closed notice kabhi dobara open na ho)
+      var seenMsgIds = {};
+      var logLastRow = logSheet.getLastRow();
+      if (logLastRow >= 2) {
+        var existingIds = logSheet.getRange(2, 2, logLastRow - 1, 1).getDisplayValues();
+        for (var ei = 0; ei < existingIds.length; ei++) {
+          var eid = String(existingIds[ei][0] || '').trim();
+          if (eid) seenMsgIds[eid] = true;
+        }
+      }
+
+      // Build GSTIN & Firm index across PAID CLINTS & Apne tabs
+      var gstinIndex = {};
+      var firmIndex = {};
+      ['PAID CLINTS', 'Apne'].forEach(function(tabName) {
+        var sh = ss.getSheetByName(tabName);
+        if (!sh) return;
+        var cols = getTabCols(sh);
+        var lastR = sh.getLastRow();
+        if (lastR < 2) return;
+        var vals = sh.getRange(2, 1, lastR - 1, cols.maxCol).getDisplayValues();
+        for (var r = 0; r < vals.length; r++) {
+          var cname = String(vals[r][cols.client - 1] || '').trim();
+          if (!cname || cname === '0' || cname === 'None') continue;
+          var cg = cols.gstin > 0 ? String(vals[r][cols.gstin - 1] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+          var cf = cols.firm > 0 ? String(vals[r][cols.firm - 1] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+          var entry = { sheet: sh, tabName: tabName, rowNum: r + 2, cols: cols, client: cname, gstin: cg };
+          if (cg.length === 15 && !gstinIndex[cg]) gstinIndex[cg] = entry;
+          if (cf.length >= 4 && !firmIndex[cf]) firmIndex[cf] = entry;
+        }
+      });
+
+      var matched = 0, unmatched = 0, skipped = 0;
+      var tz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
+      var nowStr = Utilities.formatDate(new Date(), tz, 'dd-MMM-yyyy HH:mm');
+      var newLogRows = [];
+
+      for (var i = 0; i < list.length; i++) {
+        var n = list[i] || {};
+        var msgId = String(n.messageId || '').trim();
+        if (msgId && seenMsgIds[msgId]) {
+          skipped++;
+          continue;
+        }
+        var rawGstin = String(n.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        var rawFirm = String(n.firmHint || n.firm || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        var nType = String(n.noticeType || 'GST Notice').trim().slice(0, 80);
+        var nDate = String(n.noticeDate || Utilities.formatDate(new Date(), tz, 'dd-MMM-yyyy')).trim().slice(0, 24);
+        var subj = String(n.subject || '').trim().slice(0, 180);
+        var fromEm = String(n.fromEmail || '').trim().slice(0, 120);
+
+        var hit = (rawGstin.length === 15 && gstinIndex[rawGstin])
+          || (rawFirm.length >= 4 && firmIndex[rawFirm])
+          || null;
+
+        if (hit) {
+          var statusVal = 'Active: ' + nType;
+          hit.sheet.getRange(hit.rowNum, hit.cols.noticeStatus).setValue(statusVal);
+          var ndCell = hit.sheet.getRange(hit.rowNum, hit.cols.noticeDate);
+          ndCell.setNumberFormat('@');
+          ndCell.setValue(nDate);
+          matched++;
+          newLogRows.push([nowStr, msgId, rawGstin || hit.gstin, hit.client, hit.tabName, nType, nDate, subj, fromEm, 'Matched', '']);
+        } else {
+          unmatched++;
+          newLogRows.push([nowStr, msgId, rawGstin, rawFirm, '', nType, nDate, subj, fromEm, 'Unmatched', '']);
+        }
+        if (msgId) seenMsgIds[msgId] = true;
+      }
+
+      if (newLogRows.length > 0) {
+        logSheet.getRange(logSheet.getLastRow() + 1, 1, newLogRows.length, 11).setValues(newLogRows);
+      }
+      SpreadsheetApp.flush();
+      return { status: 'ok', matched: matched, unmatched: unmatched, skipped: skipped };
+    } finally {
+      try { nLock.releaseLock(); } catch (re) {}
+    }
+  }
+
+  if (data.action === 'updateNoticeStatus') {
+    var uLock = LockService.getScriptLock();
+    try { uLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
+    try {
+      var uTz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
+      var uNowStr = Utilities.formatDate(new Date(), uTz, 'dd-MMM-yyyy HH:mm');
+      var nextNoticeVal = String(data.noticeStatus || '').trim();
+      var wantClient = cleanClientName(data.client);
+      var wantGstin = String(data.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      var uRow = -1;
+
+      if (!data.logOnly && (wantClient || wantGstin.length === 15)) {
+        var uTab = data.category === 'Apne' ? 'Apne' : 'PAID CLINTS';
+        var uSheet = ss.getSheetByName(uTab);
+        if (uSheet) {
+          var uCols = getTabCols(uSheet);
+          var uLastR = uSheet.getLastRow();
+          if (uLastR >= 2) {
+            var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
+            var uGstins = uCols.gstin > 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
+            for (var ur = 1; ur < uNames.length; ur++) {
+              var rName = cleanClientName(uNames[ur][0]);
+              var rGstin = uGstins.length > ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+              if ((wantClient && rName === wantClient) || (wantGstin.length === 15 && rGstin === wantGstin)) {
+                uRow = ur + 1;
+                break;
+              }
+            }
+            if (uRow >= 2) {
+              uSheet.getRange(uRow, uCols.noticeStatus).setValue(nextNoticeVal);
+              if (data.noticeDate !== undefined) {
+                var uNdCell = uSheet.getRange(uRow, uCols.noticeDate);
+                uNdCell.setNumberFormat('@');
+                uNdCell.setValue(String(data.noticeDate || ''));
+              }
+            }
+          }
+        }
+      }
+
+      // Sync Notice_Log status (Closed / Cleared) + Closed_At timestamp
+      var logUpdated = 0;
+      var logSh = ss.getSheetByName('Notice_Log');
+      if (logSh && logSh.getLastRow() >= 2) {
+        if (logSh.getLastColumn() < 11 || !String(logSh.getRange(1, 11).getValue() || '').trim()) {
+          logSh.getRange(1, 11).setValue('Closed_At').setFontWeight('bold').setBackground('#ede9fe').setFontColor('#4c1d95');
+        }
+        var logLast = logSh.getLastRow();
+        var logVals = logSh.getRange(2, 1, logLast - 1, 11).getDisplayValues();
+        var wantMsgId = String(data.messageId || '').trim();
+        var wantLogRow = Number(data.logRow || 0);
+        var logStatusLabel = /^closed$/i.test(nextNoticeVal) ? 'Closed' : (nextNoticeVal ? nextNoticeVal : 'Cleared');
+        var closedStamp = (/^(closed|cleared)$/i.test(logStatusLabel)) ? uNowStr : '';
+        for (var lr = 0; lr < logVals.length; lr++) {
+          var absRow = lr + 2;
+          var rMsgId = String(logVals[lr][1] || '').trim();
+          var rG = String(logVals[lr][2] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          var rCl = cleanClientName(logVals[lr][3]);
+          var rSt = String(logVals[lr][9] || '').trim().toLowerCase();
+          var hitById = (wantMsgId && rMsgId === wantMsgId) || (wantLogRow >= 2 && absRow === wantLogRow);
+          var hitByClient = !data.logOnly && rSt !== 'closed' && rSt !== 'cleared' && (
+            (wantGstin.length === 15 && rG === wantGstin) ||
+            (wantClient && rCl === wantClient)
+          );
+          if (hitById || hitByClient) {
+            logSh.getRange(absRow, 10).setValue(logStatusLabel);
+            var caCell = logSh.getRange(absRow, 11);
+            caCell.setNumberFormat('@');
+            caCell.setValue(closedStamp);
+            logUpdated++;
+            if (data.logOnly && (wantMsgId || wantLogRow >= 2)) break;
+          }
+        }
+      }
+
+      if (uRow < 2 && logUpdated === 0) {
+        return { status: 'error', message: 'Notice ya Client row sheet me nahi mili' };
+      }
+      SpreadsheetApp.flush();
+      return { status: 'ok', updated: true, row: uRow, logUpdated: logUpdated, closedAt: uNowStr };
+    } finally {
+      try { uLock.releaseLock(); } catch (re) {}
+    }
   }
 
   if (data.action === 'syncAllPasswords') {
@@ -1956,7 +2578,7 @@ function handleSyncAction(ss, data) {
         'portalPeriod', 'portalNoticesCount', 'portalNotices',
         'gstr2bIgst', 'gstr2bCgst', 'gstr2bSgst', 'gstr2bCess', 'gstr2bIneligible', 'gstr2bSuppliers',
         'ecomGross', 'ecomNet', 'ecomTcs', 'ecomPlatforms', 'b2bSellersJson', 'ecoListJson',
-        'gstr2bDriveLink', 'portalUpdatedAt', 'docCollected'
+        'gstr2bDriveLink', 'portalUpdatedAt', 'docCollected', 'gstr2bStatus'
       ];
       ['PAID CLINTS', 'Apne'].forEach(function(tabName) {
         var sh = ss.getSheetByName(tabName);
@@ -2053,8 +2675,15 @@ function handleSyncAction(ss, data) {
 
         ensureDueMonFormula(sheet, rowNum, cols);
 
-        sheet.getRange(rowNum, cols.noticeStatus).setValue(data.noticeStatus || '');
-        sheet.getRange(rowNum, cols.noticeDate).setValue(data.noticeDate || '');
+        var curSheetNotice = String(sheet.getRange(rowNum, cols.noticeStatus).getDisplayValue() || '').trim();
+        var incomingNotice = String(data.noticeStatus || '').trim();
+        var curIsActive = Boolean(curSheetNotice) && !/^(closed|resolved|done|nil|none|no|-|cleared)$/i.test(curSheetNotice);
+        if (incomingNotice || data.explicitNoticeEdit === true || !curIsActive) {
+          sheet.getRange(rowNum, cols.noticeStatus).setValue(incomingNotice);
+          var uNDateCell = sheet.getRange(rowNum, cols.noticeDate);
+          uNDateCell.setNumberFormat('@');
+          uNDateCell.setValue(data.noticeDate || '');
+        }
 
         ensureRovColumn(sheet, cols);
         if (cols.rov > 0) {
@@ -2586,15 +3215,27 @@ function doPost(e) {
   }
 
   if (!data) return jsonOut({ status: 'error', message: 'Invalid JSON payload' });
-  if (data.action === 'etsyStatement') { return jsonOut(processEtsyStatement(data)); }
-  if (data.action === 'getEtsyMasterUrl') { return jsonOut(getEtsyMasterUrl(data)); }
-  if (data.action === 'uploadDocument') { return jsonOut(uploadClientDocument(data)); }
-  if (data.action === 'readMasterEtsyFull') { return jsonOut(readMasterEtsyFull(data)); }
-  if (data.action === 'getAllRov') { return jsonOut(getAllRov(data)); }
-  if (data.action === 'saveMasterEtsyTab') { return jsonOut(saveMasterEtsyTab(data)); }
-  if (data.action === 'saveFeeData') { return jsonOut(saveFeeData(ss, data)); }
-  if (data.action === 'saveGstr1Json') { return jsonOut(saveGstr1Json(data)); }
-  if (data.action === 'listGstr1Json') { return jsonOut(listGstr1Json(data)); }
-  if (data.action === 'readGstr1Json') { return jsonOut(readGstr1Json(data)); }
-  return jsonOut(handleSyncAction(ss, data));
+  if (!isAppsScriptAuthorized_(e, data)) {
+    return jsonOut({ status: 'error', code: 'unauthorized', message: 'SYNC_SECRET required or mismatch.' });
+  }
+  try { ensureMonthlyFilingStatusReset_(ss, PropertiesService.getScriptProperties()); } catch (mrErr) {}
+  var resObj = null;
+  var act = String(data.action || '');
+  if (act === 'etsyStatement') { resObj = processEtsyStatement(data); }
+  else if (act === 'getEtsyMasterUrl') { resObj = getEtsyMasterUrl(data); }
+  else if (act === 'uploadDocument') { resObj = uploadClientDocument(data); }
+  else if (act === 'readMasterEtsyFull') { resObj = readMasterEtsyFull(data); }
+  else if (act === 'getAllRov') { resObj = getAllRov(data); }
+  else if (act === 'saveMasterEtsyTab') { resObj = saveMasterEtsyTab(data); }
+  else if (act === 'saveFeeData') { resObj = saveFeeData(ss, data); }
+  else if (act === 'saveGstr1Json') { resObj = saveGstr1Json(data); }
+  else if (act === 'listGstr1Json') { resObj = listGstr1Json(data); }
+  else if (act === 'readGstr1Json') { resObj = readGstr1Json(data); }
+  else { resObj = handleSyncAction(ss, data); }
+
+  var isReadOnlyPost = (act === 'getEtsyMasterUrl' || act === 'readMasterEtsyFull' || act === 'getAllRov' || act === 'listGstr1Json' || act === 'readGstr1Json' || act === 'scanGstCerts');
+  if (resObj && resObj.status === 'ok' && !isReadOnlyPost) {
+    resObj.dataVer = bumpSheetDataVer_();
+  }
+  return jsonOut(resObj);
 }

@@ -1,0 +1,771 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const ROOT = path.join(__dirname, "..");
+const WEB_DIR = path.join(ROOT, "web");
+const ASSETS_APP_DIR = path.join(ROOT, "android", "app", "src", "main", "assets", "app");
+
+const gstr2bParser = require(path.join(WEB_DIR, "js", "gstr2b-parser.js"));
+const { escapeHtmlText } = require(path.join(ROOT, "scripts", "build-web.js"));
+
+test("web/js/*.js: every modular client script has valid JavaScript syntax", () => {
+  const jsDir = path.join(WEB_DIR, "js");
+  const files = fs.readdirSync(jsDir).filter(f => f.endsWith(".js")).sort();
+  assert.ok(files.length >= 10, "expected at least 10 JS modules in web/js");
+  for (const file of files) {
+    const src = fs.readFileSync(path.join(jsDir, file), "utf8");
+    assert.doesNotThrow(
+      () => new vm.Script(src, { filename: file }),
+      `${file} should parse cleanly`
+    );
+  }
+});
+
+test("gstr2b-parser: extracts GST Portal iamt/camt/samt/csamt (fixes Phone-mode ₹0 tax bug)", () => {
+  const portal2b = {
+    data: {
+      rtnprd: "102026",
+      docdata: {
+        b2b: [
+          {
+            ctin: "09ABCDE1234F1Z5",
+            trdnm: "ALPHA EXPORTS LLP",
+            inv: [
+              {
+                inum: "INV-001",
+                dt: "05-10-2026",
+                val: 11800,
+                pos: "09",
+                rchrg: "N",
+                itms: [
+                  { num: 1, itm_det: { txval: 10000, iamt: 1800, camt: 0, samt: 0, csamt: 0 } }
+                ]
+              },
+              {
+                inum: "INV-002",
+                dt: "11-10-2026",
+                val: 23600,
+                pos: "09",
+                rchrg: "N",
+                itms: [
+                  { num: 1, itm_det: { txval: 10000, iamt: 0, camt: 900, samt: 900, csamt: 50 } },
+                  { num: 2, itm_det: { txval: 10000, iamt: 0, camt: 900, samt: 900, csamt: 0 } }
+                ]
+              }
+            ]
+          },
+          {
+            ctin: "27ZZZZZ9999Z1Z1",
+            trdnm: "BRIDGE LEGACY TRADERS",
+            inv: [
+              {
+                inum: "BL-99",
+                dt: "20-10-2026",
+                val: 5900,
+                items: [
+                  { txval: "5000", igst: "900", cgst: "0", sgst: "0", cess: "0" }
+                ]
+              }
+            ]
+          }
+        ],
+        ecom: [
+          {
+            ctin: "07AAACE1234F1Z2",
+            trdnm: "ETSY SELLER SERVICES",
+            inv: [
+              {
+                itms: [{ itm_det: { txval: 42000, iamt: 2100, camt: 0, samt: 0, csamt: 0 } }]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  };
+
+  const b64 = "data:application/json;base64," + Buffer.from(JSON.stringify(portal2b), "utf8").toString("base64");
+  const sellers = gstr2bParser.gpExtractB2bSellersFromData({
+    gstr2b: { jsonBase64: b64, b2bSellers: [] }
+  });
+  assert.equal(sellers.length, 2);
+  const alpha = sellers.find(s => s.gstin === "09ABCDE1234F1Z5");
+  assert.ok(alpha);
+  assert.equal(alpha.name, "ALPHA EXPORTS LLP");
+  assert.equal(alpha.invCount, 2);
+  assert.equal(alpha.taxable, 30000);
+  assert.equal(alpha.igst, 1800);
+  assert.equal(alpha.cgst, 1800);
+  assert.equal(alpha.sgst, 1800);
+  assert.equal(alpha.cess, 50);
+  assert.equal(alpha.invoices.length, 2);
+  assert.equal(alpha.invoices[1].cgst, 1800);
+  assert.equal(alpha.invoices[1].sgst, 1800);
+  assert.equal(alpha.invoices[1].cess, 50);
+
+  // Also test UTF-8 BOM inside base64 payload + direct obj extraction
+  const b64Bom = "data:application/json;base64," + Buffer.from("\uFEFF" + JSON.stringify(portal2b), "utf8").toString("base64");
+  assert.equal(gstr2bParser.gpExtractB2bSellersFromData({ gstr2b: { jsonBase64: b64Bom } }).length, 2);
+  assert.equal(gstr2bParser.gpExtractB2bSellersFromObj(portal2b).length, 2);
+
+  const summary = gstr2bParser.gpB2bSummaryFromSellers(sellers);
+  assert.equal(summary.igst, 2700);
+  assert.equal(summary.cgst, 1800);
+  assert.equal(summary.sgst, 1800);
+  assert.equal(summary.cess, 50);
+  assert.equal(summary.b2bSuppliersCount, 2);
+
+  const eco = gstr2bParser.gpExtractEcoList({
+    ecommerceTcs: {
+      rows: [{ ecoName: "ETSY SELLER SERVICES", ecoGstin: "07AAACE1234F1Z2", grossTaxableAmount: 42000, tcsIgst: 210, tcsCgst: 0, tcsSgst: 0 }]
+    }
+  });
+  assert.equal(eco.length, 1);
+  assert.equal(eco[0].gross, 42000);
+  assert.equal(eco[0].tcs, 210);
+});
+
+test("gstr2b-parser: gpPackB2bJson respects 48k cell limit cleanly", () => {
+  const many = Array.from({ length: 800 }, (_, i) => ({
+    name: "SUPPLIER " + i,
+    gstin: "09ABCDE" + String(1000 + i) + "1Z5",
+    invCount: 1,
+    taxable: i + 100,
+    igst: 18,
+    cgst: 0,
+    sgst: 0,
+    cess: 0,
+    invoices: [{ num: "INV-" + i, dt: "01-10-2026", txval: i + 100, igst: 18, cgst: 0, sgst: 0, cess: 0, val: i + 118 }]
+  }));
+  const packed = gstr2bParser.gpPackB2bJson(many);
+  assert.ok(packed.note.length > 0);
+  assert.ok(packed.json.length <= 48000);
+  const parsed = JSON.parse(packed.json);
+  assert.ok(Array.isArray(parsed) && parsed.length < many.length && parsed.length > 0);
+});
+
+test("built assets/app matches web/ sources, embeds APPS_SCRIPT_AppSync.gs, and removes external CDNs/secrets", () => {
+  const builtIndex = fs.readFileSync(path.join(ASSETS_APP_DIR, "index.html"), "utf8");
+  const webIndex = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const gsRaw = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_AppSync.gs"), "utf8");
+  const gmailGsRaw = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_GmailNoticeScanner.gs"), "utf8");
+
+  assert.equal(builtIndex.includes("<!-- __APPS_SCRIPT_CODE_BLOCK__ -->"), false);
+  assert.equal(builtIndex.includes("<!-- __GMAIL_NOTICE_SCANNER_CODE_BLOCK__ -->"), false);
+  assert.equal(
+    builtIndex,
+    webIndex
+      .replace("<!-- __APPS_SCRIPT_CODE_BLOCK__ -->", escapeHtmlText(gsRaw))
+      .replace("<!-- __GMAIL_NOTICE_SCANNER_CODE_BLOCK__ -->", escapeHtmlText(gmailGsRaw))
+  );
+  assert.equal(/cdn\.tailwindcss\.com|cdnjs\.cloudflare\.com|fonts\.googleapis\.com/i.test(builtIndex), false);
+
+  // Verify no hardcoded bridge secret or default PIN literals remain
+  assert.equal(/AdwikGst2026/.test(builtIndex), false);
+  assert.equal(/type="password"[^>]*id="gpBridgeSecInp"|id="gpBridgeSecInp"[^>]*type="password"/.test(builtIndex), true);
+  assert.ok(builtIndex.includes('id="syncSecretInput"'), "Sync Setup modal must expose optional SYNC_SECRET input");
+
+  // Verify modular JS sync + offline vendor bundles exist
+  for (const rel of ["vendor/tailwind.min.css", "vendor/pdf.min.js", "vendor/pdf.worker.min.js", "css/design-system.css"]) {
+    const p = path.join(ASSETS_APP_DIR, rel);
+    assert.ok(fs.existsSync(p) && fs.statSync(p).size > 0, `Missing or empty ${rel}`);
+  }
+  const webJsFiles = fs.readdirSync(path.join(WEB_DIR, "js")).filter(f => f.endsWith(".js"));
+  for (const f of webJsFiles) {
+    const src = fs.readFileSync(path.join(WEB_DIR, "js", f), "utf8");
+    const dst = fs.readFileSync(path.join(ASSETS_APP_DIR, "js", f), "utf8");
+    assert.equal(dst, src, `${f} in android assets must match web/js/${f}`);
+  }
+
+  const trackerJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+  assert.equal(/"947183"/.test(trackerJs), false, "Default weak PIN 947183 must be removed");
+  assert.equal(/AdwikGst2026/.test(trackerJs), false, "Default bridge secret literal must be removed");
+  assert.ok(trackerJs.includes("vendor/pdf.worker.min.js"), "PDF.js worker must load locally");
+});
+
+test("gstr2b-parser: gpMergePortalSaveData keeps failed/NOT_GENERATED flags accurately across retries", () => {
+  const period = "2026-27 / 11";
+
+  // 1. Fresh client: GSTR-2B failed, TCS succeeded -> missing.gstr2b=true, gstr2bStatus="2B_FAILED" (not false ₹0 synced!)
+  const partialFail = {
+    fy: "2026-27",
+    month: "11",
+    status: { gstr2b: { state: "failed", message: "Access Denied" }, tcs: { state: "ok", message: "1 row" } },
+    partial: { gstr2b: true, tcs: false, text: "Adhoora fetch — GSTR-2B: Access Denied" },
+    ecommerceTcs: {
+      totalGrossTaxable: 787849,
+      totalReturned: 0,
+      totalNetValue: 787849,
+      totalTcs: 3939,
+      rows: [{ ecoName: "ETSY", ecoGstin: "9921USA29004OSP", grossTaxableAmount: 787849, tcsIgst: 3939, tcsCgst: 0, tcsSgst: 0 }]
+    }
+  };
+  const m1 = gstr2bParser.gpMergePortalSaveData(null, partialFail, period);
+  assert.equal(m1.localPortalObj.missing.gstr2b, true);
+  assert.equal(m1.localPortalObj.missing.tcs, false);
+  assert.equal(m1.localPortalObj.gstr2bNotGenerated, false);
+  assert.equal(m1.gstr2bStatus, "2B_FAILED");
+  assert.equal(m1.localPortalObj.ecomGross, 787849);
+  assert.equal(m1.localPortalObj.ecomTcs, 3939);
+
+  // 2. Retrying client whose previous same-period attempt ALSO failed 2B -> missing.gstr2b stays true!
+  const m2 = gstr2bParser.gpMergePortalSaveData(m1.localPortalObj, partialFail, period);
+  assert.equal(m2.localPortalObj.missing.gstr2b, true);
+  assert.equal(m2.gstr2bStatus, "2B_FAILED");
+
+  // 3. Client with prior NOT_GENERATED whose 2B fetch fails later -> NOT_GENERATED preserved (not wiped to "")!
+  const prevNotGen = {
+    period,
+    igst: 0, cgst: 0, sgst: 0, cess: 0, ineligible: 0, suppliers: 0,
+    b2bSellers: [],
+    ecomGross: 0, ecomNet: 0, ecomTcs: 0, ecomPlatforms: "", ecoList: [],
+    gstr2bNotGenerated: true,
+    missing: { gstr2b: false, tcs: false }
+  };
+  const m3 = gstr2bParser.gpMergePortalSaveData(prevNotGen, partialFail, period);
+  assert.equal(m3.localPortalObj.gstr2bNotGenerated, true);
+  assert.equal(m3.localPortalObj.missing.gstr2b, false);
+  assert.equal(m3.gstr2bStatus, "NOT_GENERATED");
+  assert.equal(m3.localPortalObj.ecomGross, 787849);
+
+  // 4. Client with valid prior 2B whose 2B retry fails -> preserves valid ITC numbers without overwriting with 0!
+  const prevValid2b = {
+    period,
+    igst: 1200, cgst: 600, sgst: 600, cess: 0, ineligible: 0, suppliers: 2,
+    b2bSellers: [{ name: "SUP", gstin: "09ABCDE1234F1Z5", taxable: 10000 }],
+    gstr2bNotGenerated: false,
+    missing: { gstr2b: false, tcs: false }
+  };
+  const m4 = gstr2bParser.gpMergePortalSaveData(prevValid2b, partialFail, period);
+  assert.equal(m4.localPortalObj.igst, 1200);
+  assert.equal(m4.localPortalObj.suppliers, 2);
+  assert.equal(m4.localPortalObj.missing.gstr2b, false);
+  assert.equal(m4.gstr2bStatus, "");
+
+  // 5. Status token parse/build round-trip
+  assert.deepEqual(gstr2bParser.gpParseGstr2bStatusFlags("NOT_GENERATED|TCS_FAILED"), {
+    gstr2bStatus: "NOT_GENERATED|TCS_FAILED",
+    gstr2bNotGenerated: true,
+    missing: { gstr2b: false, tcs: true },
+    partialNote: "Adhoora fetch — E-Com / TCS portal se fetch nahi hua"
+  });
+  assert.deepEqual(gstr2bParser.gpParseGstr2bStatusFlags("2B_FAILED"), {
+    gstr2bStatus: "2B_FAILED",
+    gstr2bNotGenerated: false,
+    missing: { gstr2b: true, tcs: false },
+    partialNote: "Adhoora fetch — GSTR-2B portal se fetch nahi hua"
+  });
+});
+
+test("android & portal-module: 100% hidden phone mode preserves security/stability guards", () => {
+  const androidJavaDir = path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app");
+  const mainAct = fs.readFileSync(path.join(androidJavaDir, "MainActivity.java"), "utf8");
+  const phoneLogin = fs.readFileSync(path.join(androidJavaDir, "PhoneLogin.java"), "utf8");
+  const phoneFetch = fs.readFileSync(path.join(androidJavaDir, "PhoneFetch.java"), "utf8");
+  const portalJs = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
+
+  // MainActivity: never surfaces loginOverlay / visible WebView, preserves BuildConfig version + separate payload locks
+  assert.match(mainAct, /BuildConfig\.VERSION_NAME/);
+  assert.match(mainAct, /public void phoneLoginVisible\(final boolean show\)/);
+  assert.match(mainAct, /public void clearPhonePayload\(final String id\)/);
+  assert.match(mainAct, /wv\.setAlpha\(0f\)/);
+  assert.doesNotMatch(mainAct, /wv\.setAlpha\(1f\)/);
+  assert.doesNotMatch(mainAct, /rootView\.addView\(loginOverlay/);
+
+  // PhoneLogin: canvas capture + CAPWAIT + cookie cleanup on switch + preserves awaitingUserInput / wrongCapPending
+  assert.match(phoneLogin, /imgToDataUrl/);
+  assert.match(phoneLogin, /CAPWAIT/);
+  assert.match(phoneLogin, /lastLoggedInUser/);
+  assert.match(phoneLogin, /removeAllCookies/);
+  assert.match(phoneLogin, /awaitingUserInput/);
+  assert.match(phoneLogin, /wrongCapPending/);
+  assert.doesNotMatch(phoneLogin, /setLoginOverlayVisible\(true\)/);
+
+  // PhoneFetch: hidden WebView + 25MB download guard + HTML guard + chunk retry limit
+  assert.match(phoneFetch, /wv\.setAlpha\(0f\)/);
+  assert.match(phoneFetch, /MAX_DOWNLOAD_BYTES/);
+  assert.match(phoneFetch, /startsWith\("<"\)/);
+
+  // portal-module: never opens native portal login overlay
+  assert.doesNotMatch(portalJs, /phoneLoginVisible\(true\)/);
+
+  // 5-Tab Multi-Profile Phone Mode + Phone TCS guards (v6.0.0)
+  assert.match(mainAct, /phoneMaxParallel/);
+  assert.match(mainAct, /phoneLoginStartSlot/);
+  assert.match(mainAct, /phoneFetch2bSlot/);
+  assert.match(phoneLogin, /WebViewCompat\.setProfile/);
+  assert.match(phoneLogin, /gst_slot_/);
+  assert.match(phoneFetch, /WebViewCompat\.setProfile/);
+  assert.match(phoneFetch, /TCS\|/);
+  assert.match(portalJs, /gpAllocPhoneSlot/);
+  assert.match(portalJs, /gpPhoneLoginOtp\(otp,\s*st\.phoneSlot/);
+  assert.equal(portalJs.includes("\x08"), false, "portal-module.js must not contain raw backspace bytes in regexes");
+
+  const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
+  const vcMatch = gradle.match(/versionCode\s+(\d+)/);
+  assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
+  assert.match(gradle, /versionName\s+'6\.3\.32'/);
+
+  // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
+  const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  for (const id of ["gpOpt2b", "gpOptTcs", "gpAutoNextChk", "gpAutoDriveChk"]) {
+    const tagMatch = webHtml.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`));
+    assert.ok(tagMatch, `expected checkbox #${id} in web/index.html`);
+    assert.equal(/\bchecked\b/i.test(tagMatch[0]), false, `#${id} must NOT be pre-checked by default`);
+  }
+  assert.doesNotMatch(portalJs, /nextChk\.checked\s*=\s*true/, "Auto-Next must not auto-check itself");
+  assert.doesNotMatch(portalJs, /gpExpanded\.add\(c\.clientKey\)/, "Fetched client details must not auto-expand");
+
+  // v6.0.2/v6.0.3: External physical keyboard blocks soft IME natively & Spacebar triggers next Fetch/Re-Fetch on Portal
+  const manifest = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
+  assert.match(manifest, /android:configChanges="[^"]*\bkeyboard\b[^"]*"/, "AndroidManifest must handle keyboard configChanges without recreating Activity");
+  assert.match(mainAct, /detectExternalKeyboard/, "MainActivity must detect connected external keyboards");
+  assert.match(mainAct, /isPhysicalKeyboardDevice/, "MainActivity must detect physical keyboards including USB/BT dongles via hasTypingKeys");
+  assert.match(mainAct, /InputDeviceListener/, "MainActivity must react dynamically to external keyboard connect/disconnect");
+  assert.match(mainAct, /onCreateInputConnection/, "MainActivity WebView must block soft IME InputConnection when external keyboard is connected");
+  assert.match(mainAct, /onCheckIsTextEditor/, "MainActivity WebView must return false from onCheckIsTextEditor when external keyboard is connected");
+  assert.match(mainAct, /FLAG_ALT_FOCUSABLE_IM/, "MainActivity must set FLAG_ALT_FOCUSABLE_IM when external keyboard is connected");
+  assert.match(mainAct, /WindowInsets\.Type\.ime\(\)/, "MainActivity must hide IME via WindowInsetsController on Android 11+");
+  assert.match(mainAct, /SOFT_INPUT_STATE_ALWAYS_HIDDEN/, "MainActivity must suppress soft keyboard when external keyboard is connected");
+  assert.match(mainAct, /injectExternalKeyboardGuard/, "MainActivity must inject inputmode=none guard into WebView");
+  assert.match(mainAct, /HTMLElement\.prototype\.focus/, "MainActivity guard must apply inputmode=none synchronously before focus()");
+  assert.match(mainAct, /public boolean hasExternalKeyboard\(\)/, "CloudGSTNative must expose hasExternalKeyboard()");
+  assert.match(mainAct, /public void hideSoftKeyboard\(\)/, "CloudGSTNative must expose hideSoftKeyboard()");
+  assert.match(portalJs, /let gpLastFetchKey\s*=\s*null;/, "portal-module must track gpLastFetchKey for Spacebar next Fetch/Re-Fetch");
+  assert.match(portalJs, /function gpTriggerNextFetchBySpace\(\)/, "portal-module must define gpTriggerNextFetchBySpace()");
+  assert.match(portalJs, /e\.code !== "Space"/, "portal-module must bind Space keydown shortcut on Portal");
+
+  // v6.1.0: Phone Mode GSTR-1 JSON Upload + APK-only hides PC/Cloud options while Web App keeps them
+  assert.match(phoneFetch, /public void startUploadGstr1\(/, "PhoneFetch must implement startUploadGstr1()");
+  assert.match(phoneFetch, /buildUploadTickScript/, "PhoneFetch must implement buildUploadTickScript() for GSTR-1 PREPARE OFFLINE");
+  assert.match(phoneFetch, /PREPARE\\\\s\+OFFLINE/, "PhoneFetch upload script must target GSTR-1 PREPARE OFFLINE");
+  assert.match(phoneFetch, /DataTransfer/, "PhoneFetch upload script must attach JSON file via DataTransfer");
+  assert.match(mainAct, /public String phoneUploadGstr1Slot\(/, "CloudGSTNative must expose phoneUploadGstr1Slot()");
+  assert.match(mainAct, /public boolean phoneUploadInit\(/, "CloudGSTNative must expose chunked phoneUploadInit()");
+  assert.match(mainAct, /public boolean phoneUploadAppend\(/, "CloudGSTNative must expose chunked phoneUploadAppend()");
+  assert.match(portalJs, /function gpPhoneUploadGstr1\(/, "portal-module must implement gpPhoneUploadGstr1()");
+  assert.match(portalJs, /if \(!gpPhoneAvailable\(\)\) gpBridgeHealth\(6000\);/, "APK must not ping Cloud Bridge on startup");
+  assert.match(portalJs, /if \(!isApk\) return;/, "Web App must keep PC/Cloud options visible while APK hides them");
+
+  // v6.2.0: Android Share Sheet (ACTION_SEND / ACTION_SEND_MULTIPLE) -> Client Document OR Etsy CSV (Master + Doc)
+  assert.match(manifest, /android\.intent\.action\.SEND"/, "AndroidManifest must accept ACTION_SEND shares");
+  assert.match(manifest, /android\.intent\.action\.SEND_MULTIPLE"/, "AndroidManifest must accept ACTION_SEND_MULTIPLE shares");
+  assert.match(manifest, /android:launchMode="singleTask"/, "MainActivity should use singleTask for clean incoming share handling");
+  assert.match(mainAct, /captureSharedIntent/, "MainActivity must capture incoming shared files");
+  assert.match(mainAct, /public String getPendingShareMeta\(\)/, "CloudGSTNative must expose getPendingShareMeta()");
+  assert.match(mainAct, /public String getPendingShareChunk\(/, "CloudGSTNative must expose chunked getPendingShareChunk()");
+  assert.match(mainAct, /public void clearPendingShare\(\)/, "CloudGSTNative must expose clearPendingShare()");
+  const etsyJs = fs.readFileSync(path.join(WEB_DIR, "js", "etsy-parser.js"), "utf8");
+  assert.match(etsyJs, /window\.cloudGstHandleSharedFiles\s*=/, "etsy-parser must register window.cloudGstHandleSharedFiles");
+  assert.match(etsyJs, /shareInboxModalOverlay/, "etsy-parser must render shareInboxModalOverlay");
+  assert.match(etsyJs, /shareInboxDocBtn/, "Share inbox modal must provide Client Document Upload option");
+  assert.match(etsyJs, /shareInboxEtsyBtn/, "Share inbox modal must provide Etsy CSV (Master + Doc) upload option");
+  assert.match(etsyJs, /shareInboxAddClientBtn/, "Share inbox modal must provide Add New Client from GST Paper option");
+  assert.match(etsyJs, /runShareAddNewClient/, "Share inbox must parse shared GST PDF and open pre-filled Add Client modal");
+  const trackerSyncJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+  assert.match(trackerSyncJs, /__cloudGstPendingNewClientDocs/, "Adding a client from shared GST paper must also upload the paper to Drive Documents");
+
+  // iOS / iPadOS native wrapper structural integrity
+  const iosYml = fs.readFileSync(path.join(ROOT, "ios", "project.yml"), "utf8");
+  const iosPlist = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "Info.plist"), "utf8");
+  const iosMain = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "MainViewController.swift"), "utf8");
+  const iosFetch = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PhoneFetch.swift"), "utf8");
+  assert.match(iosYml, /PRODUCT_BUNDLE_IDENTIFIER:\s*com\.cloudgst\.app/);
+  assert.match(iosPlist, /CFBundleDocumentTypes/, "iOS Info.plist must declare CFBundleDocumentTypes for Share/Open-In");
+  assert.match(iosPlist, /NSAllowsLocalNetworking/, "iOS Info.plist must allow 127.0.0.1 loopback asset server");
+  assert.match(iosMain, /window\.CloudGSTNative\s*=/, "iOS MainViewController must inject synchronous window.CloudGSTNative bridge");
+  assert.match(iosMain, /WKWebsiteDataStore\.nonPersistent\(\)/, "iOS MainViewController must isolate 5 parallel slots via nonPersistent WKWebsiteDataStore");
+  assert.match(iosFetch, /startUploadGstr1/, "iOS PhoneFetch must support GSTR-1 JSON direct upload");
+
+  // v6.3.0 UX & keyboard shortcut regression checks
+  const portalJsV63 = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
+  const iosPortal = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PortalLoginViewController.swift"), "utf8");
+  const androidPortal = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PortalLoginActivity.java"), "utf8");
+  assert.match(portalJsV63, /function gpFocusCaptchaEl\(/, "Portal must reliably auto-focus active captcha input");
+  assert.match(portalJsV63, /gpKbFocusKeeper/, "Portal must keep a persistent focus keeper across captcha transitions");
+  assert.match(portalJsV63, /gpLastSpaceTriggerTs/, "Spacebar fetch must enforce cooldown so 1 tap never opens 2 captchas");
+  assert.match(portalJsV63, /_loadingCapStart/, "gpLoadCaptchaForClient must synchronously guard against double-trigger before await");
+  assert.match(portalJsV63, /__cgLastBackTs/, "Escape/Back must enforce cooldown so 1 Esc tap never skips 2 steps");
+  assert.match(portalJsV63, /window\.cloudGstHandleNativeKey\s*=/, "Portal must expose native key capture hook for iPadOS pressesBegan");
+  assert.match(portalJsV63, /window\.cloudGstHandleShortcut\s*=/, "Global keyboard shortcut handler must be registered");
+  assert.match(portalJsV63, /cgFocusActiveSearch/, "Ctrl+S must focus the active page search input");
+  assert.match(portalJsV63, /e\.key === "Escape"/, "Escape key must trigger back/close navigation");
+  assert.doesNotMatch(portalJsV63, /btn\.id\s*=\s*"gpNativeBioBtn"/, "Top header must not inject gpNativeBioBtn fingerprint toggle");
+  assert.match(trackerSyncJs, /window\.CloudGSTNative\.openPortal\(/, "Direct Portal Login must use CloudGSTNative.openPortal for auto-fill");
+  assert.match(trackerSyncJs, /Would you like to use Fingerprint/, "First password save must prompt user for Fingerprint / Touch ID");
+  assert.match(iosMain, /override var keyCommands/, "iOS MainViewController must expose hardware keyboard UIKeyCommands");
+  assert.match(iosMain, /override func pressesBegan/, "iOS MainViewController must forward hardware keyboard pressesBegan to active captcha");
+  assert.match(iosPortal, /UIKeyCommand\.inputEscape/, "iOS PortalLoginViewController must close on Escape");
+  assert.match(iosPortal, /angular\.element\(el\)\.scope/, "iOS PortalLoginViewController must trigger Angular scope apply on auto-fill");
+  assert.match(androidPortal, /KEYCODE_ESCAPE/, "Android PortalLoginActivity must close on Escape");
+
+  // v6.3.3: PhoneLogin must never skip captcha via stale DOM or false 'dashboard' match on /services/login
+  const iosPhoneLogin = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PhoneLogin.swift"), "utf8");
+  const androidPhoneLogin = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PhoneLogin.java"), "utf8");
+  const androidPhoneFetch = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PhoneFetch.java"), "utf8");
+  assert.match(iosPhoneLogin, /reset-stale-in/, "iOS PhoneLogin must reject IN during captcha discovery phase");
+  assert.match(iosPhoneLogin, /isAuthUrl/, "iOS PhoneLogin must require /auth/ URL before declaring loggedIn");
+  assert.match(androidPhoneLogin, /reset-stale-in/, "Android PhoneLogin must reject IN during captcha discovery phase");
+  assert.match(androidPhoneLogin, /isAuthUrl/, "Android PhoneLogin must require /auth/ URL before declaring loggedIn");
+
+  // v6.3.4: Full audit fixes across iOS + Android + Web
+  assert.match(iosMain, /C\.staging\[id\]/, "iOS MainViewController must stage multi-chunk payloads atomically before committing");
+  assert.match(iosMain, /HTMLAnchorElement\.prototype\.click/, "iOS MainViewController must bridge detached a.click() blob/data downloads");
+  assert.match(iosMain, /phoneCancelSlot/, "iOS MainViewController must expose phoneCancelSlot()");
+  assert.match(iosFetch, /WKUIDelegate/, "iOS PhoneFetch must implement WKUIDelegate for target=_blank / window.open");
+  assert.match(iosFetch, /loadFreshDashboard/, "iOS PhoneFetch must wipe stale DOM before loading authDashboard");
+  assert.match(iosFetch, /runSeq/, "iOS PhoneFetch must guard async callbacks with runSeq");
+  assert.match(iosPhoneLogin, /runSeq/, "iOS PhoneLogin must guard async callbacks with runSeq");
+  assert.match(mainAct, /public void phoneCancelSlot\(/, "Android MainActivity must expose phoneCancelSlot()");
+  assert.match(androidPhoneLogin, /runSeq/, "Android PhoneLogin must guard async callbacks with runSeq");
+  assert.match(androidPhoneFetch, /loadFreshDashboard/, "Android PhoneFetch must wipe stale DOM before loading AUTH_DASHBOARD");
+  assert.match(androidPhoneFetch, /runSeq/, "Android PhoneFetch must guard async callbacks with runSeq");
+  assert.match(androidPortal, /u\.contains\("\/login"\)/, "Android PortalLoginActivity must only auto-fill on /login pages");
+
+  // Windows Desktop App (Electron) parity + zip-extract unit tests
+  const zlib = require("zlib");
+  const { extractJson } = require(path.join(ROOT, "desktop", "zip-extract.js"));
+  const rawSample = '{"data":{"b2b":[{"ctin":"27AAAAA0000A1Z5"}]}}';
+  assert.equal(extractJson(Buffer.from(rawSample, "utf8")), rawSample);
+  assert.equal(extractJson(Buffer.from("not-json-or-zip", "utf8")), null);
+
+  function buildTestZip(name, contentBuf, deflate) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const compBuf = deflate ? zlib.deflateRawSync(contentBuf) : contentBuf;
+    const method = deflate ? 8 : 0;
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(compBuf.length, 18);
+    lfh.writeUInt32LE(contentBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    const localPart = Buffer.concat([lfh, nameBuf, compBuf]);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(method, 10);
+    cdh.writeUInt32LE(compBuf.length, 20);
+    cdh.writeUInt32LE(contentBuf.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(0, 42);
+    const cdPart = Buffer.concat([cdh, nameBuf]);
+
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdPart.length, 12);
+    eocd.writeUInt32LE(localPart.length, 16);
+    return Buffer.concat([localPart, cdPart, eocd]);
+  }
+  assert.equal(extractJson(buildTestZip("returns_2b.json", Buffer.from(rawSample, "utf8"), false)), rawSample);
+  assert.equal(extractJson(buildTestZip("returns_2b.json", Buffer.from(rawSample, "utf8"), true)), rawSample);
+
+  const deskPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "desktop", "package.json"), "utf8"));
+  assert.equal(deskPkg.build.nsis.artifactName, "CloudGST-Setup.exe");
+  assert.equal(deskPkg.build.portable.artifactName, "CloudGST-Portable.exe");
+  const deskPreload = fs.readFileSync(path.join(ROOT, "desktop", "preload.js"), "utf8");
+  const deskLogin = fs.readFileSync(path.join(ROOT, "desktop", "phone-login.js"), "utf8");
+  const deskFetch = fs.readFileSync(path.join(ROOT, "desktop", "phone-fetch.js"), "utf8");
+  const deskMain = fs.readFileSync(path.join(ROOT, "desktop", "main.js"), "utf8");
+  const winYml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "windows.yml"), "utf8");
+  assert.match(deskPreload, /exposeInMainWorld\("CloudGSTNative"/, "desktop preload must expose CloudGSTNative");
+  assert.match(deskPreload, /phoneUploadGstr1Slot/, "desktop preload must expose phoneUploadGstr1Slot");
+  assert.match(deskPreload, /phoneCancelSlot/, "desktop preload must expose phoneCancelSlot");
+  assert.match(deskLogin, /gst_slot_/, "desktop login must isolate slots via gst_slot_ partitions");
+  assert.match(deskLogin, /reset-stale-in/, "desktop login must reject stale IN outside Phase 2");
+  assert.match(deskFetch, /loadFreshDashboard/, "desktop fetch must blank stale DOM before dashboard load");
+  assert.match(deskFetch, /startUploadGstr1/, "desktop fetch must support direct GSTR-1 JSON upload");
+  assert.match(deskMain, /HTMLAnchorElement\.prototype\.click/, "desktop main must bridge blob/data downloads");
+  assert.match(winYml, /runs-on:\s*windows-latest/, "windows workflow must build on windows-latest");
+  assert.match(winYml, /CloudGST-Setup\.exe/, "windows workflow must publish CloudGST-Setup.exe");
+  assert.match(portalJsV63, /PC Native/, "portal-module must show PC Native badge when running on Windows Desktop App");
+  assert.match(portalJsV63, /CloudGSTNative\.phoneCancelSlot/, "Portal cancel buttons must cancel active native Phone slots");
+  assert.match(portalJsV63, /CloudGSTNative\.clearPhonePayload\(String\(id\)\)/, "gpNativePoll must clear native payload after reading to avoid RAM leaks");
+
+  // v6.3.17: Second-report Dashboard <-> Access Denied loop fix across iOS, Android, and Windows
+  const iosPortalVc = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PortalLoginViewController.swift"), "utf8");
+  const andPortalAct = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app", "PortalLoginActivity.java"), "utf8");
+  const deskPortalWin = fs.readFileSync(path.join(ROOT, "desktop", "portal-window.js"), "utf8");
+  for (const [label, src] of [["iOS", iosPortalVc], ["Android", andPortalAct], ["Desktop", deskPortalWin]]) {
+    assert.match(src, /WAIT_NAV/, `${label} portal automation must support WAIT_NAV while page is navigating`);
+    assert.match(src, /__cgRetDashKey/, `${label} portal automation must guard RETURN DASHBOARD against double-clicks`);
+    assert.match(src, /__cgNavDashKey/, `${label} portal automation must guard Dashboard navigation against double-fires`);
+    assert.match(src, /USER\\\\s\+SERVICES/, `${label} cert download must use visible Services -> User Services -> View/Download Certificates flow`);
+    assert.doesNotMatch(src, /\.breadcrumb a,\s*ol a,\s*a/, `${label} breadcrumb lookup must not include bare 'a' (would match navbar dropdown # links)`);
+    assert.match(src, /!sli\.classList\.contains\('open'\)/, `${label} cert menu must add .open AFTER click so Bootstrap does not toggle closed`);
+  }
+  assert.match(iosPortalVc, /webView\.isLoading/, "iOS portal automation must wait while WKWebView isLoading");
+  assert.match(andPortalAct, /pageLoading/, "Android portal automation must track pageLoading via onPageStarted/onPageFinished");
+  assert.match(deskPortalWin, /webContents\.isLoading\(\)/, "Desktop portal automation must wait while webContents.isLoading()");
+});
+
+test("Gmail Notice Scanner (v6.3.19): classifies real GST notices, extracts GSTIN, rejects OTPs/receipts", () => {
+  const vm = require("node:vm");
+  const scannerSrc = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_GmailNoticeScanner.gs"), "utf8");
+  const ctx = {};
+  vm.runInNewContext(scannerSrc, ctx);
+
+  // Real GST notices must match & extract GSTIN
+  const reg17 = ctx.classifyGstNoticeEmail_(
+    "Show Cause Notice for Cancellation of Registration - REG-17",
+    "Dear Taxpayer, GSTIN: 09GGLPA9149F1Z2 Trade Name: ZARA RUGS. A Show Cause Notice in FORM GST REG-17 has been issued.",
+    "donotreply@gst.gov.in"
+  );
+  assert.ok(reg17, "REG-17 Show Cause Notice must be detected");
+  assert.equal(reg17.gstin, "09GGLPA9149F1Z2");
+  assert.match(reg17.noticeType, /REG-17/);
+
+  const gstr3a = ctx.classifyGstNoticeEmail_(
+    "Notice to return defaulter u/s 46 - GSTR-3A",
+    "GSTIN 09ABCDE1234F1Z5 has not filed return for Oct 2026.",
+    "notices@gst.gov.in"
+  );
+  assert.ok(gstr3a, "GSTR-3A defaulter notice must be detected");
+  assert.equal(gstr3a.gstin, "09ABCDE1234F1Z5");
+  assert.match(gstr3a.noticeType, /GSTR-3A/);
+
+  const drc01c = ctx.classifyGstNoticeEmail_(
+    "Intimation of difference in ITC (DRC-01C)",
+    "Dear Taxpayer (09AAACR5055K1Z1), please reply to DRC-01C.",
+    "donotreply@gst.gov.in"
+  );
+  assert.ok(drc01c && /DRC-01C/.test(drc01c.noticeType), "DRC-01C must be detected");
+
+  // Non-notice transactional emails MUST be rejected
+  assert.equal(ctx.classifyGstNoticeEmail_(
+    "OTP for GST Portal Login",
+    "Your One Time Password (OTP) is 482910 for GSTIN 09GGLPA9149F1Z2.",
+    "donotreply@gst.gov.in"
+  ), null, "OTP email must never trigger Notice alert");
+
+  assert.equal(ctx.classifyGstNoticeEmail_(
+    "GSTR-1 successfully filed",
+    "Return GSTR-1 for GSTIN 09GGLPA9149F1Z2 has been successfully filed. ARN: AA0911260012345.",
+    "donotreply@gst.gov.in"
+  ), null, "Return filing receipt must never trigger Notice alert");
+
+  // Verify AppSync.gs supports reportGstNotices & updateNoticeStatus, and web build embeds scanner
+  const appSyncSrc = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_AppSync.gs"), "utf8");
+  assert.match(appSyncSrc, /reportGstNotices/, "APPS_SCRIPT_AppSync.gs must handle reportGstNotices");
+  assert.match(appSyncSrc, /updateNoticeStatus/, "APPS_SCRIPT_AppSync.gs must handle updateNoticeStatus");
+  assert.match(appSyncSrc, /Notice_Log/, "APPS_SCRIPT_AppSync.gs must keep Notice_Log for deduplication");
+  const builtIndex = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
+  assert.match(builtIndex, /scanGmailForGstNotices/, "Built index.html must embed APPS_SCRIPT_GmailNoticeScanner.gs");
+});
+
+test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, Notice_Log sync, 1-tap Closed + WhatsApp Notify & iPad clipboard", () => {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const trackerJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+  const appSyncSrc = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_AppSync.gs"), "utf8");
+  const iosMain = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "MainViewController.swift"), "utf8");
+  const builtIndex = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
+
+  for (const id of [
+    "filterNoticesBtn", "noticeCenterModalOverlay", "noticeCenterList",
+    "noticeCenterTabActive", "noticeCenterTabClosed", "noticeCenterSyncBtn",
+    "noticeModalStatePill", "noticeModalDesc", "noticeModalAge",
+    "noticeModalSubjectWrap", "noticeModalCloseNoticeBtn", "noticeModalCloseNotifyBtn"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
+    assert.ok(builtIndex.includes(`id="${id}"`), `built index.html must include #${id}`);
+  }
+
+  for (const sym of [
+    "describeNoticeType", "formatNoticeAge", "findLatestNoticeLogForClient",
+    "getNoticeCenterItems", "openNoticeCenterModal", "renderNoticeCenterModal",
+    "closeNoticeLogEntry", "sendNoticeClosedWhatsApp", "copyTextSafe"
+  ]) {
+    assert.ok(trackerJs.includes(sym), `tracker-and-sync.js must define ${sym}`);
+  }
+
+  assert.match(appSyncSrc, /function readNoticeLog_\(/, "APPS_SCRIPT_AppSync.gs must read Notice_Log in doGet");
+  assert.match(appSyncSrc, /noticeLog:\s*noticeLog/, "doGet must return noticeLog array");
+  assert.match(appSyncSrc, /Closed_At/, "Notice_Log must track Closed_At timestamp");
+  assert.match(appSyncSrc, /data\.logOnly/, "updateNoticeStatus must support closing unmatched Notice_Log entries");
+  assert.match(iosMain, /case "copyText":[\s\S]*UIPasteboard\.general\.string/, "iOS MainViewController must bridge copyText to UIPasteboard");
+
+  // v6.3.21: Prevent stale 24h WKWebView JS/CSS cache across iPad IPA updates
+  const localSrv = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "LocalAssetServer.swift"), "utf8");
+  assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
+  assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
+  assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.26/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
+  const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
+  assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
+
+  // v6.3.22 + v6.3.23 full-app audit regressions
+  const scannerSrc = fs.readFileSync(path.join(ROOT, "APPS_SCRIPT_GmailNoticeScanner.gs"), "utf8");
+  const etsySrc = fs.readFileSync(path.join(ROOT, "web", "js", "etsy-parser.js"), "utf8");
+  const portalSrc = fs.readFileSync(path.join(ROOT, "web", "js", "portal-module.js"), "utf8");
+  assert.match(scannerSrc, /payload\.syncSecret\s*=\s*CLOUDGST_SYNC_SECRET/, "Gmail scanner must send syncSecret matching AppSync.gs");
+  assert.match(scannerSrc, /arr\.slice\(-350\)/, "Gmail scanner processed IDs cap must stay safely below 9 KB PropertiesService limit");
+  assert.match(appSyncSrc, /data\.secret\s*!==\s*undefined/, "AppSync.gs must accept legacy secret field alongside syncSecret");
+  assert.match(appSyncSrc, /if\s*\(data\.logOnly\s*&&\s*\(wantMsgId\s*\|\|\s*wantLogRow\s*>=\s*2\)\)\s*break;/, "Closing a client must close all open Notice_Log rows for that client");
+  assert.match(appSyncSrc, /data\.explicitNoticeEdit\s*===\s*true/, "Stale client updates must not overwrite a newly arrived active notice on the Sheet");
+  assert.match(trackerJs, /keepalive:\s*true/, "Notice status Sheet sync must use keepalive so switching to WhatsApp never aborts it");
+  assert.match(etsySrc, /openedBlank\s*&&\s*openedBlank\s*!==\s*window/, "openEtsyMasterCurrentMonth must never write to window itself on Android WebView");
+  assert.match(portalSrc, /cmd:\s*"copyText"/, "gpCopyText must bridge to iOS native UIPasteboard");
+});
+
+test("v6.3.25 audit & Fast Smart Sync regressions: zero hardcoded PII, delete-reset fix, XSS cgEsc, offline .json download, WinAnsi PDF, encrypted localStorage passwords, fast login sync", () => {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const initData = fs.readFileSync(path.join(WEB_DIR, "js", "initial-data.js"), "utf8");
+  const trackerJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+  const feeJs = fs.readFileSync(path.join(WEB_DIR, "js", "fee-module.js"), "utf8");
+  const jsonJs = fs.readFileSync(path.join(WEB_DIR, "js", "json-generator.js"), "utf8");
+  const masterJs = fs.readFileSync(path.join(WEB_DIR, "js", "master-etsy.js"), "utf8");
+  const portalJs = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
+  const pdfJs = fs.readFileSync(path.join(WEB_DIR, "js", "jna-pdf.js"), "utf8");
+
+  // 1. Delete-reset bug fixed: no hardcoded >= 78 reset guard
+  assert.doesNotMatch(trackerJs, /parsed\.length\s*>=\s*78/, "loadClients must never reset localStorage when client count drops below 78");
+  assert.match(trackerJs, /CLIENTS_INIT_KEY/, "loadClients/saveClients must track explicit initialization");
+
+  // 2. Zero hardcoded client PII / contacts / Drive folder links in public frontend
+  assert.match(initData, /const INITIAL_CLIENTS = \[\];/, "INITIAL_CLIENTS must be empty (no hardcoded client PII)");
+  assert.match(initData, /const KNOWN_CLIENT_FOLDERS = \{\};/, "KNOWN_CLIENT_FOLDERS must be empty (no hardcoded Drive links)");
+  assert.doesNotMatch(trackerJs, /CURRENT_ACTIVE_CLIENTS_FOLDER_ID/, "tracker-and-sync.js must not hardcode a private Drive folder ID");
+  assert.doesNotMatch(trackerJs, /9335601360|8887777030/, "tracker-and-sync.js must not hardcode personal phone numbers");
+  assert.doesNotMatch(html, /09GGLPA9149F1Z2/, "index.html must not contain real client GSTINs");
+
+  // 3. Static #totalCount fixed to 0
+  assert.match(html, /id="totalCount"[^>]*>0</, "#totalCount must default to 0, not static 77");
+
+  // 4. Offline GSTR-1 .json download button present & wired
+  assert.match(html, /id="downloadGstr1JsonBtn"/, "index.html must include offline #downloadGstr1JsonBtn");
+  assert.match(jsonJs, /getElementById\("downloadGstr1JsonBtn"\)/, "json-generator.js must wire offline #downloadGstr1JsonBtn");
+  assert.match(jsonJs, /URL\.createObjectURL/, "offline download must support Web Blob download");
+
+  // 5. XSS escaping helper cgEsc defined and used across all dynamic innerHTML modules
+  assert.match(trackerJs, /function cgEsc\(/, "tracker-and-sync.js must define cgEsc");
+  assert.match(feeJs, /cgEsc\(/, "fee-module.js must escape dynamic fields with cgEsc");
+  assert.match(jsonJs, /cgEsc\(/, "json-generator.js must escape dynamic fields with cgEsc");
+  assert.match(masterJs, /cgEsc\(/, "master-etsy.js must escape dynamic fields with cgEsc");
+
+  // 6. jna-pdf.js uses single-byte WinAnsi/Latin-1 encoding matching /WinAnsiEncoding (exact xref byte offsets!)
+  assert.doesNotMatch(pdfJs, /new TextEncoder\(\)\.encode\(s\)/, "jna-pdf.js build() must not use UTF-8 TextEncoder for WinAnsi streams");
+  const vm = require("vm");
+  const sandbox = { window: {}, Blob: class FakeBlob { constructor(parts) { this.buf = Buffer.concat(parts.map(p => Buffer.from(p))); } } };
+  vm.runInNewContext(pdfJs + "\nwindow.__JnaPdf = JnaPdf;", sandbox);
+  const doc = new sandbox.window.__JnaPdf();
+  doc.text(50, 700, "Fee ₹1,500 — Paid • J&A © 2026", 12);
+  const bytes = doc.build();
+  const pdfText = Buffer.from(bytes).toString("latin1");
+  assert.ok(pdfText.startsWith("%PDF-1.4\n"), "Generated PDF must start with %PDF-1.4");
+  const xrefIdx = pdfText.indexOf("\nxref\n");
+  assert.ok(xrefIdx > 0, "Generated PDF must contain xref table");
+  const startXrefMatch = pdfText.match(/startxref\n(\d+)\n%%EOF/);
+  assert.ok(startXrefMatch, "Generated PDF must contain startxref");
+  assert.equal(Number(startXrefMatch[1]), xrefIdx + 1, "startxref byte offset must match exact byte position of xref");
+
+  // 7. Portal passwords encrypted at rest (enc:v1: / enc:d1:) — never downgraded to plaintext on unlock
+  assert.match(trackerJs, /enc:d1:/, "tracker-and-sync.js must support non-extractable IndexedDB enc:d1: fallback");
+  assert.match(trackerJs, /encryptAllClientPasswordsAtRest/, "unlockVault and sync must encrypt client passwords at rest");
+  assert.match(portalJs, /enc:d1:/, "portal-module.js gpResolvePassword must decrypt both enc:v1: and enc:d1:");
+  assert.doesNotMatch(portalJs, /c\._ref\.password\s*=\s*r\.pw/, "portal-module.js must not overwrite encrypted password with plaintext");
+
+  // 8. Fast Smart Sync (instant post-sync login)
+  assert.match(trackerJs, /LAST_SYNC_VER_KEY/, "tracker-and-sync.js must persist server dataVer for notModified fast sync");
+  assert.match(trackerJs, /data\.notModified\s*===\s*true/, "syncFromGoogleSheet must short-circuit on server notModified");
+  assert.match(trackerJs, /ageMs\s*<\s*180000/, "background sync must skip full pull during 3-minute cooldown");
+  assert.match(masterJs, /ROV_AUTO_INTERVAL_MS\s*=\s*6\s*\*\s*60\s*\*\s*60\s*\*\s*1000/, "auto ROV pull must be throttled to >=6 hours");
+  assert.match(masterJs, /180000/, "periodic background poll must use 3-minute interval");
+});
+
+test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 18004 Dynamic UPI QR Fee Bill PDF", () => {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const builtHtml = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
+  const waQueueJs = fs.readFileSync(path.join(WEB_DIR, "js", "wa-queue.js"), "utf8");
+  const feeJs = fs.readFileSync(path.join(WEB_DIR, "js", "fee-module.js"), "utf8");
+  const pdfJs = fs.readFileSync(path.join(WEB_DIR, "js", "jna-pdf.js"), "utf8");
+
+  // 1. UI elements for WhatsApp Queue & UPI QR Setup present in web & built bundle
+  for (const id of [
+    "openWaQueueTrackerBtn", "openWaQueueFeeBtn", "waQueueModalOverlay",
+    "waQueuePresetStrip", "waQueueCurrentCard", "waQueueMessageInput",
+    "waQueueSendNextBtn", "waQueueBillQrBtn", "waQueueRosterList",
+    "toggleUpiSettingsBtn", "upiSettingsPanel", "upiIdInput",
+    "upiPayeeNameInput", "upiQrLivePreview", "saveUpiConfigBtn"
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
+    assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
+  }
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.26/, "index.html must load js/wa-queue.js");
+  assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
+  assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
+  assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
+
+  // 2. Verify ISO/IEC 18004 QR math, NPCI UPI URI literal @, SVG, and Fee Bill PDF xref accuracy
+  const vm = require("vm");
+  const sb = {
+    window: {},
+    Blob: class FakeBlob {
+      constructor(parts, o) {
+        this.buf = Buffer.concat(parts.map(p => Buffer.from(p)));
+        this.type = o && o.type;
+      }
+    }
+  };
+  vm.runInNewContext(
+    pdfJs + "\nwindow.__rs=_qrRsEncode;window.__mul=_qrGfMul;window.__exp=_QR_GF_EXP;window.__fmt=_qrFormatBitsM;window.__ver=_qrVersionBits;window.__bill=buildFeeBillPdf;",
+    sb
+  );
+
+  // Reed-Solomon zero-syndrome check
+  const sampleData = Uint8Array.from([0x40, 0xd2, 0x75, 0x47, 0x76, 0x17, 0x32, 0x06, 0x27, 0x26, 0x96, 0xc6, 0xc6, 0x96, 0x70, 0xec]);
+  const ec = sb.window.__rs(sampleData, 10);
+  const full = Uint8Array.from([...sampleData, ...ec]);
+  for (let root = 0; root < 10; root++) {
+    const x = sb.window.__exp[root];
+    let val = 0;
+    for (let i = 0; i < full.length; i++) val = sb.window.__mul(val, x) ^ full[i];
+    assert.equal(val, 0, `RS syndrome at root ${root} must be 0`);
+  }
+
+  // ISO Table C.1 Format Info (Level M) & Table D.1 Version Info (V7..V10)
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(m => sb.window.__fmt(m)), [0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0]);
+  assert.deepEqual([7, 8, 9, 10].map(v => sb.window.__ver(v)), [0x07C94, 0x085BC, 0x09A99, 0x0A4D3]);
+
+  // NPCI UPI URI keeps literal @ in pa= and locks exact 2-decimal amount
+  const uri = sb.window.buildUpiUri({ upiId: "adwik@okicici", payeeName: "J&A Tax Consultancy", amount: 1500, note: "GST Fee Rahul" });
+  assert.ok(uri.startsWith("upi://pay?pa=adwik@okicici&"), "UPI URI must preserve literal @ in pa=");
+  assert.ok(uri.includes("&am=1500.00&cu=INR"), "UPI URI must lock exact amount in INR");
+
+  // SVG preview & Dynamic UPI QR Fee Bill PDF generation
+  const svg = sb.window.renderQrSvg(uri, 150);
+  assert.ok(svg.startsWith("<svg ") && svg.includes("<path d="), "renderQrSvg must return valid crisp SVG");
+
+  const billPdf = sb.window.__bill({
+    client: "RAHUL SHARMA", firm: "RAHUL EXPORTS", gstin: "09ABCDE1234F1Z5", mobile: "9876543210",
+    ptDate: "31-Dec-2025", amount: 1500, billDate: "27-Nov-2026", billNo: "JNA-1-1234",
+    upiId: "adwik@okicici", payeeName: "JAISWAL & ASSOCIATES",
+    rows: [["6-Month Nil Package", "Rs. 1,200"], ["Active Sale Month (1 Mon)", "Rs. 300"]]
+  });
+  const txt = billPdf.buf.toString("latin1");
+  assert.ok(txt.includes("SCAN & PAY INSTANTLY VIA UPI"), "Fee Bill PDF must include UPI QR payment section");
+  const xrefIdx = txt.indexOf("\nxref\n");
+  const startXref = Number(txt.match(/startxref\n(\d+)\n%%EOF/)[1]);
+  assert.equal(startXref, xrefIdx + 1, "Fee Bill PDF startxref must match exact byte position of xref");
+});
+
+test("v6.3.31 Client Page 'W ROV' (Without ROV) independent filter layers on top of ANY active filter", () => {
+  const html = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
+  const builtHtml = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "assets", "app", "index.html"), "utf8");
+  const tracker = fs.readFileSync(path.join(ROOT, "web", "js", "tracker-and-sync.js"), "utf8");
+
+  assert.match(html, /id="filterWithoutRovBtn"/);
+  assert.match(html, /W ROV/);
+  assert.match(html, /id="quickWithoutRovCount"/);
+  assert.match(builtHtml, /id="filterWithoutRovBtn"/);
+  assert.match(tracker, /let excludeRovFilter = false;/);
+  assert.match(tracker, /if \(excludeRovFilter && Number\(c\.rov \|\| 0\) > 0\) return false;/);
+  assert.match(tracker, /filterWithoutRovBtn\.addEventListener\("click"/);
+});

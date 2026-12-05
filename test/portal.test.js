@@ -9,9 +9,10 @@ const assert = require("node:assert/strict");
 
 const {
   openReturnsDashboardAndSearch, selectDropdownByText, dismissModals, classifyStuckPage,
+  openServicesMenuReturnsDashboard, waitForReturnsSelectsSmart,
   guessSelectIndex, quarterAliases, monthAliases,
   isMonthOption, isQuarterOption, hasPeriodSelect, waitForPeriodSelect, findPeriodFrame,
-  firstVisibleSelector, waitForLoginForm, classifyLoginPage, LOGIN_USER_SELECTORS, LOGIN_PASS_SELECTORS,
+  firstVisibleSelector, waitForLoginForm, classifyLoginPage, isAuthLoggedInUrl, isUsableAuthWelcomePage, LOGIN_USER_SELECTORS, LOGIN_PASS_SELECTORS,
   LOGIN_RETRY_KINDS,
   RETURNS_DASHBOARD_URL, GST_AUTH_DASHBOARD_URL
 } = require("../server.js");
@@ -550,4 +551,122 @@ test("classifyLoginPage: login page ki jagah kaun sa page aaya — wajah + hint 
   assert.deepEqual(LOGIN_RETRY_KINDS, ["portal_down", "blank_page"]);
   assert.equal(LOGIN_RETRY_KINDS.includes(classifyLoginPage({ text: "Site under maintenance" }).kind), true);
   assert.equal(LOGIN_RETRY_KINDS.includes(classifyLoginPage({ url: "https://services.gst.gov.in/services/error/accessdenied" }).kind), false);
+});
+
+test("isAuthLoggedInUrl / isUsableAuthWelcomePage: fowelcome login false-positive vs real concurrent block", () => {
+  assert.equal(isAuthLoggedInUrl("https://services.gst.gov.in/services/auth/fowelcome"), true);
+  assert.equal(isAuthLoggedInUrl("https://services.gst.gov.in/services/auth/dashboard"), true);
+  assert.equal(isAuthLoggedInUrl("https://services.gst.gov.in/services/error/accessdenied"), false);
+  assert.equal(isAuthLoggedInUrl("https://services.gst.gov.in/services/login"), false);
+  // GST portal normal 'Last logged in from IP' must NOT trigger concurrent_session
+  assert.equal(classifyLoginPage({ url: "https://services.gst.gov.in/services/auth/fowelcome", text: "Welcome NAAZ CARPET DESIGN. Last logged in from 103.21.45.6 on 27/11/2026" }).kind, "already_logged_in");
+  assert.equal(isUsableAuthWelcomePage({ url: "https://services.gst.gov.in/services/auth/fowelcome", text: "Welcome NAAZ CARPET DESIGN. Last logged in from 103.21.45.6", buttons: ["RETURN DASHBOARD"] }), true);
+  // Real blocking concurrent-session page without dashboard nav
+  assert.equal(isUsableAuthWelcomePage({ url: "https://services.gst.gov.in/services/auth/fowelcome", text: "User is already logged in from another device", buttons: ["LOGOUT"] }), false);
+  // Concurrent banner WITH dashboard buttons is still usable
+  assert.equal(isUsableAuthWelcomePage({ url: "https://services.gst.gov.in/services/auth/fowelcome", text: "You were logged in from another session", buttons: ["RETURN DASHBOARD", "FILE RETURNS"] }), true);
+});
+
+test("openServicesMenuReturnsDashboard: Services -> Returns -> Returns Dashboard 3-level click", async () => {
+  const clicked = [];
+  let stage = 0;
+  const fakeDoc = () => ({
+    querySelectorAll(sel) {
+      const items = [{ textContent: "Services", offsetParent: {}, href: "" }];
+      if (stage >= 1) items.push({ textContent: "Returns", offsetParent: {}, href: "" });
+      if (stage >= 2) items.push({ textContent: "Returns Dashboard", offsetParent: {}, href: "/returns/auth/dashboard" });
+      return items.filter(x => {
+        if (sel === "a") return x.textContent === "Returns Dashboard";
+        return true;
+      }).map(x => ({
+        textContent: x.textContent,
+        offsetParent: x.offsetParent,
+        getAttribute(a) { return a === "href" ? x.href : ""; },
+        dispatchEvent() {},
+        click() {
+          clicked.push(x.textContent);
+          if (x.textContent === "Services" && stage < 1) stage = 1;
+          if (x.textContent === "Returns" && stage < 2) stage = 2;
+        }
+      }));
+    }
+  });
+  const navPage = {
+    async evaluate(fn, arg) {
+      const prev = global.document;
+      const prevMouse = global.MouseEvent;
+      global.document = fakeDoc();
+      global.MouseEvent = class { constructor() {} };
+      try { return fn(arg); } finally { global.document = prev; global.MouseEvent = prevMouse; }
+    },
+    async waitForTimeout() {}
+  };
+  const res = await openServicesMenuReturnsDashboard(navPage);
+  assert.equal(res.clicked, true);
+  assert.equal(res.step, "services_returns_dashboard");
+  assert.deepEqual(clicked, ["Services", "Returns", "Returns Dashboard"]);
+});
+
+test("waitForReturnsSelectsSmart: exits early on access_denied without waiting full timeout", async () => {
+  let waits = 0;
+  const stuckPage = {
+    url: () => "https://services.gst.gov.in/services/error/accessdenied",
+    waitForSelector: async () => { throw new Error("timeout"); },
+    waitForTimeout: async () => { waits++; },
+    evaluate: async () => ({ url: "https://services.gst.gov.in/services/error/accessdenied", title: "Access Denied", text: "Access Denied", buttons: [] })
+  };
+  const res = await waitForReturnsSelectsSmart(stuckPage, null, 0, 30000);
+  assert.equal(res.ok, false);
+  assert.equal(res.earlyReason, "access_denied");
+  assert.ok(waits <= 3, `expected <=3 waits on early exit, got ${waits}`);
+});
+
+test("waitForReturnsSelectsSmart: exits fast on nothing_clicked and stalled_on_auth_dashboard", async () => {
+  let waits1 = 0;
+  const noClickPage = {
+    url: () => "https://services.gst.gov.in/services/auth/dashboard",
+    waitForSelector: async () => { throw new Error("timeout"); },
+    waitForTimeout: async () => { waits1++; },
+    evaluate: async () => ({ url: "https://services.gst.gov.in/services/auth/dashboard", title: "Dashboard", text: "Welcome", buttons: [] })
+  };
+  const r1 = await waitForReturnsSelectsSmart(noClickPage, null, 0, 20000, { clicked: false });
+  assert.equal(r1.ok, false);
+  assert.equal(r1.earlyReason, "nothing_clicked");
+  assert.ok(waits1 <= 4, `expected fast exit when clicked:false, got ${waits1}`);
+
+  let waits2 = 0;
+  const stalledPage = {
+    url: () => "https://services.gst.gov.in/services/auth/dashboard",
+    waitForSelector: async () => { throw new Error("timeout"); },
+    waitForTimeout: async () => { waits2++; },
+    evaluate: async () => ({ url: "https://services.gst.gov.in/services/auth/dashboard", title: "Dashboard", text: "Welcome", buttons: [] })
+  };
+  const r2 = await waitForReturnsSelectsSmart(stalledPage, null, 0, 25000, { clicked: true });
+  assert.equal(r2.ok, false);
+  assert.equal(r2.earlyReason, "stalled_on_auth_dashboard");
+  assert.ok(waits2 <= 9, `expected fast exit when stalled on auth dashboard, got ${waits2}`);
+});
+
+test("dismissModals: Escape key sirf open modal dikhne par dabata hai", async () => {
+  let escPressed = 0;
+  let visibleMap = {};
+  const mockModalPage = (hasModal) => ({
+    locator(sel) {
+      return {
+        first() {
+          return {
+            async isVisible() { return !!visibleMap[sel]; },
+            async click() {}
+          };
+        }
+      };
+    },
+    async waitForTimeout() {},
+    keyboard: { async press(k) { if (k === "Escape") escPressed++; } },
+    async evaluate() { return { hasAnyModal: hasModal, hasOpenModal: hasModal }; }
+  });
+  await dismissModals(mockModalPage(false));
+  assert.equal(escPressed, 0);
+  await dismissModals(mockModalPage(true));
+  assert.equal(escPressed, 1);
 });

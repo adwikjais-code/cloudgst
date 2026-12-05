@@ -1,6 +1,7 @@
-/* GST Cloud Bridge — v1.20.0 (live fetch progress) / v1.19.0 (login: portal downtime par khud retry) / v1.18.0 (login page robust) / v1.17.0 (period dropdown wait/iframe fix) / v1.16.0 (period select fix) / v1.15.0 (access-denied handling) / v1.14.0 (returns-dashboard retry + diagnostics) / v1.13.0 (app-contract) / v1.12.0 (parsing fixes)
- * Base: v1.9.6
- * v1.20.0 (app v5_6 ke saath): GET /api/gst/fetch-status -> chal rahe fetch ka step (session.progress).
+/* GST Cloud Bridge — version dynamically read from package.json (currently v1.29.5)
+ * Recent fixes: strict ALLOWED_ORIGIN CORS, busy-safe memory watchdog, serialized upload-gstr1,
+ * ZIP method/bomb bounds, graceful SIGTERM/SIGINT shutdown, and updated Railway/Render env hints.
+ * Historical notes (v1.9.6 - v1.20.0):
  *  App har 5s par poochh kar "2B generate ho rahi hai… 42s" dikhata hai, isliye user beech me
  *  Re-Fetch nahi dabata (jo portal ke WAF ko block karata tha).
  * v1.19.0 fixes (portal downtime / WAF ke baad login page khulta hi nahi tha):
@@ -321,6 +322,8 @@ const OK_TEXT_RE = /success|uploaded|processed|generated|saved|complet/i;
 
 /* ---- GSTR-2B download kabhi plain JSON, kabhi ZIP (PK...) aata hai: dono padhta hai ---- */
 const zlib = require("zlib");
+const MAX_ZIP_ENTRY_BYTES = 25 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES = 50 * 1024 * 1024;
 function readJsonFilesFromBuffer(buf) {
   const isZip = buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b;
   if (!isZip) return { isZip: false, files: [{ name: "gstr2b.json", text: buf.toString("utf8").replace(/^\uFEFF/, "") }] };
@@ -331,21 +334,49 @@ function readJsonFilesFromBuffer(buf) {
   if (eocd < 0) throw new Error("ZIP file kharab hai (end record nahi mila)");
   const count = buf.readUInt16LE(eocd + 10);
   let p = buf.readUInt32LE(eocd + 16);
+  if (p < 0 || p >= buf.length) throw new Error("ZIP file kharab hai (central directory galat hai)");
   const files = [];
+  let totalBytes = 0;
   for (let n = 0; n < count; n++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) break;
     const method = buf.readUInt16LE(p + 10);
     const compSize = buf.readUInt32LE(p + 20);
+    const uncompSize = buf.readUInt32LE(p + 24);
     const nameLen = buf.readUInt16LE(p + 28), extraLen = buf.readUInt16LE(p + 30), commLen = buf.readUInt16LE(p + 32);
     const localOff = buf.readUInt32LE(p + 42);
-    const name = buf.slice(p + 46, p + 46 + nameLen).toString("utf8");
+    if (p + 46 + nameLen > buf.length) throw new Error("ZIP file kharab hai (entry header truncated)");
+    const rawName = buf.slice(p + 46, p + 46 + nameLen).toString("utf8");
     p += 46 + nameLen + extraLen + commLen;
-    if (!/\.json$/i.test(name)) continue;
+    if (!/\.json$/i.test(rawName)) continue;
+    if (/(^|[\\/])\.\.([\\/]|$)/.test(rawName) || rawName.includes("\0")) {
+      throw new Error("ZIP ke andar unsafe file path mila");
+    }
+    if (method !== 0 && method !== 8) {
+      throw new Error(`ZIP entry "${safeFileName(rawName, "entry.json")}" me unsupported compression method (${method}) hai`);
+    }
+    if (uncompSize > MAX_ZIP_ENTRY_BYTES) {
+      throw new Error(`ZIP entry "${safeFileName(rawName, "entry.json")}" 25MB limit se badi hai`);
+    }
+    if (localOff < 0 || localOff + 30 > buf.length || buf.readUInt32LE(localOff) !== 0x04034b50) {
+      throw new Error("ZIP file kharab hai (local file header galat hai)");
+    }
     const lNameLen = buf.readUInt16LE(localOff + 26), lExtraLen = buf.readUInt16LE(localOff + 28);
     const start = localOff + 30 + lNameLen + lExtraLen;
+    if (start < 0 || compSize < 0 || start + compSize > buf.length) {
+      throw new Error("ZIP file kharab hai (compressed data out of bounds)");
+    }
     const raw = buf.slice(start, start + compSize);
-    const data = method === 0 ? raw : zlib.inflateRawSync(raw);
-    files.push({ name, text: data.toString("utf8").replace(/^\uFEFF/, "") });
+    let data;
+    try {
+      data = method === 0 ? raw : zlib.inflateRawSync(raw, { maxOutputLength: MAX_ZIP_ENTRY_BYTES });
+    } catch (e) {
+      throw new Error("ZIP entry decompress nahi hui (" + (e && e.message ? e.message : "corrupt/too large") + ")");
+    }
+    totalBytes += data.length;
+    if (totalBytes > MAX_ZIP_TOTAL_BYTES) {
+      throw new Error("ZIP ke andar JSON files ka total size 50MB limit se zyada hai");
+    }
+    files.push({ name: safeFileName(rawName, "gstr2b.json"), text: data.toString("utf8").replace(/^\uFEFF/, "") });
   }
   if (!files.length) throw new Error("ZIP ke andar koi JSON file nahi mili");
   return { isZip: true, files };
@@ -524,22 +555,35 @@ const RETURNS_DASHBOARD_URL = "https://return.gst.gov.in/returns/auth/dashboard"
 const GST_AUTH_DASHBOARD_URL = "https://services.gst.gov.in/services/auth/dashboard";
 
 async function dismissModals(page) {
-  const selectors = [
-    "button:has-text('Remind me later')", "button:has-text('CLOSE')", "button:has-text('OK')", ".modal .close",
-    "button:has-text('Proceed')", "button:has-text('Continue')", "button:has-text('I Agree')"
-  ];
-  for (const sel of selectors) {
+  // Pehle 1 hi DOM check me dekh lo modal/dialog hai bhi ya nahi — har step par 10 selectors poll karna time waste tha
+  const domInfo = await page.evaluate(() => ({
+    hasAnyModal: !!document.querySelector(".modal, [role='dialog'], .modal-dialog, .sweet-alert"),
+    hasOpenModal: !!document.querySelector(".modal.in, .modal.show, .modal[style*='display: block'], [role='dialog'], .sweet-alert.visible")
+  })).catch(() => ({ hasAnyModal: false, hasOpenModal: false }));
+
+  const safeGlobal = ["button:has-text('Remind me later')", ".modal .close", "[role='dialog'] .close"];
+  const modalScoped = domInfo && domInfo.hasAnyModal ? [
+    ".modal button:has-text('CLOSE')", "[role='dialog'] button:has-text('CLOSE')",
+    ".modal button:has-text('OK')", "[role='dialog'] button:has-text('OK')",
+    ".modal button:has-text('Proceed')", "[role='dialog'] button:has-text('Proceed')",
+    ".modal button:has-text('Continue')", "[role='dialog'] button:has-text('Continue')",
+    ".modal button:has-text('I Agree')", "[role='dialog'] button:has-text('I Agree')",
+    ".sweet-alert button:has-text('OK')", ".sweet-alert button:has-text('CLOSE')"
+  ] : [];
+  for (const sel of [...safeGlobal, ...modalScoped]) {
     const btn = page.locator(sel).first();
     if (await btn.isVisible().catch(() => false)) {
       await btn.click().catch(() => {});
-      await page.waitForTimeout(350);
+      await page.waitForTimeout(200);
     }
   }
-  // Kuch modals sirf Esc se band hote hain
-  try { if (page.keyboard) await page.keyboard.press("Escape"); } catch (_) {}
+  // Sirf tab Esc dabao jab sach me modal khula ho (warna dropdown/menu band ho sakta hai)
+  try {
+    if (domInfo && domInfo.hasOpenModal && page.keyboard) await page.keyboard.press("Escape");
+  } catch (_) {}
 }
 
-// Dropdown ke options page par der se aate hain (Angular/AJAX) — isliye polling wala select.
+// Dropdown ke options page par der se aate hain (Angular/AJAX) — isliye fast polling wala select (300ms ticks).
 // `also` = alternative labels (Quarter "Q3"/"Oct - Dec", month "Oct-2026"), `selectIndex` = sirf usi select me.
 async function selectDropdownByText(page, targetText, opts) {
   const o = opts || {};
@@ -549,7 +593,7 @@ async function selectDropdownByText(page, targetText, opts) {
   if (!texts.length) return { matched: false, reason: "empty" };
   const index = Number.isInteger(o.selectIndex) ? o.selectIndex : -1;
   const timeoutMs = Number(o.timeoutMs) || 0;
-  const maxTries = timeoutMs ? Math.max(1, Math.ceil(timeoutMs / 600)) : 1;
+  const maxTries = timeoutMs ? Math.max(1, Math.ceil(timeoutMs / 300)) : 1;
   let last = { matched: false };
   for (let i = 1; i <= maxTries; i++) {
     last = await page.evaluate((args) => {
@@ -573,7 +617,7 @@ async function selectDropdownByText(page, targetText, opts) {
       return { matched: false, tryNo: args.tryNo, seen: pool.map(x => Array.from(x.options).map(y => (y.text || "").trim()).slice(0, 6)) };
     }, { texts, index, tryNo: i });
     if (last.matched) return last;
-    if (i < maxTries) await page.waitForTimeout(600);
+    if (i < maxTries) await page.waitForTimeout(300);
   }
   return last;
 }
@@ -613,7 +657,7 @@ async function waitForPeriodSelect(page, timeoutMs) {
     dump = await readSelectOptions(page);
     if (hasPeriodSelect(dump)) return { ok: true, dump, tries };
     if (Date.now() - started >= limit) break;
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(350);
   }
   return { ok: false, dump, tries };
 }
@@ -627,9 +671,9 @@ async function revealPeriodDropdown(page) {
     const btn = page.locator(`button:has-text('${name}'), a:has-text('${name}'), input[value='${name}']`).first();
     if (!(await btn.count().catch(() => 0))) continue;
     if (!(await btn.isVisible().catch(() => false))) continue;
-    await btn.click({ force: true, timeout: 8000 }).catch(() => {});
+    await btn.click({ force: true, timeout: 5000 }).catch(() => {});
     clicked.push(name);
-    await page.waitForTimeout(2500);
+    await page.waitForTimeout(1000);
     if (clicked.length >= 2) break;
   }
   return { clicked };
@@ -710,7 +754,7 @@ function classifyStuckPage(snap) {
         "Portal par purana session logout karke (ya 5-10 min baad) dobara Fetch karein."
     };
   }
-  if (/already\s*logged\s*in|logged\s*in\s*from|another\s+(device|session|browser|system)/i.test(all)) {
+  if (/already\s*logged\s*in|logged\s*in\s*from\s+(another|different|other)|another\s+(device|session|browser|system)/i.test(all)) {
     return {
       kind: "concurrent_session",
       hint: "Is GSTIN ka session portal par pehle se khula hai (doosra device/browser). Portal par 'Logout' karke ya 10 min baad dobara Fetch karein."
@@ -758,13 +802,30 @@ async function waitForLoginForm(page, timeoutMs) {
       return { ok: true, userSel, passSel };
     }
     if (Date.now() - started >= limit) break;
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(300);
   }
   return { ok: false };
 }
 
 // In wajahon par login page khud theek ho sakta hai (portal downtime/WAF) -> thoda ruk kar ek aur koshish
 const LOGIN_RETRY_KINDS = ["portal_down", "blank_page"];
+
+function isAuthLoggedInUrl(url) {
+  const u = String(url || "");
+  return (/\/auth\/|fowelcome|\/returns\/auth\/|\/auth\/dashboard/i.test(u)) && !/accessdenied|\/error\//i.test(u);
+}
+
+function isUsableAuthWelcomePage(snap) {
+  const url = String((snap && snap.url) || "");
+  if (!isAuthLoggedInUrl(url)) return false;
+  const text = String((snap && snap.text) || "");
+  const btns = Array.isArray(snap && snap.buttons) ? snap.buttons.join(" ") : "";
+  const combined = text + " " + btns;
+  const hasConcurrentBlock = /already\s*logged\s*in|logged\s*in\s*from\s+(another|different|other)|another\s+(device|session|browser|system)/i.test(text);
+  if (!hasConcurrentBlock) return true;
+  // Agar dashboard/navigation buttons (Return Dashboard / File Returns / Services) dikh rahe hain to session valid hai
+  return /return\s*dashboard|file\s*returns|\bservices\b|my\s+saved\s+applications/i.test(combined) || Number(snap && snap.visibleSelects) > 0;
+}
 
 // Login page ki jagah portal ne kya dikhaya — user ko exact wajah batane ke liye
 function classifyLoginPage(snap) {
@@ -774,7 +835,7 @@ function classifyLoginPage(snap) {
   const title = String((snap && snap.title) || "");
   const text = String((snap && snap.text) || "");
   const all = url + " " + title + " " + text;
-  if (/\/auth\/dashboard|\/returns\/auth\//i.test(url) || /returns\s+dashboard/i.test(all)) {
+  if (/\/auth\/(dashboard|fowelcome)|\/returns\/auth\//i.test(url) || /returns\s+dashboard/i.test(all)) {
     return {
       kind: "already_logged_in",
       hint: "Portal is browser ko pehle se logged in maan raha hai (login page ki jagah dashboard dikha) — us client ka purana session logout karein ya 10 min ruk kar dobara Fetch karein."
@@ -826,9 +887,35 @@ async function adoptNewPopupPage(context, currentPage, pagesBefore) {
 /* Returns Dashboard kholne ka WAF-safe rasta.
  * DIRECT URL GOTO NAHI — portal ka WAF use "Access Denied" (services.gst.gov.in/services/error/accessdenied) se
  * block kar deta hai, aur us page par koi dropdown nahi hota -> "period select nahi ho paya".
- * Insaan jaisa rasta: RETURN DASHBOARD button/link click -> nahi mila to Services > Returns > Returns Dashboard
- * menu link click -> phir bhi na ho to aakhri option ke roop me direct URL.
+ * Insaan jaisa rasta: Auth Dashboard ready hone ka intezaar -> visible RETURN DASHBOARD button/link click ->
+ * nahi mila to Services > Returns > Returns Dashboard (3-level menu) -> sabse baad me direct URL.
  */
+async function waitForAuthDashboardReady(page, timeoutMs) {
+  if (isReturnsDashboardUrl(page.url())) return { ready: true, reason: "already_returns" };
+  // Blocking networkidle nahi — har 250ms par DOM dekho, button dikhte hi turant aage badho
+  const limit = Number(timeoutMs) || 4000;
+  const maxTries = limit > 0 ? Math.min(20, Math.max(2, Math.ceil(limit / 250))) : 1;
+  const started = Date.now();
+  for (let i = 0; i < maxTries; i++) {
+    const state = await page.evaluate(() => {
+      const selCount = document.querySelectorAll("select").length;
+      if (selCount > 0) return "select";
+      const txt = String((document.body && document.body.innerText) || "");
+      if (/access\s*denied/i.test(txt) || /accessdenied/i.test(location.href)) return "access_denied";
+      const hasBtn = Array.from(document.querySelectorAll("button, a, span")).some(el =>
+        el.offsetParent !== null && (/return\s*dashboard/i.test(el.textContent || "") || /^\s*services\s*$/i.test((el.textContent || "").trim()))
+      );
+      return hasBtn ? "ready" : "loading";
+    }).catch(() => null);
+    if (!state || state === "select" || state === "ready" || state === "access_denied") {
+      return { ready: state !== "access_denied", reason: state || "unknown" };
+    }
+    if (Date.now() - started >= limit) break;
+    await page.waitForTimeout(250);
+  }
+  return { ready: false, reason: "timeout" };
+}
+
 async function clickReturnsDashboardLink(page) {
   try {
     const btn = page.locator("button:has-text('RETURN DASHBOARD'), a:has-text('RETURN DASHBOARD'), span:has-text('RETURN DASHBOARD')").first();
@@ -837,13 +924,87 @@ async function clickReturnsDashboardLink(page) {
       return "button";
     }
   } catch (_) {}
+  // Sirf VISIBLE link click karo — hidden navbar dropdown <a> click karne se Angular bypass hokar WAF Access Denied aa sakta hai
   const viaAnchor = await page.evaluate(() => {
     const links = Array.from(document.querySelectorAll("a"));
-    const a = links.find(x => /returns\s+dashboard/i.test(x.textContent || "") || (x.getAttribute("href") || "").includes("/returns/auth/dashboard"));
+    const a = links.find(x => x.offsetParent !== null && (/returns\s+dashboard/i.test(x.textContent || "") || (x.getAttribute("href") || "").includes("/returns/auth/dashboard")));
     if (a) { a.click(); return "anchor:" + (a.textContent || "").replace(/\s+/g, " ").trim().slice(0, 30); }
     return null;
   }).catch(() => null);
   return viaAnchor;
+}
+
+// 3-level GST navbar: Services -> Returns -> Returns Dashboard (fast polling: menu dikhe to turant click, na mile to aage)
+async function openServicesMenuReturnsDashboard(page) {
+  const clickOrHoverByText = async (selectorList, reSrc, reFlags) => {
+    return await page.evaluate(({ sels, src, flags }) => {
+      const re = new RegExp(src, flags);
+      const els = Array.from(document.querySelectorAll(sels)).filter(x => x.offsetParent !== null && re.test((x.textContent || "").trim()));
+      if (!els.length) return false;
+      const el = els[0];
+      try { el.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true })); } catch (_) {}
+      try { el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); } catch (_) {}
+      el.click();
+      return true;
+    }, { sels: selectorList, src: reSrc, flags: reFlags }).catch(() => false);
+  };
+  const clickVisibleReturnsDash = () => page.evaluate(() => {
+    const a = Array.from(document.querySelectorAll("a")).find(x => x.offsetParent !== null && (/^\s*returns\s+dashboard\s*$/i.test((x.textContent || "").trim()) || (x.getAttribute("href") || "").includes("/returns/auth/dashboard")));
+    if (a) { a.click(); return true; }
+    return false;
+  }).catch(() => false);
+
+  const s1 = await clickOrHoverByText("a, button, span, li", "^\\s*services\\s*$", "i");
+  if (!s1) return { clicked: false, step: "no_services" };
+
+  let s2 = false;
+  for (let i = 0; i < 8; i++) {
+    if (await clickVisibleReturnsDash()) return { clicked: true, step: "services_direct" };
+    s2 = await clickOrHoverByText("a, button, span, li", "^\\s*returns\\s*$", "i");
+    if (s2) break;
+    await page.waitForTimeout(150);
+  }
+  if (!s2) return { clicked: false, step: "no_returns_submenu" };
+
+  for (let i = 0; i < 8; i++) {
+    if (await clickVisibleReturnsDash()) return { clicked: true, step: "services_returns_dashboard" };
+    await page.waitForTimeout(150);
+  }
+  return { clicked: false, step: "no_dashboard_item" };
+}
+
+// Fast polling: select aaye to turant true; kuch click nahi hua / access denied / stall ho to jaldi bahar ("na mile to aage badho")
+async function waitForReturnsSelectsSmart(page, context, pagesBefore, timeoutMs, opts) {
+  const limit = Number(timeoutMs) || 10000;
+  const maxTries = Math.min(Math.max(2, Math.ceil(limit / 450)), 25);
+  const nothingClicked = !!(opts && opts.clicked === false);
+  const started = Date.now();
+  let curPage = page;
+  let lastSnap = null;
+  for (let i = 1; i <= maxTries; i++) {
+    curPage = await adoptNewPopupPage(context, curPage, pagesBefore);
+    if (await waitForDashboardSelects(curPage, 250)) {
+      return { ok: true, page: curPage, earlyReason: null, snap: null };
+    }
+    if (i >= 2) {
+      lastSnap = await pageSnapshotBrief(curPage).catch(() => null);
+      const kind = classifyStuckPage(lastSnap).kind;
+      if (kind === "access_denied" || kind === "concurrent_session" || kind === "session_expired") {
+        return { ok: false, page: curPage, earlyReason: kind, snap: lastSnap };
+      }
+      // Button/link mila hi nahi tha aur 2 checks me select bhi nahi aaya -> seedha agla rasta try karo
+      if (nothingClicked && i >= 3) {
+        return { ok: false, page: curPage, earlyReason: "nothing_clicked", snap: lastSnap };
+      }
+      // ~3.5-4s baad bhi agar services/auth/ par hi atka hai (click se navigation hua hi nahi) to turant retry/menu karo
+      if (i >= 8 && /services\.gst\.gov\.in\/services\/auth\//i.test(String(curPage.url() || ""))) {
+        return { ok: false, page: curPage, earlyReason: "stalled_on_auth_dashboard", snap: lastSnap };
+      }
+    }
+    if (Date.now() - started >= limit) break;
+    await curPage.waitForTimeout(250);
+  }
+  return { ok: false, page: curPage, earlyReason: "timeout", snap: lastSnap };
 }
 
 async function ensureReturnsDashboard(page, context, pagesBefore, dbg, tag) {
@@ -851,47 +1012,50 @@ async function ensureReturnsDashboard(page, context, pagesBefore, dbg, tag) {
   const step = (k, v) => { if (dbg && dbg.steps) dbg.steps[t + "_" + k] = v; };
   if (isReturnsDashboardUrl(page.url())) return { page, ok: true, how: "already" };
 
-  // Access Denied page par hain to pehle services dashboard par wapas (thoda cool down ke baad)
+  // Access Denied page par hain to thoda cool down karke services dashboard par wapas
   let snap = await pageSnapshotBrief(page).catch(() => null);
   if (classifyStuckPage(snap).kind === "access_denied") {
     step("recoverFromAccessDenied", true);
-    await page.waitForTimeout(5000);
+    await page.waitForTimeout(2500);
     await page.goto(GST_AUTH_DASHBOARD_URL, { waitUntil: "domcontentloaded" }).catch(() => {});
-    await page.waitForTimeout(3000);
+    await waitForAuthDashboardReady(page, 4500);
     await dismissModals(page).catch(() => {});
     page = await adoptNewPopupPage(context, page, pagesBefore);
+  } else {
+    await waitForAuthDashboardReady(page, 4000);
+    await dismissModals(page).catch(() => {});
   }
 
   let how = await clickReturnsDashboardLink(page);
-  await page.waitForTimeout(4500);
-  page = await adoptNewPopupPage(context, page, pagesBefore);
-  let ok = await waitForDashboardSelects(page, 25000);
+  if (how) await page.waitForTimeout(350);
+  let w1 = await waitForReturnsSelectsSmart(page, context, pagesBefore, 9000, { clicked: !!how });
+  page = w1.page;
+  let ok = w1.ok;
 
   if (!ok) {
-    // Services > Returns > Returns Dashboard (aapke screenshot wala menu)
-    await page.evaluate(() => {
-      const el = Array.from(document.querySelectorAll("a,button,span")).find(x => /^\s*services\s*$/i.test((x.textContent || "").trim()) && x.offsetParent !== null);
-      if (el) el.click();
-    }).catch(() => {});
-    await page.waitForTimeout(1800);
-    const clickedMenu = await page.evaluate(() => {
-      const a = Array.from(document.querySelectorAll("a")).find(x => x.offsetParent !== null && (/^\s*returns\s+dashboard\s*$/i.test((x.textContent || "").trim()) || (x.getAttribute("href") || "").includes("/returns/auth/dashboard")));
-      if (a) { a.click(); return true; }
-      return false;
-    }).catch(() => false);
-    step("menuClick", clickedMenu);
-    await page.waitForTimeout(4500);
-    page = await adoptNewPopupPage(context, page, pagesBefore);
-    ok = await waitForDashboardSelects(page, 25000);
-    if (ok) how = (how || "") + "+menu";
-    else {
-      // Aakhri option: direct URL (WAF kabhi ise block karta hai, isliye sabse baad me)
+    // Agar click ne sach me Access Denied URL par bheja to menu se pehle wapas Auth Dashboard par aao
+    if (w1.earlyReason === "access_denied" && /accessdenied/i.test(String(page.url() || ""))) {
       await page.waitForTimeout(2500);
-      await page.goto(RETURNS_DASHBOARD_URL, { waitUntil: "domcontentloaded" }).catch(() => {});
-      await page.waitForTimeout(3000);
+      await page.goto(GST_AUTH_DASHBOARD_URL, { waitUntil: "domcontentloaded" }).catch(() => {});
+      await waitForAuthDashboardReady(page, 4500);
       await dismissModals(page).catch(() => {});
-      page = await adoptNewPopupPage(context, page, pagesBefore);
-      ok = await waitForDashboardSelects(page, 20000);
+    }
+    const menuRes = await openServicesMenuReturnsDashboard(page);
+    step("menuClick", menuRes);
+    if (menuRes.clicked) await page.waitForTimeout(350);
+    const w2 = await waitForReturnsSelectsSmart(page, context, pagesBefore, 10000, { clicked: !!menuRes.clicked });
+    page = w2.page;
+    ok = w2.ok;
+    if (ok) how = (how || "") + "+menu(" + menuRes.step + ")";
+    else {
+      // Aakhri option: direct URL with Referer (WAF ko lagta hai dashboard se aaya)
+      await page.waitForTimeout(700);
+      await page.goto(RETURNS_DASHBOARD_URL, { waitUntil: "domcontentloaded", referer: GST_AUTH_DASHBOARD_URL }).catch(() => {});
+      await page.waitForTimeout(350);
+      await dismissModals(page).catch(() => {});
+      const w3 = await waitForReturnsSelectsSmart(page, context, pagesBefore, 9000, { clicked: true });
+      page = w3.page;
+      ok = w3.ok;
       if (ok) how = (how || "") + "+directUrl";
     }
   }
@@ -900,46 +1064,38 @@ async function ensureReturnsDashboard(page, context, pagesBefore, dbg, tag) {
 }
 
 /* Returns Dashboard kholna + FY/Quarter/Month select karna.
- * Fail hone par ek retry (seedha return.gst.gov.in URL), aur phir bhi fail ho to ASLI page ka
- * diagnostic error deta hai (pehle sirf "waitForSelector Timeout 25000ms" aata tha — pata hi nahi
- * chalta tha ki portal ne kaun sa page dikhaya tha).
+ * Fast polling: button/menu/URL jo mil jaye us par turant aage badho, warna jaldi next fallback / saaf error.
  * Returns: page (popup adopt hua ho to naya page) — caller ko isi page se aage kaam karna chahiye.
  */
-async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag) {
+async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag, onProgress) {
   const t = tag || "ret";
   const step = (k, v) => { if (dbg && dbg.steps) dbg.steps[t + "_" + k] = v; };
+  const prog = (k, msg) => { try { if (typeof onProgress === "function") onProgress(k, msg); } catch (_) {} };
   const context = typeof page.context === "function" ? page.context() : null;
   const pagesBefore = context && typeof context.pages === "function" ? (context.pages() || []).length : 0;
   const startedOn = page;
 
-  await dismissModals(page);
+  let initHow = null;
   if (!isReturnsDashboardUrl(page.url())) {
-    const retBtn = page.locator("button:has-text('RETURN DASHBOARD'), a:has-text('RETURN DASHBOARD'), span:has-text('RETURN DASHBOARD')").first();
-    if (await retBtn.isVisible().catch(() => false)) {
-      await retBtn.click({ force: true }).catch(() => {});
-      await page.waitForTimeout(4500);
-    } else {
-      // Koi cheez (e.g. modal) click rok rahi ho to page par link dhundh kar click karte hain
-      await page.evaluate(() => {
-        const links = Array.from(document.querySelectorAll("a"));
-        const retLink = links.find(a => /returns dashboard/i.test(a.textContent || "") || (a.getAttribute("href") || "").includes("/returns/auth/dashboard"));
-        if (retLink) retLink.click();
-      }).catch(() => {});
-      await page.waitForTimeout(4500);
-    }
+    await waitForAuthDashboardReady(page, 4500);
+    await dismissModals(page);
+    initHow = await clickReturnsDashboardLink(page);
+    if (initHow) await page.waitForTimeout(350);
     page = await adoptNewPopupPage(context, page, pagesBefore);
   }
   await dismissModals(page);
   if (page !== startedOn) step("adoptedPopup", page.url());
   step("urlBeforeSelect", page.url());
 
-  let ok = await waitForDashboardSelects(page, 40000);
-  let stuck = null;
+  const smart1 = await waitForReturnsSelectsSmart(page, context, pagesBefore, 10000, { clicked: isReturnsDashboardUrl(page.url()) || !!initHow });
+  page = smart1.page;
+  let ok = smart1.ok;
+  let stuck = smart1.snap || null;
   if (!ok) {
-    // Retry 1: kabhi menu click navigate nahi karta; WAF/portal slow hone par 40s bhi kam pad jate hain
-    const snap1 = await pageSnapshotBrief(page);
-    step("selectTimeoutAt", Object.assign({ url: page.url(), kind: classifyStuckPage(snap1).kind }, snap1));
-    // Retry bhi WAF-safe: pehle menu/button click, direct URL sirf aakhri option me (helper ke andar)
+    // Retry 1: fast WAF-safe recovery (Auth button -> 3-level menu -> direct URL)
+    prog("ret_menu", "Returns menu se Dashboard khol rahe hain…");
+    const snap1 = stuck || await pageSnapshotBrief(page);
+    step("selectTimeoutAt", Object.assign({ url: page.url(), earlyReason: smart1.earlyReason, kind: classifyStuckPage(snap1).kind }, snap1));
     const ens1 = await ensureReturnsDashboard(page, context, pagesBefore, dbg, t);
     page = ens1.page;
     step("retry1Ensure", { ok: ens1.ok, how: ens1.how });
@@ -950,21 +1106,33 @@ async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag) {
     const cls = classifyStuckPage(stuck);
     step("stuck", Object.assign({ kind: cls.kind }, stuck));
 
-    // Retry 2 (sirf Access Denied / concurrent session par): portal ko thoda "cool down" do, phir
-    // Auth Dashboard se fresh click — direct URL goto se portal ka WAF aksar naraz hota hai.
+    // Retry 2 (Access Denied / concurrent session par): chhota cool-down, phir Auth Dashboard + menu
     if (cls.kind === "access_denied" || cls.kind === "concurrent_session") {
-      await page.waitForTimeout(cls.kind === "concurrent_session" ? 4000 : 8000);
+      prog("ret_retry", "Portal block hata kar dobara Dashboard khol rahe hain…");
+      await page.waitForTimeout(cls.kind === "concurrent_session" ? 2000 : 3000);
       await page.goto(GST_AUTH_DASHBOARD_URL, { waitUntil: "domcontentloaded" }).catch(() => {});
-      await page.waitForTimeout(3000);
+      await waitForAuthDashboardReady(page, 4500);
       await dismissModals(page);
       page = await adoptNewPopupPage(context, page, pagesBefore);
-      const retryBtn = page.locator("button:has-text('RETURN DASHBOARD'), a:has-text('RETURN DASHBOARD'), span:has-text('RETURN DASHBOARD')").first();
-      if (await retryBtn.isVisible().catch(() => false)) {
-        await retryBtn.click({ force: true }).catch(() => {});
-        await page.waitForTimeout(5000);
-        page = await adoptNewPopupPage(context, page, pagesBefore);
+      const retryHow = await clickReturnsDashboardLink(page);
+      if (retryHow) await page.waitForTimeout(350);
+      const smart2 = await waitForReturnsSelectsSmart(page, context, pagesBefore, 9000, { clicked: !!retryHow });
+      page = smart2.page;
+      ok = smart2.ok;
+      if (!ok) {
+        if (smart2.earlyReason === "access_denied" && /accessdenied/i.test(String(page.url() || ""))) {
+          await page.waitForTimeout(2000);
+          await page.goto(GST_AUTH_DASHBOARD_URL, { waitUntil: "domcontentloaded" }).catch(() => {});
+          await waitForAuthDashboardReady(page, 4500);
+          await dismissModals(page);
+        }
+        const menuRetry2 = await openServicesMenuReturnsDashboard(page);
+        step("retry2Menu", menuRetry2);
+        if (menuRetry2.clicked) await page.waitForTimeout(350);
+        const smart3 = await waitForReturnsSelectsSmart(page, context, pagesBefore, 9000, { clicked: !!menuRetry2.clicked });
+        page = smart3.page;
+        ok = smart3.ok;
       }
-      ok = await waitForDashboardSelects(page, 30000);
       if (ok) step("dashboardAfterBlockRetry", page.url());
       else stuck = await pageSnapshotBrief(page);
     }
@@ -978,25 +1146,24 @@ async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag) {
     }
   }
 
-  // Har dropdown ko pehchan kar select karna (options der se aate hain, isliye polling) + ek retry
+  // Har dropdown ko pehchan kar fast select karna (options der se aate hain, isliye polling) + ek retry
+  prog("ret_period", "FY / Month select kar rahe hain…");
   let periodHost = null; // period selection kahan hui (main page ya andar ka iframe)
   const periodAttempt = async (attempt) => {
     let dump = await readSelectOptions(page);
     if (attempt === 1) step("selects", dump);
-    let fyRes = await selectDropdownByText(page, fy, { selectIndex: guessSelectIndex(dump, "fy"), timeoutMs: 9000 });
-    await page.waitForTimeout(1200);
+    let fyRes = await selectDropdownByText(page, fy, { selectIndex: guessSelectIndex(dump, "fy"), timeoutMs: 4500 });
 
-    // FY set hone ke baad Month/Quarter dropdown der se aata hai (AJAX, ya poore page reload ke baad).
-    // Production me yahan sirf FY wala select mila tha (select0: 2019-20/2020-21/...) -> month gayab.
-    let wait = await waitForPeriodSelect(page, attempt === 1 ? 12000 : 15000);
+    // FY set hone ke baad bina andhe sleep ke turant period dropdown poll karo
+    let wait = await waitForPeriodSelect(page, attempt === 1 ? 6000 : 8000);
     if (!wait.ok) {
       const snap = await pageSnapshotBrief(page);
       step("periodWait" + attempt, { ok: false, dump: wait.dump, url: snap.url || page.url(), title: snap.title, buttons: (snap.buttons || []).slice(0, 12) });
       // Page reload ho gaya ho (selects gayab) to dashboard dobara wait, phir aage badhne wale button try
-      if (!(await waitForDashboardSelects(page, 20000))) { /* phir bhi try karte hain */ }
+      if (!(await waitForDashboardSelects(page, 6000))) { /* phir bhi try karte hain */ }
       const revealed = await revealPeriodDropdown(page);
       step("periodReveal" + attempt, revealed);
-      if (revealed.clicked.length) wait = await waitForPeriodSelect(page, 8000);
+      if (revealed.clicked.length) wait = await waitForPeriodSelect(page, 5000);
     }
     dump = (wait.dump && wait.dump.length) ? wait.dump : await readSelectOptions(page);
 
@@ -1011,9 +1178,9 @@ async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag) {
         periodHost = host;
         // Poore dropdowns frame me ho sakte hain -> FY wahan dobara set karte hain
         if (guessSelectIndex(dump, "fy") >= 0) {
-          const fyInFrame = await selectDropdownByText(host, fy, { selectIndex: guessSelectIndex(dump, "fy"), timeoutMs: 6000 });
+          const fyInFrame = await selectDropdownByText(host, fy, { selectIndex: guessSelectIndex(dump, "fy"), timeoutMs: 3500 });
           if (fyInFrame.matched) fyRes = fyInFrame;
-          await page.waitForTimeout(1000);
+          await page.waitForTimeout(300);
           dump = await readSelectOptions(host);
         }
       }
@@ -1023,16 +1190,16 @@ async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag) {
     const qIdx = guessSelectIndex(dump, "quarter");
     // Quarter optional: kuch dashboard par hota hi nahi, kuch par label "Q3"/"Oct - Dec" hota hai
     const qRes = qIdx >= 0
-      ? await selectDropdownByText(host, getQuarterForMonth(monthNum), { also: quarterAliases(monthNum), selectIndex: qIdx, timeoutMs: 6000 })
+      ? await selectDropdownByText(host, getQuarterForMonth(monthNum), { also: quarterAliases(monthNum), selectIndex: qIdx, timeoutMs: 3500 })
       : { matched: false, reason: "no-quarter-select" };
-    await page.waitForTimeout(1200);
+    if (qRes.matched) await page.waitForTimeout(350);
 
     dump = await readSelectOptions(host);
     const mIdx = guessSelectIndex(dump, "month");
     const mRes = mIdx >= 0
-      ? await selectDropdownByText(host, getMonthName(monthNum), { also: monthAliases(monthNum, fy), selectIndex: mIdx, timeoutMs: 9000 })
+      ? await selectDropdownByText(host, getMonthName(monthNum), { also: monthAliases(monthNum, fy), selectIndex: mIdx, timeoutMs: 5000 })
       : { matched: false, reason: "no-month-select" };
-    await page.waitForTimeout(800);
+    if (mRes.matched) await page.waitForTimeout(250);
     return { fyRes, qRes, mRes, dump };
   };
 
@@ -1060,8 +1227,7 @@ async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag) {
   let per = await periodAttempt(1);
   if (!per.fyRes.matched || !per.mRes.matched) {
     // Doosri koshish — password change/redirect ke baad portal ka dashboard der se bharta hai.
-    // Pehle page ko fresh karte hain (reload ya galat page se returns dashboard) — isse month dropdown wapas aa jata hai.
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(600);
     await dismissModals(page).catch(() => {});
     try {
       if (isReturnsDashboardUrl(page.url())) {
@@ -1072,10 +1238,10 @@ async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag) {
         step("retry2Ensure", { ok: ens2.ok, how: ens2.how });
       }
     } catch (_) {}
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(800);
     await dismissModals(page).catch(() => {});
     page = await adoptNewPopupPage(context, page, pagesBefore);
-    await waitForDashboardSelects(page, 25000);
+    await waitForDashboardSelects(page, 10000);
     step("urlBeforeRetry2", page.url());
     per = await periodAttempt(2);
   }
@@ -1105,16 +1271,31 @@ async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag) {
   }
   if (!qRes.matched) step("quarterSkipped", qRes);
 
+  prog("ret_search", "Period Search ho raha hai…");
   const searchHost = periodHost || page;
+  let searchClicked = false;
   const searchBtn = searchHost.locator("button:has-text('SEARCH'), button[type='submit']").first();
   if (await searchBtn.count().catch(() => 0)) {
     await searchBtn.click({ force: true }).catch(() => {});
-    await page.waitForTimeout(4000);
+    searchClicked = true;
   } else if (searchHost !== page) {
     const mainSearch = page.locator("button:has-text('SEARCH'), button[type='submit']").first();
     if (await mainSearch.count().catch(() => 0)) {
       await mainSearch.click({ force: true }).catch(() => {});
-      await page.waitForTimeout(4000);
+      searchClicked = true;
+    }
+  }
+  if (searchClicked) {
+    // Blind 4s sleep ki jagah har 350ms me check: tiles/2B/not-generated dikhte hi turant aage
+    const sStarted = Date.now();
+    for (let k = 0; k < 14; k++) {
+      await page.waitForTimeout(350);
+      const readyAfterSearch = await page.evaluate(() => {
+        const txt = String((document.body && document.body.innerText) || "");
+        if (/GSTR-?2B|GSTR-?1|GSTR-?3B|could\s+not\s+be\s+generated|not\s+generated|no\s+record/i.test(txt)) return true;
+        return Array.from(document.querySelectorAll("button, a")).some(el => el.offsetParent !== null && /\bDOWNLOAD\b/i.test(el.textContent || ""));
+      }).catch(() => true);
+      if (readyAfterSearch || Date.now() - sStarted >= 5000) break;
     }
   }
   step("dashboard", { url: page.url(), fyRes, qRes, mRes });
@@ -1133,17 +1314,23 @@ function startServer() {
   const PORT = process.env.PORT || 3000;
   const API_SECRET = (process.env.API_SECRET || "").trim();
   const ALLOW_NO_SECRET = process.env.ALLOW_NO_SECRET === "1";
-  const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || "https://adwikjais-code.github.io").trim();
+  const DEFAULT_ALLOWED_ORIGIN = [
+    "https://still-flower-aeed.taxandgstconsultancy.workers.dev",
+    "https://rough-sunset-e174.adwikjais.workers.dev",
+    "https://adwikjais-code.github.io",
+    "https://appassets.androidplatform.net"
+  ].join(",");
+  const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || DEFAULT_ALLOWED_ORIGIN).trim();
 
   if (!API_SECRET && !ALLOW_NO_SECRET) {
-    console.warn("⚠️  API_SECRET set nahi hai — health ke alawa saare endpoints band rahenge. Render > Environment me API_SECRET daalein.");
+    console.warn("⚠️  API_SECRET set nahi hai — health ke alawa saare endpoints band rahenge. Railway / Render Environment variables me API_SECRET daalein.");
   }
 
   const allowedList = ALLOWED_ORIGIN.split(",").map(x => x.trim()).filter(Boolean);
   app.use(cors({
     origin: (origin, cb) => {
       if (!origin || ALLOWED_ORIGIN === "*") return cb(null, true);
-      if (allowedList.includes(origin) || /^https:\/\/[a-z0-9.-]+\.(workers|pages)\.dev$/i.test(origin)) return cb(null, true);
+      if (allowedList.includes(origin)) return cb(null, true);
       return cb(null, false);
     },
     methods: ["GET", "POST", "OPTIONS"],
@@ -1156,7 +1343,7 @@ function startServer() {
     if (req.path === "/health") return next();
     if (!API_SECRET) {
       if (ALLOW_NO_SECRET) return next();
-      return res.status(503).json({ ok: false, error: "Server par API_SECRET set nahi hai. Render > Environment me API_SECRET daalein, wahi secret app ki Cloud Server Settings me bhi daalein." });
+      return res.status(503).json({ ok: false, error: "Server par API_SECRET set nahi hai. Railway / Render Environment variables me API_SECRET daalein, wahi secret app ki Cloud Server Settings me bhi daalein." });
     }
     if (!timingSafeEq(String(req.headers["x-api-secret"] || "").trim(), API_SECRET)) {
       return res.status(401).json({ ok: false, error: "Unauthorized: x-api-secret galat hai." });
@@ -1192,7 +1379,19 @@ function startServer() {
     return prev.then(() => release);
   }
   const SESSION_TTL_MS = 20 * 60 * 1000;
+  const FINISHED_FETCH_TTL_MS = 10 * 60 * 1000;
+  const finishedFetches = new Map();
   let lastDebug = { message: "No fetch run yet." };
+
+  function saveFinishedFetch(sessionId, payload) {
+    const sid = String(sessionId || "");
+    if (!sid) return;
+    finishedFetches.set(sid, { payload, expiresAt: Date.now() + FINISHED_FETCH_TTL_MS });
+    while (finishedFetches.size > 20) {
+      const oldestKey = finishedFetches.keys().next().value;
+      finishedFetches.delete(oldestKey);
+    }
+  }
 
   async function closeSession(sessionId) {
     const s = sessions.get(sessionId);
@@ -1200,15 +1399,18 @@ function startServer() {
     sessions.delete(sessionId);
     try { await s.context.close(); } catch (_) {}
   }
-  setInterval(() => {
+  const cleanupTimer = setInterval(() => {
     const now = Date.now();
     for (const [id, s] of sessions.entries()) if (now - s.lastActive > SESSION_TTL_MS && !s.busy) closeSession(id);
+    for (const [id, fin] of finishedFetches.entries()) if (now > fin.expiresAt) finishedFetches.delete(id);
   }, 60 * 1000);
+  if (typeof cleanupTimer.unref === "function") cleanupTimer.unref();
 
-  // ===== Memory watchdog: RAM bharte hi purane session/Chromium chhod do (server girne se pehle) =====
+  // ===== Memory watchdog: RAM bharte hi purane idle session/Chromium chhod do (active busy fetch/upload ko kabhi mat todo) =====
   const MEM_LIMIT_MB = Number(process.env.MEM_LIMIT_MB || 1200);
   const MAX_SESSIONS = Number(process.env.MAX_SESSIONS || 6);
-  setInterval(async () => {
+  const MAX_UNLOGGED_SESSIONS = Math.max(2, Number(process.env.MAX_UNLOGGED_SESSIONS || 5));
+  const watchdogTimer = setInterval(async () => {
     let rssMB = 0;
     try { rssMB = Math.round(process.memoryUsage().rss / 1048576); } catch (_) {}
     // Bahut zyada sessions -> sabse purane idle band karo
@@ -1222,11 +1424,17 @@ function startServer() {
     }
     if (rssMB > MEM_LIMIT_MB) {
       for (const [id] of sessions.entries()) { const x = sessions.get(id); if (x && !x.busy) await closeSession(id); }
-      try { if (sharedBrowser) { await sharedBrowser.close(); sharedBrowser = null; } } catch (_) {}
-      lastDebug = { message: `RAM ${rssMB}MB > ${MEM_LIMIT_MB}MB — sessions + Chromium band kiye (agla fetch naya Chromium banayega)`, at: new Date().toISOString() };
+      const hasBusy = Array.from(sessions.values()).some(x => x && x.busy);
+      if (!hasBusy) {
+        try { if (sharedBrowser) { await sharedBrowser.close(); sharedBrowser = null; } } catch (_) {}
+        lastDebug = { message: `RAM ${rssMB}MB > ${MEM_LIMIT_MB}MB — idle sessions + Chromium band kiye (agla fetch naya Chromium banayega)`, at: new Date().toISOString() };
+      } else {
+        lastDebug = { message: `RAM ${rssMB}MB > ${MEM_LIMIT_MB}MB — idle sessions band kiye (active busy session chal raha hai, Chromium rakha)`, at: new Date().toISOString() };
+      }
       console.warn("[bridge] memory watchdog:", lastDebug.message);
     }
   }, 45 * 1000);
+  if (typeof watchdogTimer.unref === "function") watchdogTimer.unref();
 
   function getSession(sessionId) {
     const s = sessions.get(sessionId);
@@ -1264,11 +1472,30 @@ function startServer() {
   app.get("/api/gst/ping", (req, res) => res.json({ ok: true, version: VERSION }));
   app.get("/debug", (req, res) => res.type("text/plain").send(JSON.stringify(lastDebug, null, 2)));
 
-  // Chal rahe fetch ka step (app har 5s par poochhta hai) — session chala gaya to 404
+  // Chal rahe fetch ka step (app poll karta hai) — async mode me finish hone par result bhi yahi se milta hai
   app.get("/api/gst/fetch-status", (req, res) => {
-    const s = sessions.get(String((req.query && req.query.sessionId) || ""));
-    if (!s) return res.status(404).json({ ok: false, error: "Session nahi mila (khatam ho gaya)." });
-    res.json({ ok: true, busy: !!s.busy, progress: s.progress || null });
+    const sid = String((req.query && req.query.sessionId) || "");
+    const s = sessions.get(sid);
+    if (s) {
+      return res.json({
+        ok: true,
+        busy: !!s.busy,
+        done: !!s.fetchDone,
+        progress: s.progress || null,
+        result: s.fetchDone ? (s.fetchResult || null) : undefined
+      });
+    }
+    const fin = finishedFetches.get(sid);
+    if (fin && Date.now() <= fin.expiresAt) {
+      return res.json({
+        ok: true,
+        busy: false,
+        done: true,
+        progress: { key: "done", message: "Ho gaya." },
+        result: fin.payload
+      });
+    }
+    return res.status(404).json({ ok: false, error: "Session nahi mila (khatam ho gaya)." });
   });
 
   app.post("/api/gst/init-login", async (req, res) => {
@@ -1279,14 +1506,30 @@ function startServer() {
         // Chalta hua (busy) session kabhi band nahi karte
         for (const [oldId, os_] of Array.from(sessions.entries())) if (!os_.busy) await closeSession(oldId);
       } else {
-        // Zyada se zyada 2 idle bina-login captcha sessions rakho (RAM safe)
-        const unlogged = Array.from(sessions.entries()).filter(([, x]) => !x.loggedIn && !x.busy);
-        while (unlogged.length >= 2) { const [oldId] = unlogged.shift(); await closeSession(oldId); }
+        // Purane bina-login captcha sessions cap karo (default 5 taaki 3+ parallel captchas na kheinche)
+        const unlogged = Array.from(sessions.entries())
+          .filter(([, x]) => !x.loggedIn && !x.busy)
+          .sort((a, b) => a[1].lastActive - b[1].lastActive);
+        while (unlogged.length >= MAX_UNLOGGED_SESSIONS) { const [oldId] = unlogged.shift(); await closeSession(oldId); }
+      }
+      if (sessions.size >= MAX_SESSIONS) {
+        const oldestIdle = Array.from(sessions.entries())
+          .filter(([, x]) => !x.busy)
+          .sort((a, b) => a[1].lastActive - b[1].lastActive)[0];
+        if (oldestIdle) {
+          await closeSession(oldestIdle[0]);
+        } else {
+          return res.status(429).json({ ok: false, error: `Server par abhi ${sessions.size} active sessions chal rahe hain — thoda wait karke dobara try karein.` });
+        }
       }
       browser = await ensureBrowser();
+      const verMatch = String((typeof browser.version === "function" ? browser.version() : "") || "").match(/(\d+\.\d+\.\d+\.\d+)/);
+      const chromeVer = (verMatch && verMatch[1]) || "141.0.0.0";
       context = await browser.newContext({
         viewport: { width: 1366, height: 860 },
-        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        locale: "en-IN",
+        timezoneId: "Asia/Kolkata",
+        userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`,
         acceptDownloads: true
       });
       await context.addInitScript(() => { Object.defineProperty(navigator, "webdriver", { get: () => undefined }); });
@@ -1307,10 +1550,10 @@ function startServer() {
         const url = attempt === 1 ? loginUrl : loginUrl + "?_=" + Date.now();
         await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => {});
         await dismissModals(page).catch(() => {});
-        loginInfo = await waitForLoginForm(page, attempt === 1 ? 30000 : 20000);
+        loginInfo = await waitForLoginForm(page, attempt === 1 ? 15000 : 10000);
         if (!loginInfo.ok) {
           loginSnap = await pageSnapshotBrief(page);
-          if (attempt < 3) await page.waitForTimeout(2500);
+          if (attempt < 3) await page.waitForTimeout(1000);
         }
       }
       if (!loginInfo.ok) {
@@ -1324,9 +1567,9 @@ function startServer() {
       const userSel = loginInfo.userSel;
       const passSel = loginInfo.passSel || LOGIN_PASS_SELECTORS[0];
       await page.click(userSel).catch(() => {});
-      await page.locator(userSel).pressSequentially(String(req.body?.username || "gstuser"), { delay: 60 });
+      await page.locator(userSel).pressSequentially(String(req.body?.username || "gstuser"), { delay: 30 });
       await page.click(passSel).catch(() => {});
-      await page.waitForTimeout(800);
+      await page.waitForTimeout(300);
 
       const captchaSelector = "#imgCaptcha, img[src*='captcha' i], img[id*='captcha' i]";
       await page.waitForSelector(captchaSelector, { state: "visible", timeout: 25000 });
@@ -1363,6 +1606,21 @@ function startServer() {
     s.busy = true;
     const { page } = s;
     try {
+      // Agar page pehle hi auth/fowelcome ya dashboard par pahunch chuka hai (double-submit ya tez redirect) to seedha logged_in maano
+      const preUrl = typeof page.url === "function" ? page.url() : "";
+      if (isAuthLoggedInUrl(preUrl)) {
+        await page.waitForLoadState("domcontentloaded", { timeout: 2000 }).catch(() => {});
+        await dismissModals(page).catch(() => {});
+        const snapPre = await pageSnapshotBrief(page);
+        if (isUsableAuthWelcomePage(snapPre)) {
+          await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
+          s.loggedIn = true;
+          return res.json({ ok: true, status: "logged_in", url: page.url() });
+        }
+        const clsPre = classifyLoginPage(snapPre);
+        throw new Error(`Portal login block hua (${clsPre.kind}). Aakhri page: ${snapPre.url || preUrl}. ${clsPre.hint}`);
+      }
+
       // Field ids badal jayein to bhi kaam chale (init-login me jo selector mile the wahi pehle)
       const stored = s.loginSelectors || {};
       const userSel = (stored.user && (await firstVisibleSelector(page, [stored.user]))) || await firstVisibleSelector(page, LOGIN_USER_SELECTORS);
@@ -1370,6 +1628,16 @@ function startServer() {
       const capSel = stored.captcha || await firstVisibleSelector(page, LOGIN_CAPTCHA_SELECTORS);
       const submitSel = stored.submit || await firstVisibleSelector(page, LOGIN_SUBMIT_SELECTORS);
       if (!userSel || !passSel) {
+        // Check once more if page redirected to auth/fowelcome while checking selectors
+        const midUrl = typeof page.url === "function" ? page.url() : "";
+        if (isAuthLoggedInUrl(midUrl)) {
+          await page.waitForLoadState("domcontentloaded", { timeout: 2000 }).catch(() => {});
+          const snapMid = await pageSnapshotBrief(page);
+          if (isUsableAuthWelcomePage(snapMid)) {
+            s.loggedIn = true;
+            return res.json({ ok: true, status: "logged_in", url: page.url() });
+          }
+        }
         const snap2 = await pageSnapshotBrief(page);
         const cls2 = classifyLoginPage(snap2);
         throw new Error(`Login form ke fields nahi mile (page badal gaya). Aakhri page: ${snap2.url || "?"}. ${cls2.hint}`);
@@ -1377,27 +1645,49 @@ function startServer() {
       await page.fill(userSel, String(username || "").trim());
       await page.fill(passSel, String(password || ""));
       if (capSel) await page.fill(capSel, String(captcha || "").trim());
-      await Promise.all([
-        page.click(submitSel || LOGIN_SUBMIT_SELECTORS[0]),
-        page.waitForTimeout(5000)
-      ]);
+      await page.click(submitSel || LOGIN_SUBMIT_SELECTORS[0]);
 
-      const otpInput = await page.$("input[name='otp'], #otp, input[placeholder*='OTP' i]");
-      if (otpInput && await otpInput.isVisible()) {
+      // Blind 5s wait ke bajay fast polling: redirect, OTP box, ya login error dikhte hi turant aage
+      // Note: navigation ke beech Execution context destroyed errors catch kiye jate hain taaki HTTP 500 na aaye
+      const loginWaitStart = Date.now();
+      while (Date.now() - loginWaitStart < 6500) {
+        const uNow = typeof page.url === "function" ? page.url() : "";
+        if (isAuthLoggedInUrl(uNow)) break;
+        const otpQuick = await page.$("input[name='otp'], #otp, input[placeholder*='OTP' i]").catch(() => null);
+        if (otpQuick && await otpQuick.isVisible().catch(() => false)) break;
+        const hasErrQuick = await page.evaluate(() => {
+          const el = document.querySelector(".err, .alert-danger, .text-danger, [ng-if*='err']");
+          return !!(el && el.innerText && el.innerText.trim());
+        }).catch(() => false);
+        if (hasErrQuick) break;
+        await page.waitForTimeout(250);
+      }
+
+      if (isAuthLoggedInUrl(page.url())) {
+        // Login ke baad fowelcome / auth dashboard par DOM & cookies settle hone dein
+        await page.waitForLoadState("domcontentloaded", { timeout: 2000 }).catch(() => {});
+        await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
+        s.loggedIn = true;
+        return res.json({ ok: true, status: "logged_in", url: page.url() });
+      }
+      const otpInput = await page.$("input[name='otp'], #otp, input[placeholder*='OTP' i]").catch(() => null);
+      if (otpInput && await otpInput.isVisible().catch(() => false)) {
         return res.json({ ok: true, status: "otp_required", message: "GST Portal ne OTP manga hai." });
       }
-      const url = page.url();
-      if (url.includes("/auth/") || url.includes("fowelcome") || url.includes("dashboard")) {
+      if (isAuthLoggedInUrl(page.url())) {
+        await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
         s.loggedIn = true;
-        return res.json({ ok: true, status: "logged_in", url });
+        return res.json({ ok: true, status: "logged_in", url: page.url() });
       }
       const errMsg = await page.evaluate(() => {
         const el = document.querySelector(".err, .alert-danger, .text-danger, [ng-if*='err']");
         return el ? el.innerText.trim() : "";
-      });
+      }).catch(() => "");
       let newCaptcha = null;
-      const capEl = await page.$("#imgCaptcha, img[src*='captcha' i]");
-      if (capEl) newCaptcha = "data:image/png;base64," + (await capEl.screenshot({ type: "png" })).toString("base64");
+      const capEl = await page.$("#imgCaptcha, img[src*='captcha' i]").catch(() => null);
+      if (capEl) {
+        try { newCaptcha = "data:image/png;base64," + (await capEl.screenshot({ type: "png" })).toString("base64"); } catch (_) {}
+      }
       return res.status(400).json({ ok: false, error: errMsg || "Login fail hua.", captchaBase64: newCaptcha });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
@@ -1414,15 +1704,29 @@ function startServer() {
     s.busy = true;
     const { page } = s;
     try {
-      const otpInput = await page.$("input[name='otp'], #otp, input[placeholder*='OTP' i]");
-      if (!otpInput) return res.status(400).json({ ok: false, error: "OTP input box nahi mila." });
+      const otpInput = await page.$("input[name='otp'], #otp, input[placeholder*='OTP' i]").catch(() => null);
+      if (!otpInput) {
+        if (isAuthLoggedInUrl(page.url())) {
+          await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
+          s.loggedIn = true;
+          return res.json({ ok: true, status: "logged_in", url: page.url() });
+        }
+        return res.status(400).json({ ok: false, error: "OTP input box nahi mila." });
+      }
       await otpInput.fill(String(otp || "").trim());
       await page.click("button:has-text('VALIDATE'), button:has-text('SUBMIT'), button[type='submit']");
-      await page.waitForTimeout(4500);
+      const otpWaitStart = Date.now();
+      while (Date.now() - otpWaitStart < 5500) {
+        const uNow = page.url();
+        if (isAuthLoggedInUrl(uNow)) break;
+        await page.waitForTimeout(250);
+      }
       const url = page.url();
-      if (url.includes("/auth/") || url.includes("fowelcome") || url.includes("dashboard")) {
+      if (isAuthLoggedInUrl(url)) {
+        await page.waitForLoadState("domcontentloaded", { timeout: 2000 }).catch(() => {});
+        await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
         s.loggedIn = true;
-        return res.json({ ok: true, status: "logged_in", url });
+        return res.json({ ok: true, status: "logged_in", url: page.url() });
       }
       return res.status(400).json({ ok: false, error: "OTP invalid ya verify nahi ho paya." });
     } catch (err) {
@@ -1470,8 +1774,10 @@ function startServer() {
 
   // Card (tile) dhundh kar uska visible button dabata hai; "View e-Filed Returns" jaise page-level links ko chhodta hai
   async function clickCardButton(page, reSource) {
-    return await page.evaluate((src) => {
-      const re = new RegExp(src, "i");
+    const src = reSource instanceof RegExp ? reSource.source : String(reSource || "");
+    const flags = reSource instanceof RegExp ? (reSource.flags.includes("i") ? reSource.flags : reSource.flags + "i") : "i";
+    return await page.evaluate(({ pattern, flags: fl }) => {
+      const re = new RegExp(pattern, fl);
       const vis = el => el.offsetParent !== null;
       const hits = Array.from(document.querySelectorAll("div,section,h1,h2,h3,h4,h5,span,p,li"))
         .filter(e => vis(e) && re.test(e.innerText || "") && (e.innerText || "").length < 600)
@@ -1488,12 +1794,13 @@ function startServer() {
         }
       }
       return null;
-    }, reSource);
+    }, { pattern: src, flags });
   }
   const shortErr = e => String((e && e.message) || e).split("\n")[0].slice(0, 200);
 
   app.post("/api/gst/fetch-all", async (req, res) => {
-    const { sessionId, fy, month, autoClose, options } = req.body || {};
+    const { sessionId, fy, month, autoClose, options, async: wantAsyncFlag } = req.body || {};
+    const wantAsync = !!wantAsyncFlag;
     const opts = { gstr2b: options?.gstr2b !== false, tcs: options?.tcs !== false, notices: !!options?.notices };
     // Galat FY/month par portal se kuch bhi fetch na ho (chupchaap October ka data na aa jaye)
     const per = normalizePeriod(fy, month);
@@ -1503,6 +1810,9 @@ function startServer() {
     if (s.busy) return res.status(429).json({ ok: false, error: "Pichhla request chal raha hai, thoda wait karein." });
 
     s.busy = true;
+    s.fetchDone = false;
+    s.fetchResult = null;
+    finishedFetches.delete(String(sessionId || ""));
     setProgress(s, "start", "Returns Dashboard khol rahe hain…");
     let page = s.page; // popup tab adopt ho sakta hai -> naya page wapas milta hai
     const dbg = { timestamp: new Date().toISOString(), version: VERSION, fy: per.fy, month: per.month, steps: {} };
@@ -1535,136 +1845,154 @@ function startServer() {
       if (state === "failed" || state === "uncertain") result.warnings.push(`[${key}] ${message}`);
     };
 
-    const release = await acquireFetchSlot();
-    try {
-      // --- STEP 1: GSTR-2B ---
-      if (!opts.gstr2b) { result.status.gstr2b = { state: "skipped", message: "Option off tha." }; } else try {
-        page = await openReturnsDashboardAndSearch(page, result.fy, result.month, dbg, "gstr2b");
-        s.page = page;
-        {
-          const earlyText = await page.locator("body").innerText().catch(() => "");
-          if (isGstr2bNotGenerated(earlyText)) {
-            setGstr2bNotGenerated(earlyText);
-            throw Object.assign(new Error("__gstr2b_not_generated__"), { gstr2bNotGenerated: true });
-          }
+    const runFetchAllJob = async () => {
+      const release = await acquireFetchSlot();
+      let payload = null;
+      try {
+      const runGstr2bStep = async (isRetryAfterTcs) => {
+        if (isRetryAfterTcs) {
+          result.warnings = result.warnings.filter(w => !String(w).startsWith("[gstr2b]"));
+          dbg.steps.gstr2bPostTcsRetry = true;
+          delete dbg.steps.gstr2bError;
         }
-        setProgress(s, "gstr2b_card", "GSTR-2B ka DOWNLOAD button dhundh rahe hain…");
-        const gstr2bCard = page.locator("div").filter({ hasText: /GSTR-?2B/i }).filter({ has: page.locator("button:has-text('DOWNLOAD'), a:has-text('DOWNLOAD')") }).last();
-        const downloadBtn = gstr2bCard.locator("button:has-text('DOWNLOAD'), a:has-text('DOWNLOAD')").first();
-        dbg.steps.gstr2bCardFound = await downloadBtn.count();
-
-        if (!(await downloadBtn.count())) {
-          const noCardText = await page.locator("body").innerText().catch(() => "");
-          if (gstr2bPageSaysNotGenerated(noCardText)) {
-            setGstr2bNotGenerated(noCardText);
-          } else {
-            setStatus("gstr2b", "failed", "GSTR-2B card ya Download button nahi mila (2B abhi generate na hui ho to bhi aisa hota hai).");
+        try {
+          page = await openReturnsDashboardAndSearch(page, result.fy, result.month, dbg, isRetryAfterTcs ? "gstr2b_retry" : "gstr2b", (k, msg) => setProgress(s, k, msg));
+          s.page = page;
+          {
+            const earlyText = await page.locator("body").innerText().catch(() => "");
+            if (isGstr2bNotGenerated(earlyText)) {
+              setGstr2bNotGenerated(earlyText);
+              throw Object.assign(new Error("__gstr2b_not_generated__"), { gstr2bNotGenerated: true });
+            }
           }
-        } else {
-          setProgress(s, "gstr2b_click", "GSTR-2B ka DOWNLOAD dabaya ja raha hai…");
-          await downloadBtn.click({ force: true });
-          await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
-          await page.waitForTimeout(1200);
-          dbg.steps.gstr2bPageUrl = page.url();
+          setProgress(s, "gstr2b_card", "GSTR-2B ka DOWNLOAD button dhundh rahe hain…");
+          const gstr2bCard = page.locator("div").filter({ hasText: /GSTR-?2B/i }).filter({ has: page.locator("button:has-text('DOWNLOAD'), a:has-text('DOWNLOAD')") }).last();
+          const downloadBtn = gstr2bCard.locator("button:has-text('DOWNLOAD'), a:has-text('DOWNLOAD')").first();
+          dbg.steps.gstr2bCardFound = await downloadBtn.count();
 
-          // ===== Asli portal process (26-Nov screenshots) =====
-          // 2B card ka DOWNLOAD -> gstr2b.gst.gov.in "Offline Download for GSTR-2B" page.
-          // Wahan download link NAHI hota — "GENERATE JSON FILE TO DOWNLOAD" dabana padta hai:
-          //   * 2B bani hui  -> click ke turant baad file download ho jati hai
-          //   * 2B nahi bani -> upar RED error banner turant aa jata hai
-          // Isliye: click karo, jitni jaldi file aaye utni jaldi lo; error banner dikhe to TURANT "not generated".
-          const downloads = [];
-          const onDl = d => downloads.push(d);
-          page.on("download", onDl);
-          const ctx = typeof page.context === "function" ? page.context() : null;
-          const onCtxPage = (p2) => { try { p2.on("download", onDl); } catch (_) {} };
-          if (ctx && typeof ctx.on === "function") ctx.on("page", onCtxPage);
-          let download = null, genClicked = false;
-          try {
-            let txt = await page.locator("body").innerText().catch(() => "");
-            dbg.steps.gstr2bOfflinePageText = String(txt || "").replace(/\s+/g, " ").slice(0, 700);
-            if (gstr2bPageSaysNotGenerated(txt)) {
-              setGstr2bNotGenerated(txt);           // page par pehle se hi error banner
-            } else if (gstr2bPageSaysSessionExpired(txt)) {
-              setStatus("gstr2b", "failed", "Portal session expire ho gaya — dobara fetch karein.");
+          if (!(await downloadBtn.count())) {
+            const noCardText = await page.locator("body").innerText().catch(() => "");
+            if (gstr2bPageSaysNotGenerated(noCardText)) {
+              setGstr2bNotGenerated(noCardText);
             } else {
-              const genBtn = page.locator("button:has-text('GENERATE JSON'), a:has-text('GENERATE JSON')").first();
-              if (await genBtn.count().catch(() => 0)) {
-                setProgress(s, "gstr2b_generate", "GSTR-2B JSON download kiya ja raha hai…");
-                genClicked = true;
-                await genBtn.click({ force: true, timeout: 10000 }).catch(() => {});
+              setStatus("gstr2b", "failed", "GSTR-2B card ya Download button nahi mila (2B abhi generate na hui ho to bhi aisa hota hai).");
+            }
+          } else {
+            setProgress(s, "gstr2b_click", "GSTR-2B ka DOWNLOAD dabaya ja raha hai…");
+            await downloadBtn.click({ force: true });
+            // Blocking 15s networkidle nahi — button/error banner dikhte hi turant aage
+            const offlineStart = Date.now();
+            while (Date.now() - offlineStart < 7000) {
+              const tOffline = await page.locator("body").innerText().catch(() => "");
+              if (gstr2bPageSaysNotGenerated(tOffline) || gstr2bPageSaysSessionExpired(tOffline)) break;
+              const readyBtn = await page.locator("button:has-text('GENERATE JSON'), a:has-text('GENERATE JSON'), a:has-text('Click here to download'), a:has-text('File 1')").count().catch(() => 0);
+              if (readyBtn > 0) break;
+              await page.waitForTimeout(300);
+            }
+            dbg.steps.gstr2bPageUrl = page.url();
+
+            // ===== Asli portal process (26-Nov screenshots) =====
+            // 2B card ka DOWNLOAD -> gstr2b.gst.gov.in "Offline Download for GSTR-2B" page.
+            // Wahan download link NAHI hota — "GENERATE JSON FILE TO DOWNLOAD" dabana padta hai:
+            //   * 2B bani hui  -> click ke turant baad file download ho jati hai
+            //   * 2B nahi bani -> upar RED error banner turant aa jata hai
+            // Isliye: click karo, jitni jaldi file aaye utni jaldi lo; error banner dikhe to TURANT "not generated".
+            const downloads = [];
+            const onDl = d => downloads.push(d);
+            page.on("download", onDl);
+            const ctx = typeof page.context === "function" ? page.context() : null;
+            const onCtxPage = (p2) => { try { p2.on("download", onDl); } catch (_) {} };
+            if (ctx && typeof ctx.on === "function") ctx.on("page", onCtxPage);
+            let download = null, genClicked = false;
+            try {
+              let txt = await page.locator("body").innerText().catch(() => "");
+              dbg.steps.gstr2bOfflinePageText = String(txt || "").replace(/\s+/g, " ").slice(0, 700);
+              if (gstr2bPageSaysNotGenerated(txt)) {
+                setGstr2bNotGenerated(txt);           // page par pehle se hi error banner
+              } else if (gstr2bPageSaysSessionExpired(txt)) {
+                setStatus("gstr2b", "failed", "Portal session expire ho gaya — dobara fetch karein.");
               } else {
-                // purane layout me seedha download link bhi hota tha
-                const l = page.locator("a:has-text('Click here to download'), a:has-text('File 1')").first();
-                if (await l.count().catch(() => 0)) {
+                const genBtn = page.locator("button:has-text('GENERATE JSON'), a:has-text('GENERATE JSON')").first();
+                if (await genBtn.count().catch(() => 0)) {
+                  setProgress(s, "gstr2b_generate", "GSTR-2B JSON download kiya ja raha hai…");
                   genClicked = true;
-                  await l.click({ force: true, timeout: 8000 }).catch(() => {});
+                  await genBtn.click({ force: true, timeout: 6000 }).catch(() => {});
+                } else {
+                  // purane layout me seedha download link bhi hota tha
+                  const l = page.locator("a:has-text('Click here to download'), a:has-text('File 1')").first();
+                  if (await l.count().catch(() => 0)) {
+                    genClicked = true;
+                    await l.click({ force: true, timeout: 5000 }).catch(() => {});
+                  }
                 }
+                // 10 second tak fast poll (300ms): file aaye ya error banner aaye to turant niklo
+                const started = Date.now();
+                while (genClicked && Date.now() - started < 10000 && !downloads.length) {
+                  await page.waitForTimeout(300);
+                  const t = await page.locator("body").innerText().catch(() => "");
+                  if (gstr2bPageSaysNotGenerated(t)) { setGstr2bNotGenerated(t); break; }
+                  if (gstr2bPageSaysSessionExpired(t)) { setStatus("gstr2b", "failed", "Portal session expire ho gaya — dobara fetch karein."); break; }
+                }
+                if (downloads.length) download = downloads[0];
               }
-              // 10 second tak dekho: file aayi ya error banner aaya (dono turant aate hain)
-              const started = Date.now();
-              while (genClicked && Date.now() - started < 10000 && !downloads.length) {
-                await page.waitForTimeout(700);
-                const t = await page.locator("body").innerText().catch(() => "");
-                if (gstr2bPageSaysNotGenerated(t)) { setGstr2bNotGenerated(t); break; }
-                if (gstr2bPageSaysSessionExpired(t)) { setStatus("gstr2b", "failed", "Portal session expire ho gaya — dobara fetch karein."); break; }
+            } finally {
+              page.off("download", onDl);
+              if (ctx && typeof ctx.off === "function") ctx.off("page", onCtxPage);
+            }
+
+            const after = await snapshotPage(page);
+            const multiFile = (await page.locator("a:has-text('File 2')").count().catch(() => 0)) > 0;
+            dbg.steps.gstr2bAfterDownload = { genClicked, gotDownload: !!download, multiFile, url: after.url, buttons: after.buttons, bodyExcerpt: after.bodyText.slice(0, 1500) };
+
+            if (!download) {
+              // File nahi aayi -> "not generated" likh kar TURANT aage (koi 90s wait nahi)
+              const alreadyNotGen = !!(result.status.gstr2b && result.status.gstr2b.code === "gstr2b_not_generated");
+              if (!alreadyNotGen) {
+                setGstr2bNotGenerated(after.bodyText, "GSTR-2B generate nahi hui — portal ne error diya ya file nahi aayi (app khud 2B nahi banata).");
               }
-              if (downloads.length) download = downloads[0];
-            }
-          } finally {
-            page.off("download", onDl);
-            if (ctx && typeof ctx.off === "function") ctx.off("page", onCtxPage);
-          }
-
-          const after = await snapshotPage(page);
-          const multiFile = (await page.locator("a:has-text('File 2')").count().catch(() => 0)) > 0;
-          dbg.steps.gstr2bAfterDownload = { genClicked, gotDownload: !!download, multiFile, url: after.url, buttons: after.buttons, bodyExcerpt: after.bodyText.slice(0, 1500) };
-
-          if (!download) {
-            // File nahi aayi -> "not generated" likh kar TURANT aage (koi 90s wait nahi)
-            const alreadyNotGen = !!(result.status.gstr2b && result.status.gstr2b.code === "gstr2b_not_generated");
-            if (!alreadyNotGen) {
-              setGstr2bNotGenerated(after.bodyText, "GSTR-2B generate nahi hui — portal ne error diya ya file nahi aayi (app khud 2B nahi banata).");
-            }
-          } else {
-            const rawBuf = fs.readFileSync(await download.path());
-            const pack = readJsonFilesFromBuffer(rawBuf);
-            const parsedList = pack.files.map(f => JSON.parse(f.text));
-            const parsed = parsedList.find(x => x && x.data && x.data.itcsumm) || parsedList[0];
-            const sugg = download.suggestedFilename() || `GSTR2B_${result.month}${result.fy.slice(0, 4)}`;
-            if (pack.isZip && pack.files.length > 1) {
-              result.gstr2b.fileName = /\.zip$/i.test(sugg) ? sugg : sugg.replace(/\.json$/i, "") + ".zip";
-              result.gstr2b.jsonBase64 = "data:application/zip;base64," + rawBuf.toString("base64");
             } else {
-              result.gstr2b.fileName = /\.json$/i.test(sugg) ? sugg : (pack.isZip ? safeFileName(pack.files[0].name, sugg + ".json") : sugg + ".json");
-              result.gstr2b.jsonBase64 = "data:application/json;base64," + Buffer.from(pack.files[0].text, "utf8").toString("base64");
+              const rawBuf = fs.readFileSync(await download.path());
+              const pack = readJsonFilesFromBuffer(rawBuf);
+              const parsedList = pack.files.map(f => JSON.parse(f.text));
+              const parsed = parsedList.find(x => x && x.data && x.data.itcsumm) || parsedList[0];
+              const sugg = download.suggestedFilename() || `GSTR2B_${result.month}${result.fy.slice(0, 4)}`;
+              if (pack.isZip && pack.files.length > 1) {
+                result.gstr2b.fileName = /\.zip$/i.test(sugg) ? sugg : sugg.replace(/\.json$/i, "") + ".zip";
+                result.gstr2b.jsonBase64 = "data:application/zip;base64," + rawBuf.toString("base64");
+              } else {
+                result.gstr2b.fileName = /\.json$/i.test(sugg) ? sugg : (pack.isZip ? safeFileName(pack.files[0].name, sugg + ".json") : sugg + ".json");
+                result.gstr2b.jsonBase64 = "data:application/json;base64," + Buffer.from(pack.files[0].text, "utf8").toString("base64");
+              }
+              const sm = summarizeGstr2B(parsed);
+              const countOf = key => parsedList.reduce((acc, x) => acc + (Array.isArray(x?.data?.docdata?.[key]) ? x.data.docdata[key].length : 0), 0);
+              sm.b2bSuppliersCount = countOf("b2b");
+              sm.cdnrCount = countOf("cdnr");
+              result.gstr2b.summary = sm;
+              result.gstr2b.b2bSellers = buildB2bSellers(parsedList);
+              if (result.gstr2b.b2bSellers.length) sm.b2bSuppliersCount = result.gstr2b.b2bSellers.length;
+              dbg.steps.gstr2bFiles = { isZip: pack.isZip, files: pack.files.map(f => f.name) };
+              dbg.steps.gstr2bItcKeys = { avl: Object.keys(parsed?.data?.itcsumm?.itcavl || {}), unavl: Object.keys(parsed?.data?.itcsumm?.itcunavl || {}) };
+              const problems = sm.warnings.slice();
+              if (multiFile && !(pack.isZip && pack.files.length > 1)) problems.push("2B ki ek se zyada file hain — sirf File 1 ka summary li gayi hai, totals adhoore ho sakte hain.");
+              if (sm.rtnprd && sm.rtnprd !== result.period) problems.push(`Download hui 2B ka period ${sm.rtnprd} hai, jabki maanga gaya ${result.period}.`);
+              if (problems.length) setStatus("gstr2b", "uncertain", problems.join(" "));
+              else setStatus("gstr2b", "ok", "GSTR-2B mil gayi.");
             }
-            const sm = summarizeGstr2B(parsed);
-            const countOf = key => parsedList.reduce((acc, x) => acc + (Array.isArray(x?.data?.docdata?.[key]) ? x.data.docdata[key].length : 0), 0);
-            sm.b2bSuppliersCount = countOf("b2b");
-            sm.cdnrCount = countOf("cdnr");
-            result.gstr2b.summary = sm;
-            result.gstr2b.b2bSellers = buildB2bSellers(parsedList);
-            if (result.gstr2b.b2bSellers.length) sm.b2bSuppliersCount = result.gstr2b.b2bSellers.length;
-            dbg.steps.gstr2bFiles = { isZip: pack.isZip, files: pack.files.map(f => f.name) };
-            dbg.steps.gstr2bItcKeys = { avl: Object.keys(parsed?.data?.itcsumm?.itcavl || {}), unavl: Object.keys(parsed?.data?.itcsumm?.itcunavl || {}) };
-            const problems = sm.warnings.slice();
-            if (multiFile && !(pack.isZip && pack.files.length > 1)) problems.push("2B ki ek se zyada file hain — sirf File 1 ka summary li gayi hai, totals adhoore ho sakte hain.");
-            if (sm.rtnprd && sm.rtnprd !== result.period) problems.push(`Download hui 2B ka period ${sm.rtnprd} hai, jabki maanga gaya ${result.period}.`);
-            if (problems.length) setStatus("gstr2b", "uncertain", problems.join(" "));
-            else setStatus("gstr2b", "ok", "GSTR-2B mil gayi.");
+          }
+        } catch (err) {
+          if (err && err.gstr2bNotGenerated) {
+            // setGstr2bNotGenerated() pehle hi ho chuka hai
+          } else if (isGstr2bNotGenerated(err && err.message)) {
+            setGstr2bNotGenerated(err.message);
+          } else {
+            setStatus("gstr2b", "failed", "GSTR-2B fetch issue: " + shortErr(err));
+            dbg.steps.gstr2bError = err.message;
           }
         }
-      } catch (err) {
-        if (err && err.gstr2bNotGenerated) {
-          // setGstr2bNotGenerated() pehle hi ho chuka hai
-        } else if (isGstr2bNotGenerated(err && err.message)) {
-          setGstr2bNotGenerated(err.message);
-        } else {
-          setStatus("gstr2b", "failed", "GSTR-2B fetch issue: " + shortErr(err));
-          dbg.steps.gstr2bError = err.message;
-        }
-      }
+      };
+
+      // --- STEP 1: GSTR-2B ---
+      if (!opts.gstr2b) { result.status.gstr2b = { state: "skipped", message: "Option off tha." }; } else await runGstr2bStep(false);
 
       setProgress(s, "tcs_open", "E-Com / TCS section khol rahe hain…");
       // --- STEP 2: E-COMMERCE TCS  (Services > Returns > TDS and TCS credit received > PREPARE ONLINE > TCS Credit received) ---
@@ -1673,7 +2001,7 @@ function startServer() {
       if (opts.tcs && !opts.gstr2b) {
         // 2B chala hi nahi -> pehle returns dashboard kholna zaroori hai
         try {
-          page = await openReturnsDashboardAndSearch(page, result.fy, result.month, dbg, "tcs");
+          page = await openReturnsDashboardAndSearch(page, result.fy, result.month, dbg, "tcs", (k, msg) => setProgress(s, k, msg));
           s.page = page;
         } catch (e) { dbg.steps.tcsDashboardError = e.message; }
       }
@@ -1690,8 +2018,19 @@ function startServer() {
         await dismissModals(page);
         let menu = await clickTcsMenu();
         if (!menu) {
+          try {
+            const tcsCtx = typeof page.context === "function" ? page.context() : null;
+            const tcsBefore = tcsCtx && typeof tcsCtx.pages === "function" ? (tcsCtx.pages() || []).length : 0;
+            const tcsEns = await ensureReturnsDashboard(page, tcsCtx, tcsBefore, dbg, "tcs_nav");
+            page = tcsEns.page;
+            s.page = page;
+            await dismissModals(page);
+            menu = await clickTcsMenu();
+          } catch (_) {}
+        }
+        if (!menu) {
           await page.goto(RETURNS_DASHBOARD_URL, { waitUntil: "domcontentloaded" }).catch(() => {});
-          await page.waitForTimeout(3500);
+          await page.waitForTimeout(1000);
           await dismissModals(page);
           menu = await clickTcsMenu();
         }
@@ -1706,22 +2045,26 @@ function startServer() {
           throw new Error("Menu me 'TDS and TCS credit received' link nahi mila." + (hint ? " (Page par ye links mile: " + hint + ")" : "") + " Debug me tcsLinks dekhein.");
         }
         await page.waitForLoadState("domcontentloaded").catch(() => {});
-        await page.waitForSelector("select", { timeout: 20000 });
-        await page.waitForTimeout(1500);
+        await page.waitForSelector("select", { timeout: 12000 });
+        await page.waitForTimeout(400);
 
         const dumpTcs = await readSelectOptions(page);
-        const fyRes = await selectDropdownByText(page, result.fy, { selectIndex: guessSelectIndex(dumpTcs, "fy"), timeoutMs: 9000 });
-        await page.waitForTimeout(800);
+        const fyRes = await selectDropdownByText(page, result.fy, { selectIndex: guessSelectIndex(dumpTcs, "fy"), timeoutMs: 4500 });
+        await page.waitForTimeout(300);
         const dumpTcs2 = await readSelectOptions(page);
         const mRes = await selectDropdownByText(page, getMonthName(result.month), {
-          also: monthAliases(result.month, result.fy), selectIndex: guessSelectIndex(dumpTcs2, "month"), timeoutMs: 9000
+          also: monthAliases(result.month, result.fy), selectIndex: guessSelectIndex(dumpTcs2, "month"), timeoutMs: 4500
         });
         mark("period", { fyRes, mRes, selects: dumpTcs2 });
         if (!fyRes.matched || !mRes.matched) throw new Error(`TCS page par FY/Month select nahi ho paya (FY:${fyRes.matched}, Month:${mRes.matched}).`);
-        await page.locator("button:has-text('SEARCH'):visible").first().click({ timeout: 10000 });
-        await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
-        // v1.21 wala proven wait: portal ka TCS page AJAX se bharta hai, jaldi check karne par button nahi milta
-        await page.waitForTimeout(3500);
+        await page.locator("button:has-text('SEARCH'):visible").first().click({ timeout: 8000 });
+        // Poll every 350ms for PREPARE ONLINE / VIEW instead of 15s networkidle + 3.5s blind sleep
+        const prepPollStart = Date.now();
+        while (Date.now() - prepPollStart < 6500) {
+          const cntPrep = await page.locator("button:has-text('PREPARE ONLINE'):visible, a:has-text('PREPARE ONLINE'):visible").count().catch(() => 0);
+          if (cntPrep > 0) break;
+          await page.waitForTimeout(350);
+        }
 
         let prep = page.locator("button:has-text('PREPARE ONLINE'):visible, a:has-text('PREPARE ONLINE'):visible").first();
         if (!(await prep.count())) {
@@ -1733,11 +2076,15 @@ function startServer() {
           if (!(await prep.count())) throw new Error("'TDS and TCS credit received' page par PREPARE ONLINE (ya VIEW) button nahi mila. Debug me tcsPageExcerpt dekhein.");
           mark("usingViewButton");
         }
-        await prep.click({ timeout: 10000 });
-        await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
-        await page.waitForTimeout(4500);
-
+        await prep.click({ timeout: 8000 });
+        // Card page render hote hi turant aage (max 6.5s)
+        const cardPollStart = Date.now();
         let snap = await snapshotPage(page);
+        while (Date.now() - cardPollStart < 6500) {
+          if (/TCS\s+credit\s+received/i.test(snap.bodyText || "")) break;
+          await page.waitForTimeout(350);
+          snap = await snapshotPage(page);
+        }
         mark("cardsPage", { buttons: snap.buttons });
         dbg.steps.tcsCardsExcerpt = snap.bodyText.slice(0, 1500);
         const cnt = parseTcsRecordCount(snap.bodyText);
@@ -1774,11 +2121,13 @@ function startServer() {
             const c = await clickCard(mode);
             attempts.push(c);
             if (!c) continue;
-            await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
-            // Card par click ke baad summary AJAX se khulti hai — "number of records" cards page par bhi hota hai,
-            // isliye us par jaldi aage badhna galat tha (yahi "summary page khul nahi payi" ka reason bana).
-            await page.waitForTimeout(4000);
-            snap = await snapshotPage(page);
+            // Summary table dikhte hi turant ruk jao (blind 15s networkidle + 4s wait nahi)
+            const sumPollStart = Date.now();
+            while (Date.now() - sumPollStart < 5500) {
+              await page.waitForTimeout(350);
+              snap = await snapshotPage(page);
+              if (isSummary(snap)) break;
+            }
             if (isSummary(snap)) break;
           }
           dbg.steps.tcsCardClickAttempts = attempts;
@@ -1808,6 +2157,13 @@ function startServer() {
         dbg.steps.tcsError = shortErr(err);
       }
 
+      // Agar Step 1 (GSTR-2B) WAF/Access Denied se fail hua, lekin Step 2 (TCS) return.gst.gov.in par chal gaya,
+      // to session pakka healthy hai — ek baar GSTR-2B phir try karo (user ka "Adhoora fetch" khud theek ho jayega).
+      if (opts.gstr2b && result.status.gstr2b.state === "failed" && opts.tcs && ["ok", "empty", "uncertain"].includes(result.status.tcs.state)) {
+        setProgress(s, "gstr2b_retry", "TCS mil gaya — GSTR-2B ek baar phir try kar rahe hain…");
+        await runGstr2bStep(true);
+      }
+
       // --- STEP 3: NOTICES & ORDERS ---
       if (!opts.notices) { result.status.notices = { state: "skipped", message: "Option off tha." }; } else try {
         const clickedNotice = await page.evaluate(() => {
@@ -1816,10 +2172,16 @@ function startServer() {
           if (target) { target.click(); return (target.textContent || "").trim(); }
           return null;
         });
-        await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
-        await page.waitForTimeout(5000);
-        await dismissModals(page);
-        const snap = await snapshotPage(page);
+        let snap = await snapshotPage(page);
+        if (clickedNotice) {
+          const nStart = Date.now();
+          while (Date.now() - nStart < 6000) {
+            await page.waitForTimeout(350);
+            await dismissModals(page);
+            snap = await snapshotPage(page);
+            if (snap.tables.length || /Notice\/Demand\s+Order\s+Id|no\s+(records?|notices?|orders?|data|additional)|not\s+found/i.test(snap.bodyText || "")) break;
+          }
+        }
         dbg.steps.notices = { clickedNotice, url: snap.url, tableCount: snap.tables.length, buttons: snap.buttons, bodyExcerpt: snap.bodyText.slice(0, 1800) };
 
         if (!clickedNotice) {
@@ -1829,9 +2191,14 @@ function startServer() {
           if (result.notices.length) setStatus("notices", "ok", `${result.notices.length} notice/order row mili.`);
           else if (/no\s+(records?|notices?|orders?|data|additional)|not\s+found|there\s+(is|are)\s+no|no\s+.{0,30}\s+(available|found)/i.test(snap.bodyText)) setStatus("notices", "empty", "Portal par koi notice/order nahi hai.");
           else if (/Notice\/Demand\s+Order\s+Id/i.test(snap.bodyText)) {
-            // Table ke headers dikhe par row nahi — lazy load ho sakta hai, isliye ek baar aur wait karke dekhte hain
-            await page.waitForTimeout(6000);
-            const snap2 = await snapshotPage(page);
+            // Table ke headers dikhe par row nahi — lazy load ho sakta hai, 2.5s poll karke dekhte hain
+            const nLazyStart = Date.now();
+            let snap2 = snap;
+            while (Date.now() - nLazyStart < 2500) {
+              await page.waitForTimeout(400);
+              snap2 = await snapshotPage(page);
+              if (parseNoticeTables(snap2.tables).length) break;
+            }
             result.notices = parseNoticeTables(snap2.tables);
             dbg.steps.notices.retryRows = result.notices.length;
             dbg.steps.notices.retryExcerpt = snap2.bodyText.slice(0, 1200);
@@ -1852,7 +2219,8 @@ function startServer() {
       setProgress(s, "done", outcome.allFailed ? "Fetch fail hua." : "Ho gaya.");
       if (outcome.allFailed) {
         dbg.status = result.status; dbg.warnings = result.warnings; lastDebug = dbg;
-        return res.json(Object.assign({}, result, { ok: false, error: "Data fetch nahi hua (Sheet me save nahi kiya) -> " + outcome.failed.join(" | ") }));
+        payload = Object.assign({}, result, { ok: false, error: "Data fetch nahi hua (Sheet me save nahi kiya) -> " + outcome.failed.join(" | ") });
+        return payload;
       }
       if (outcome.partial) {
         result.partial = outcome.partial;
@@ -1862,12 +2230,31 @@ function startServer() {
       dbg.warnings = result.warnings;
       if (result.partial) dbg.partial = result.partial;
       lastDebug = dbg;
-      res.json(result);
-    } finally {
-      s.busy = false;
-      release();
-      if (autoClose) await closeSession(sessionId);
+      payload = result;
+      return payload;
+      } catch (fatalErr) {
+        dbg.fatalError = shortErr(fatalErr);
+        lastDebug = dbg;
+        setProgress(s, "done", "Fetch fail hua.");
+        payload = Object.assign({}, result, { ok: false, error: shortErr(fatalErr) });
+        return payload;
+      } finally {
+        if (!payload) payload = Object.assign({}, result, { ok: false, error: "Fetch adhoora raha." });
+        s.fetchResult = payload;
+        s.fetchDone = true;
+        saveFinishedFetch(sessionId, payload);
+        s.busy = false;
+        release();
+        if (autoClose) await closeSession(sessionId);
+      }
+    };
+
+    if (wantAsync) {
+      Promise.resolve().then(runFetchAllJob).catch(() => {});
+      return res.status(202).json({ ok: true, pending: true, sessionId });
     }
+    const finalPayload = await runFetchAllJob();
+    return res.json(finalPayload);
   });
 
   app.post("/api/gst/upload-gstr1", async (req, res) => {
@@ -1892,6 +2279,7 @@ function startServer() {
     s.busy = true;
     let page = s.page;
     const tmpFile = path.join(os.tmpdir(), `${crypto.randomUUID()}_${safeFileName(fileName, "GSTR1.json")}`);
+    const release = await acquireFetchSlot();
     try {
       fs.writeFileSync(tmpFile, JSON.stringify(obj, null, 2), "utf8");
       page = await openReturnsDashboardAndSearch(page, per.fy, per.month, null, "gstr1");
@@ -1926,6 +2314,7 @@ function startServer() {
       res.status(500).json({ ok: false, error: err.message });
     } finally {
       s.busy = false;
+      release();
       try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) {}
     }
   });
@@ -1955,6 +2344,23 @@ function startServer() {
     res.status(status).json({ ok: false, error: msg });
   });
 
+  const httpServer = app.listen(PORT, () => console.log(`GST Cloud Bridge v${VERSION} running on port ${PORT}`));
+
+  let shuttingDown = false;
+  async function gracefulShutdown(signal, exitCode = 0) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.warn(`[bridge] ${signal} received — shutting down cleanly...`);
+    clearInterval(cleanupTimer);
+    clearInterval(watchdogTimer);
+    try { await new Promise((resolve) => httpServer.close(() => resolve())); } catch (_) {}
+    for (const [id] of Array.from(sessions.entries())) {
+      await closeSession(id);
+    }
+    try { if (sharedBrowser) { await sharedBrowser.close(); sharedBrowser = null; } } catch (_) {}
+    process.exit(exitCode);
+  }
+
   // Crash ka asli reason /debug me dikhe (Railway logs me dhoondhna na pade)
   process.on("unhandledRejection", (e) => {
     lastDebug = { message: "unhandledRejection: " + ((e && e.message) || String(e)), at: new Date().toISOString() };
@@ -1963,9 +2369,10 @@ function startServer() {
   process.on("uncaughtException", (e) => {
     lastDebug = { message: "uncaughtException: " + ((e && e.message) || String(e)), at: new Date().toISOString() };
     console.error("[bridge] uncaughtException:", (e && e.stack) || e);
+    gracefulShutdown("uncaughtException", 1);
   });
-
-  app.listen(PORT, () => console.log(`GST Cloud Bridge v${VERSION} running on port ${PORT}`));
+  process.on("SIGTERM", () => gracefulShutdown("SIGTERM", 0));
+  process.on("SIGINT", () => gracefulShutdown("SIGINT", 0));
 }
 
 module.exports = {
@@ -1973,11 +2380,11 @@ module.exports = {
   summarizeGstr2B, periodFor, safeFileName, getQuarterForMonth, ERR_TEXT_RE, OK_TEXT_RE,
   // naye helpers bhi test ke liye bahar (browser ke bina testable)
   readJsonFilesFromBuffer, buildB2bSellers, partialOutcome, getMonthName, normalizePeriod,
-  isGstr2bNotGenerated, GSTR2B_NOT_GENERATED_RE, isGstr2bNotGeneratedFast, isReturnsDashboardUrl, ensureReturnsDashboard, clickReturnsDashboardLink, GSTR2B_NOT_GENERATED_FAST_RE, gstr2bPageSaysNotGenerated, gstr2bPageSaysSessionExpired, isTcsEmpty, TCS_EMPTY_RE, waitForBodyMatch,
+  isGstr2bNotGenerated, GSTR2B_NOT_GENERATED_RE, isGstr2bNotGeneratedFast, isReturnsDashboardUrl, ensureReturnsDashboard, clickReturnsDashboardLink, openServicesMenuReturnsDashboard, waitForAuthDashboardReady, waitForReturnsSelectsSmart, GSTR2B_NOT_GENERATED_FAST_RE, gstr2bPageSaysNotGenerated, gstr2bPageSaysSessionExpired, isTcsEmpty, TCS_EMPTY_RE, waitForBodyMatch,
   openReturnsDashboardAndSearch, dismissModals, selectDropdownByText, pageSnapshotBrief, adoptNewPopupPage,
   classifyStuckPage, readSelectOptions, guessSelectIndex, quarterAliases, monthAliases,
   isMonthOption, isQuarterOption, hasPeriodSelect, waitForPeriodSelect, findPeriodFrame,
-  firstVisibleSelector, waitForLoginForm, classifyLoginPage, LOGIN_USER_SELECTORS, LOGIN_PASS_SELECTORS,
+  firstVisibleSelector, waitForLoginForm, classifyLoginPage, isAuthLoggedInUrl, isUsableAuthWelcomePage, LOGIN_USER_SELECTORS, LOGIN_PASS_SELECTORS,
   LOGIN_RETRY_KINDS,
   RETURNS_DASHBOARD_URL, GST_AUTH_DASHBOARD_URL, startServer
 };

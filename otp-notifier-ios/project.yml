@@ -1,0 +1,46 @@
+name: GSTOTPNotifier
+options:
+  bundleIdPrefix: com.adwik
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    ENABLE_BITCODE: NO
+
+targets:
+  GSTOTPNotifier:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: GstOtpNotifier
+        excludes:
+          - "Info.plist"
+          - "Assets.xcassets/**"
+      - path: GstOtpNotifier/Assets.xcassets
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        INFOPLIST_FILE: GstOtpNotifier/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.adwik.gstotp
+        PRODUCT_NAME: GSTOTPNotifier
+        MARKETING_VERSION: "1.1"
+        CURRENT_PROJECT_VERSION: "2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+    dependencies:
+      - sdk: Network.framework
+      - sdk: UserNotifications.framework
+      - sdk: BackgroundTasks.framework
+      - sdk: AudioToolbox.framework
+      - sdk: Security.framework
