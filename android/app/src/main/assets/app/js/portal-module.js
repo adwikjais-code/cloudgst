@@ -133,13 +133,14 @@
       }
       function gpHistoryCounts() {
         const counts = new Map();
+        const KEY_RE = /^\d{4}-\d{2}\s*\/\s*\d{1,2}$/; // unparseable period ko chip mat banne do (dead click se bachne ke liye)
         gpGetAppClients().forEach(c => {
           const ref = (c && c._ref) ? c._ref : c;
           const hist = (ref && ref.portalHistory && typeof ref.portalHistory === "object") ? ref.portalHistory : null;
           if (!hist) return;
           Object.keys(hist).forEach(pk => {
             const nk = gpNormPeriodKey(pk);
-            if (nk && hist[pk]) counts.set(nk, (counts.get(nk) || 0) + 1);
+            if (nk && KEY_RE.test(nk) && hist[pk]) counts.set(nk, (counts.get(nk) || 0) + 1);
           });
         });
         return counts;

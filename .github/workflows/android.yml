@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.34
+  RELEASE_TAG: android-v6.3.35
 
 jobs:
   build:
@@ -111,31 +111,32 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.34 — Portal History Quick-Jump)
+          ## CloudGST Android APK (v6.3.35 — Hotfix)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.34.apk** download karein.
+          1. Neeche **CloudGST-v6.3.35.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.34 Update:
-          - 🕓 **History Quick-Jump Chips:** Portal tab ke control bar me ab **"🕓 History:"** row dikhti hai — jin tax periods ka data pehle fetch ho chuka hai, unke chips (e.g. `Oct '26 12`) ek tap me select ho jate hain. Chip par us period me clients count dikhti hai aur current selected period indigo se highlight rehta hai. Tap karte hi FY/Month dropdowns apne aap switch ho jate hain (purana FY option na ho to auto-add ho jata hai) aur poori list turant re-render hoti hai.
-          - 🧹 **"Clear Old Month in Sheet" Button HATA DIYA:** New-month banner se Sheet-clear wala button/feature poora remove kar diya gaya hai — ab koi bhi sheet data bulk-clear nahi hoga; pichhle months ka data 🕓 History se kabhi bhi wapas dekha ja sakta hai. (Apps Script me `clearPortalDataForNewMonth` action bhi remove kar diya gaya hai — redeploy karne par woh action delete ho jayega.)
+          Naya v6.3.35 Update (Hotfix):
+          - 🕓 **History Chips — Dead-Tap Fix:** Portal_History/Sheet me agar koi unparseable period key milta, to uska chip dikh jata tha par tap karne par kuch nahi hota tha. Ab aise keys ko chip banaya hi nahi jayega.
+          - 📝 No other user-facing change — carry over from v6.3.34.
 
-          Pichle v6.3.33/6.3.32 Updates bhi included:
-          - 🗂️ **Portal History Sync (GSTR-2B / E-Com TCS):** Har tax period ka 2B/TCS data Sheet me `Portal_History` tab me save hota hai — doosra device/fresh install bhi poori month-wise history dikhata hai.
+          Included from v6.3.34:
+          - 🕓 **History Quick-Jump Chips:** Portal control bar me "🕓 History:" row — pehle fetched tax periods ek tap me select (client-count badge, current period highlighted).
+          - 🧹 **"Clear Old Month in Sheet" hata diya:** Sheet-clear wala button/feature poora remove (Apps Script `clearPortalDataForNewMonth` action bhi hata diya gaya — redeploy par woh delete ho jayega).
+          - 🗂️ **Portal History Sync** (GSTR-2B / E-Com TCS month-wise via `Portal_History` tab)
           - ✅ **Doc Collected Overwrite Fix** + ⬇️ **GSTR-1 JSON Save Fix**
-          - 🔋 **App Open / Minimized Only + Auto-Pause on Screen Lock + 33× Kam Radio Wakeups** (Battery-Saver OTP Lifecycle)
-          - 🚫 **`W ROV` Filter Button** (Client Page)
+          - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter Button**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.34.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_34.zip" app)
-          ls -lh "CloudGST-v6.3.34.apk" "CloudGST_web_v6_3_34.zip"
+          cp CloudGST.apk CloudGST-v6.3.35.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_35.zip" app)
+          ls -lh "CloudGST-v6.3.35.apk" "CloudGST_web_v6_3_35.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.34.apk" "CloudGST.apk" "CloudGST_web_v6_3_34.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.35.apk" "CloudGST.apk" "CloudGST_web_v6_3_35.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.34 (History Quick-Jump Chips)" \
+            --title "CloudGST Android v6.3.35 (Hotfix)" \
             --notes-file notes.md

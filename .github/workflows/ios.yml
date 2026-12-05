@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.34
+  RELEASE_TAG: ios-v6.3.35
 
 jobs:
   build:
@@ -122,27 +122,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.34 — Portal History Quick-Jump)
+          ## CloudGST iPad / iPhone IPA (v6.3.35 — Hotfix)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naye Features & Fixes (v6.3.34):
-          - 🕓 **History Quick-Jump Chips:** Portal tab ke control bar me ab **"🕓 History:"** row dikhti hai — jin tax periods ka data pehle fetch ho chuka hai, unke chips (e.g. `Oct '26 12`) ek tap me select ho jate hain. Chip par clients count dikhti hai aur current period indigo-highlighted rehta hai; tap karte hi FY/Month dropdowns apne aap switch ho jate hain (purana FY option na ho to auto-add) aur list turant re-render hoti hai.
-          - 🧹 **"Clear Old Month in Sheet" Button HATA DIYA:** New-month banner se Sheet-clear wala button/feature poora remove kar diya gaya hai — ab koi bhi sheet data bulk-clear nahi hoga; pichhle months ka data 🕓 History se kabhi bhi wapas dekha ja sakta hai. (Apps Script me `clearPortalDataForNewMonth` action bhi remove kar diya gaya hai — redeploy karne par woh action delete ho jayega.)
+          ### Naye Features & Fixes (v6.3.35):
+          - 📷 **Camera Crash Fix (High):** File upload field me "Take Photo" tap karne par iOS app SIGABRT se crash ho jata tha — ab `NSCameraUsageDescription` + `NSPhotoLibraryUsageDescription` + `NSPhotoLibraryAddUsageDescription` declare hain.
+          - 📶 **Local Network (LAN) Fix (Medium):** `NSLocalNetworkUsageDescription` add kiya — LAN PC Bridge (`http://192.168.x.x:3000`) se connect karne par iOS 14+ ab permission maang kar allowed rakhega (pehle silently fail ho sakta tha).
+          - 🔒 **localStorage Stability (LocalAssetServer):** Jo port successfully bind hua (18472 ya pehle-se-stored port), woh ab UserDefaults me persist hota hai — har launch/resume par wahi fixed port reuse hoga, origin flip nahi hoga, aur localStorage (clients, sync URL, settings) kabhi "khaali" nahi dikhega.
+          - 🕓 **History Chips — Dead-Tap Fix:** unparseable period keys ab chip banenge hi nahi.
 
-          Pichle v6.3.33/6.3.32/6.3.31 Updates bhi included:
-          - 🗂️ **Portal History Sync (GSTR-2B / E-Com TCS):** `Portal_History` tab se poori month-wise history har device par.
-          - 🔒 **Face-ID Re-lock Fix:** Background→foreground par Face ID / Touch ID / Passcode dobaara mandatory.
-          - ✅ **Doc Collected Overwrite Fix** + ⬇️ **GSTR-1 JSON Save Fix**
-          - 🚫 **`W ROV` Filter Button** (Client Page)
+          Included from v6.3.34:
+          - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
+          - 🔒 **Face-ID Re-lock Fix** + 🗂️ **Portal History Sync** + 🚫 **`W ROV` Filter**
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.34 (History Quick-Jump Chips)" \
+            --title "CloudGST iPad / iPhone v6.3.35 (Hotfix)" \
             --notes-file notes_ios.md

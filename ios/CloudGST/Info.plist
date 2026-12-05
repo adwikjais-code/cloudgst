@@ -28,6 +28,14 @@
   <true/>
   <key>NSFaceIDUsageDescription</key>
   <string>CloudGST app ko Face ID / Touch ID se unlock karne ke liye</string>
+  <key>NSCameraUsageDescription</key>
+  <string>CloudGST ko photo lene ke liye camera ki zaroorat hai — photo seedha document upload field me attach hoti hai</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>CloudGST ko aapki photo library se images / documents select karne ke liye</string>
+  <key>NSPhotoLibraryAddUsageDescription</key>
+  <string>CloudGST ko generated documents aur downloaded files photo library me save karne ke liye</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>CloudGST ko aapke local network par chalne wale PC Bridge (http://192.168.x.x:3000) se connect karne ke liye</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>
