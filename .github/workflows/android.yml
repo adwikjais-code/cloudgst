@@ -120,12 +120,12 @@ jobs:
              (data/settings safe rahenge).
 
           Naya v6.3.33 Update:
-- 🗂️ **Portal History Sync (GSTR-2B / E-Com TCS):** Har tax period ka 2B/TCS data ab Google Sheet me nayi `Portal_History` tab me save hota hai — doosra device ya fresh install bhi poori month-wise portal history dikhata hai, sirf latest period nahi.
-- ✅ **Doc Collected Overwrite Fix:** Fresh/offline re-fetch ab Sheet/History ka Doc Collected tick galti se false se overwrite nahi karta — checkbox waisi hi rahti hai.
-- ⬇️ **GSTR-1 JSON Save Fix:** JSON export sahi (filename, base64) order me device me save hota hai — pehle arguments ulte the.
-- 🔇 **Face ID / Touch ID UI wording** aur 6.3.31 Portal parsing ke saare updates.
+          - 🗂️ **Portal History Sync (GSTR-2B / E-Com TCS):** Har tax period ka 2B/TCS data ab Google Sheet me nayi `Portal_History` tab me save hota hai — doosra device ya fresh install bhi poori month-wise portal history dikhata hai, sirf latest period nahi.
+          - ✅ **Doc Collected Overwrite Fix:** Fresh/offline re-fetch ab Sheet/History ka Doc Collected tick galti se false se overwrite nahi karta — checkbox waisi hi rahti hai.
+          - ⬇️ **GSTR-1 JSON Save Fix:** JSON export sahi (filename, base64) order me device me save hota hai — pehle arguments ulte the.
+          - 🔇 **Face ID / Touch ID UI wording** aur 6.3.31 Portal parsing ke saare updates.
 
-Pichle Battery-Saver Updates (v6.3.32) bhi included:
+          Pichle Battery-Saver Updates (v6.3.32) bhi included:
           - 🔋 **App Open / Minimized Only (0% Battery When Closed):** OTP listener ab **sirf tabhi chalta hai jab CloudGST open ya minimize ho**. App close ya Recents se swipe karte hi (`START_NOT_STICKY` + `stopWithTask` + `onTaskRemoved` + `stopForAppExit`) service aur socket 100% band ho jate hain — aur agli baar app kholte hi apne aap resume ho jate hain!
           - 🌙 **Auto-Pause on Screen Lock:** Phone lock hone ke 1 minute baad (jab app minimized ho) IMAP socket sleep mode me chala jata hai (0% overnight drain), aur screen unlock karte hi turant resume ho jata hai.
           - ⚡ **33× Kam Radio Wakeups:** Minimized mode me IMAP IDLE window **14 minute** (aur foreground me **4 minute**) kar di gayi hai — OTP ab bhi **~1 second** me push hota hai, lekin cellular/Wi-Fi modem battery drain 95%+ kam ho gaya hai!
