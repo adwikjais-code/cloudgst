@@ -260,7 +260,8 @@ test("GST REG-01 Assistant iPad / iOS v1.1: Document-First OCR Auto-Fill (PAN/Aa
   }
 
   // Extract JS from Swift multiline string literal and verify 100% valid JS syntax
-  const m = engine.match(/return """\n([\s\S]*?)\n        """/);
+  // (CRLF tolerated for Windows CI checkouts)
+  const m = engine.match(/return """\r?\n([\s\S]*?)\r?\n\s*"""/);
   assert.ok(m, "Expected Swift multiline JS block in Reg01AutoFillEngine.swift");
   const unescapedJs = m[1]
     .replace(/\\\(jsonStr\)/g, "{}")
