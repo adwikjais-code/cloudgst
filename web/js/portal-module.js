@@ -111,7 +111,11 @@
       function gpHistoryKeySort(nk) {
         const m = String(nk || "").match(/^(\d{4})-\d{2}\s*\/\s*(\d{1,2})$/);
         if (!m) return 0;
-        return Number(m[1]) * 100 + Number(m[2]);
+        const fyStart = Number(m[1]);
+        const mm = Number(m[2]);
+        // Indian FY (Apr–Mar): Jan/Feb/Mar pichhle FY ke calendar year wale hote hain — gpHistoryLabel jaisa hi calendar-year mapping
+        const calYear = mm >= 4 ? fyStart : fyStart + 1;
+        return calYear * 100 + mm;
       }
       function gpHistoryLabel(nk) {
         const m = String(nk || "").match(/^(\d{4})-\d{2}\s*\/\s*(\d{1,2})$/);

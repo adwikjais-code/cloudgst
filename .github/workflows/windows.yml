@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.35
+  RELEASE_TAG: windows-v6.3.36
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.35 — Hotfix)
+          ## CloudGST Windows PC App (v6.3.36 — History Chips Order Hotfix)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,14 +113,14 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naye Features (v6.3.35):
-          - 🕓 **History Chips — Dead-Tap Fix:** Portal_History me unparseable period key ho to ab chip banega hi nahi — koi dead-tap nahi.
-          - 📝 No other changes — carry over from v6.3.34.
+          ### Naye Features (v6.3.36):
+          - 🕓 **History Chips — Sahi Date Order:** Chips ab Indian FY (Apr–Mar) ke calendar order me dikhte hain — Jan/Feb/Mar '26 ab Dec '25 se **upar (newer)** dikhenge. Pehle FY-start year se sort hone par Jan–Mar 2026 galat tarike se niche chale jate the.
+          - 📝 No other changes — carry over from v6.3.35.
 
-          Included from v6.3.34:
+          Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" hata diya**
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
-          - 🚫 **`W ROV` Filter Button** + 📅 **Packed Monthly Auto-Untick Apps Script**
+          - 🚫 **`W ROV` Filter** + 📅 **Packed Monthly Auto-Untick Apps Script**
           EOF
           {
             echo '```'
@@ -134,5 +134,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.35 (Hotfix — Setup & Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.36 (History Chips Order Hotfix — Setup & Portable .exe)" \
             --notes-file notes_win.md
