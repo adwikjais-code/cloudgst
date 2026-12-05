@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.34
+  RELEASE_TAG: windows-v6.3.35
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.34 — Portal History Quick-Jump)
+          ## CloudGST Windows PC App (v6.3.35 — Hotfix)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,15 +113,14 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naye Features (v6.3.34):
-          - 🕓 **History Quick-Jump Chips:** Portal tab ke control bar me ab **"🕓 History:"** row dikhti hai — jin tax periods ka data pehle fetch ho chuka hai, unke chips (e.g. `Oct '26 12`) ek click me select ho jate hain. Chip par us period me clients count dikhti hai aur current selected period indigo se highlight rehta hai. Click karte hi FY/Month dropdowns apne aap switch ho jate hain (purana FY option list me na ho to auto-add ho jata hai) aur poori list turant re-render hoti hai.
-          - 🧹 **"Clear Old Month in Sheet" Button HATA DIYA:** New-month banner se Sheet-clear wala button/feature poora remove kar diya gaya hai — ab koi bhi sheet data bulk-clear nahi hoga; pichhle months ka data 🕓 History se kabhi bhi wapas dekha ja sakta hai. (Apps Script me `clearPortalDataForNewMonth` action bhi remove kar diya gaya hai — redeploy karne par woh action delete ho jayega.)
+          ### Naye Features (v6.3.35):
+          - 🕓 **History Chips — Dead-Tap Fix:** Portal_History me unparseable period key ho to ab chip banega hi nahi — koi dead-tap nahi.
+          - 📝 No other changes — carry over from v6.3.34.
 
-          Pichle Updates bhi included:
-          - 🗂️ **Portal History Sync (GSTR-2B / E-Com TCS):** Har tax period ka 2B/TCS data Sheet me `Portal_History` tab me save hota hai — poori month-wise history har device par dikhti hai.
-          - ✅ **Doc Collected Overwrite Fix** + ⬇️ **GSTR-1 JSON Save Fix**
-          - 🚫 **`W ROV` Filter Button (Client Page):** Kisi bhi active filter (`Pending`, `Filed`, `PAID`, `Apne`, `Etsy`, `Regular`, `Due`, `Reference`, `Search`) ke saath **`🚫 W ROV`** click karte hi ROV Balance wale clients filter out ho jayenge!
-          - 📅 **Packed Monthly Auto-Untick Apps Script:** Latest `APPS_SCRIPT_AppSync.gs` app ke Copy Apps Script me packed hai.
+          Included from v6.3.34:
+          - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" hata diya**
+          - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
+          - 🚫 **`W ROV` Filter Button** + 📅 **Packed Monthly Auto-Untick Apps Script**
           EOF
           {
             echo '```'
@@ -135,5 +134,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.34 (History Quick-Jump Chips — Setup & Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.35 (Hotfix — Setup & Portable .exe)" \
             --notes-file notes_win.md

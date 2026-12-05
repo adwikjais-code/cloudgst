@@ -5,8 +5,12 @@ import Network
 /// so WKWebView gets a stable HTTP origin (persistent localStorage, PDF.js worker, standard CORS fetch).
 /// Cleanly pauses on app background and restarts on the exact same port (18472) on foreground
 /// so iPadOS background socket suspension never causes missing CSS / unstyled pages.
+/// IMPORTANT: once a port is bound, it is persisted in UserDefaults and reused on every
+/// future launch — falling back to a *different* port would change the WKWebView origin and
+/// make the previous localStorage (saved clients, sync URL, settings) invisible.
 final class LocalAssetServer {
     static let preferredPort: UInt16 = 18472
+    private static let storedPortKey = "CloudGST.LocalAssetServer.Port"
     private static let maxSamePortRetries = 6
 
     private let queue = DispatchQueue(label: "com.cloudgst.localserver", qos: .userInitiated)
@@ -25,6 +29,16 @@ final class LocalAssetServer {
 
     var baseURL: URL {
         URL(string: "http://127.0.0.1:\(port)/index.html")!
+    }
+
+    /// Port persisted from a previous successful bind (survives process relaunch, unlike hasEverBound).
+    private var storedPort: UInt16? {
+        let v = UserDefaults.standard.object(forKey: Self.storedPortKey) as? Int ?? 0
+        return (v > 0 && v <= 65535) ? UInt16(v) : nil
+    }
+
+    private func persistBoundPort(_ p: UInt16) {
+        UserDefaults.standard.set(Int(p), forKey: Self.storedPortKey)
     }
 
     func start(completion: @escaping (URL) -> Void) {
@@ -46,8 +60,12 @@ final class LocalAssetServer {
                 // Already restarting; completion will fire once ready.
                 return
             }
-            let target = self.hasEverBound ? self.port : Self.preferredPort
-            self.startOnPort(target, retriesLeft: Self.maxSamePortRetries, fallbackAllowed: !self.hasEverBound)
+            let stored = self.storedPort
+            let target = self.hasEverBound ? self.port : (stored ?? Self.preferredPort)
+            // Fallback to a different port sirf tab allowed jab pehle kabhi koi port bind nahi hua
+            // (fresh first-launch aur 18472 busy) — phir bhi jo port bind ho woh UserDefaults me persist hoga,
+            // taaki origin flip na ho; stored port hone par hamesha wahi port use hoga.
+            self.startOnPort(target, retriesLeft: Self.maxSamePortRetries, fallbackAllowed: self.hasEverBound ? false : (stored == nil))
         }
     }
 
@@ -105,8 +123,10 @@ final class LocalAssetServer {
                 guard let self = self, let active = newListener, self.listener === active else { return }
                 switch state {
                 case .ready:
-                    self.port = active.port?.rawValue ?? targetPort
+                    let bound = active.port?.rawValue ?? targetPort
+                    self.port = bound
                     self.hasEverBound = true
+                    self.persistBoundPort(bound)
                     self.isReady = true
                     self.isStarting = false
                     self.flushCompletions()
