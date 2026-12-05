@@ -2196,7 +2196,7 @@ function upsertPortalHistory_(ss, rec) {
       nCell.insertCheckboxes();
       nCell.setValue(docKnown ? rec.docCollected : false);
     }
-  } catch (he) { console.error('upsertPortalHistory_ failed for period ' + (rec && rec.period) + ': ' + he); }
+  } catch (he) { try { console.error('upsertPortalHistory_ failed for period ' + (rec && rec.period) + ': ' + he); } catch (_) {} }
 }
 
 function updatePortalHistoryDoc_(ss, category, client, gstin, period, docCollected) {
@@ -2222,7 +2222,7 @@ function updatePortalHistoryDoc_(ss, category, client, gstin, period, docCollect
         break;
       }
     }
-  } catch (hde) { console.error('updatePortalHistoryDoc_ failed for period ' + period + ': ' + hde); }
+  } catch (hde) { try { console.error('updatePortalHistoryDoc_ failed for period ' + period + ': ' + hde); } catch (_) {} }
 }
 
 function readPortalHistoryMap_(ss) {
@@ -2285,7 +2285,7 @@ function readPortalHistoryMap_(ss) {
         byName[nk][perKey] = obj;
       }
     }
-  } catch (rhe) { console.error('readPortalHistoryMap_ failed: ' + rhe); }
+  } catch (rhe) { try { console.error('readPortalHistoryMap_ failed: ' + rhe); } catch (_) {} }
   return { byGstin: byGstin, byName: byName };
 }
 
@@ -2686,7 +2686,7 @@ function handleSyncAction(ss, data) {
             var createdFile = folder.createFile(blob);
             driveLink = createdFile.getUrl();
           }
-        } catch (de) { console.error('GSTR-2B Drive file save failed for ' + (data.client || wantGstin) + ': ' + de); }
+        } catch (de) { try { console.error('GSTR-2B Drive file save failed for ' + (data.client || wantGstin) + ': ' + de); } catch (_) {} }
       } else {
         driveLink = existingDrive;
       }
@@ -2774,41 +2774,6 @@ function handleSyncAction(ss, data) {
       return { status: 'ok', row: dRow, docCollected: Boolean(data.docCollected) };
     } finally {
       try { dLock.releaseLock(); } catch (e5) {}
-    }
-  }
-
-  if (data.action === 'clearPortalDataForNewMonth') {
-    var cLock = LockService.getScriptLock();
-    try { cLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
-    try {
-      var clearedTabs = 0;
-      var keysToClear = [
-        'portalPeriod', 'portalNoticesCount', 'portalNotices',
-        'gstr2bIgst', 'gstr2bCgst', 'gstr2bSgst', 'gstr2bCess', 'gstr2bIneligible', 'gstr2bSuppliers',
-        'ecomGross', 'ecomNet', 'ecomTcs', 'ecomPlatforms', 'b2bSellersJson', 'ecoListJson',
-        'gstr2bDriveLink', 'portalUpdatedAt', 'docCollected', 'gstr2bStatus'
-      ];
-      ['PAID CLINTS', 'Apne'].forEach(function(tabName) {
-        var sh = ss.getSheetByName(tabName);
-        if (!sh || sh.getLastRow() < 2) return;
-        var cMap = getTabCols(sh);
-        var numRows = sh.getLastRow() - 1;
-        keysToClear.forEach(function(k) {
-          if (cMap[k] <= 0) return;
-          if (k === 'docCollected') {
-            var dRng = sh.getRange(2, cMap[k], numRows, 1);
-            dRng.insertCheckboxes();
-            dRng.setValue(false);
-          } else {
-            sh.getRange(2, cMap[k], numRows, 1).clearContent();
-          }
-        });
-        clearedTabs++;
-      });
-      SpreadsheetApp.flush();
-      return { status: 'ok', clearedTabs: clearedTabs };
-    } finally {
-      try { cLock.releaseLock(); } catch (e6) {}
     }
   }
 

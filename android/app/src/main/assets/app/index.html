@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#12265C" />
   <title>GST Client &amp; Filing Tracker</title>
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.33" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.3.33" />
-  <script src="vendor/pdf.min.js?v=6.3.33"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.34" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.3.34" />
+  <script src="vendor/pdf.min.js?v=6.3.34"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -2335,15 +2335,14 @@
         </div>
         <button id="gpBridgeRetryBtn" type="button" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition">🔄 Abhi check karein</button>
       </div>
-      <div id="gpNewMonthBanner" class="hidden bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div id="gpNewMonthBanner" class="hidden bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3 text-xs">
         <div class="flex items-center gap-2.5 text-amber-900">
           <span class="text-base">🗓️</span>
           <div>
             <div id="gpNewMonthTitle" class="font-bold">Naya Month Selected — GSTR-2B &amp; E-Com Data Blank Hai!</div>
-            <div class="text-[11px] text-amber-800/90">Ab is month ka fresh data fetch karein. Agar Sheet se bhi pichhle month ka data clear karna ho to button dabayein.</div>
+            <div class="text-[11px] text-amber-800/90">Ab is month ka fresh data fetch karein — pichhle months ka data 🕓 History chips se kabhi bhi wapas dekh sakte hain.</div>
           </div>
         </div>
-        <button id="gpClearSheetMonthBtn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition shadow-xs">🧹 Clear Old Month in Sheet</button>
       </div>
 
       <!-- Compact Fetched Progress Strip -->
@@ -2407,6 +2406,12 @@
           <div class="flex items-center justify-end gap-2">
             <button id="gpExpandAllBtn" type="button" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition">Expand All</button>
           </div>
+        </div>
+
+        <!-- Portal History: pichhle fetched periods par ek click me switch -->
+        <div id="gpHistoryRow" class="hidden items-center gap-2 overflow-x-auto pb-0.5 -mb-0.5">
+          <span class="shrink-0 text-[11px] font-semibold text-slate-500 whitespace-nowrap">🕓 History:</span>
+          <div id="gpHistoryChips" class="flex items-center gap-1.5"></div>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs text-slate-600">
@@ -5224,7 +5229,7 @@ function upsertPortalHistory_(ss, rec) {
       nCell.insertCheckboxes();
       nCell.setValue(docKnown ? rec.docCollected : false);
     }
-  } catch (he) { console.error('upsertPortalHistory_ failed for period ' + (rec &amp;&amp; rec.period) + ': ' + he); }
+  } catch (he) { try { console.error('upsertPortalHistory_ failed for period ' + (rec &amp;&amp; rec.period) + ': ' + he); } catch (_) {} }
 }
 
 function updatePortalHistoryDoc_(ss, category, client, gstin, period, docCollected) {
@@ -5250,7 +5255,7 @@ function updatePortalHistoryDoc_(ss, category, client, gstin, period, docCollect
         break;
       }
     }
-  } catch (hde) { console.error('updatePortalHistoryDoc_ failed for period ' + period + ': ' + hde); }
+  } catch (hde) { try { console.error('updatePortalHistoryDoc_ failed for period ' + period + ': ' + hde); } catch (_) {} }
 }
 
 function readPortalHistoryMap_(ss) {
@@ -5313,7 +5318,7 @@ function readPortalHistoryMap_(ss) {
         byName[nk][perKey] = obj;
       }
     }
-  } catch (rhe) { console.error('readPortalHistoryMap_ failed: ' + rhe); }
+  } catch (rhe) { try { console.error('readPortalHistoryMap_ failed: ' + rhe); } catch (_) {} }
   return { byGstin: byGstin, byName: byName };
 }
 
@@ -5714,7 +5719,7 @@ function handleSyncAction(ss, data) {
             var createdFile = folder.createFile(blob);
             driveLink = createdFile.getUrl();
           }
-        } catch (de) { console.error('GSTR-2B Drive file save failed for ' + (data.client || wantGstin) + ': ' + de); }
+        } catch (de) { try { console.error('GSTR-2B Drive file save failed for ' + (data.client || wantGstin) + ': ' + de); } catch (_) {} }
       } else {
         driveLink = existingDrive;
       }
@@ -5802,41 +5807,6 @@ function handleSyncAction(ss, data) {
       return { status: 'ok', row: dRow, docCollected: Boolean(data.docCollected) };
     } finally {
       try { dLock.releaseLock(); } catch (e5) {}
-    }
-  }
-
-  if (data.action === 'clearPortalDataForNewMonth') {
-    var cLock = LockService.getScriptLock();
-    try { cLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
-    try {
-      var clearedTabs = 0;
-      var keysToClear = [
-        'portalPeriod', 'portalNoticesCount', 'portalNotices',
-        'gstr2bIgst', 'gstr2bCgst', 'gstr2bSgst', 'gstr2bCess', 'gstr2bIneligible', 'gstr2bSuppliers',
-        'ecomGross', 'ecomNet', 'ecomTcs', 'ecomPlatforms', 'b2bSellersJson', 'ecoListJson',
-        'gstr2bDriveLink', 'portalUpdatedAt', 'docCollected', 'gstr2bStatus'
-      ];
-      ['PAID CLINTS', 'Apne'].forEach(function(tabName) {
-        var sh = ss.getSheetByName(tabName);
-        if (!sh || sh.getLastRow() &lt; 2) return;
-        var cMap = getTabCols(sh);
-        var numRows = sh.getLastRow() - 1;
-        keysToClear.forEach(function(k) {
-          if (cMap[k] &lt;= 0) return;
-          if (k === 'docCollected') {
-            var dRng = sh.getRange(2, cMap[k], numRows, 1);
-            dRng.insertCheckboxes();
-            dRng.setValue(false);
-          } else {
-            sh.getRange(2, cMap[k], numRows, 1).clearContent();
-          }
-        });
-        clearedTabs++;
-      });
-      SpreadsheetApp.flush();
-      return { status: 'ok', clearedTabs: clearedTabs };
-    } finally {
-      try { cLock.releaseLock(); } catch (e6) {}
     }
   }
 
@@ -7099,16 +7069,16 @@ function removeNoticeTrigger() {
   </div>
 
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/jna-pdf.js?v=6.3.33"></script>
-  <script src="js/initial-data.js?v=6.3.33"></script>
-  <script src="js/tracker-and-sync.js?v=6.3.33"></script>
-  <script src="js/etsy-parser.js?v=6.3.33"></script>
-  <script src="js/fee-module.js?v=6.3.33"></script>
-  <script src="js/wa-queue.js?v=6.3.33"></script>
-  <script src="js/json-generator.js?v=6.3.33"></script>
-  <script src="js/master-etsy.js?v=6.3.33"></script>
-  <script src="js/ui-helpers.js?v=6.3.33"></script>
-  <script src="js/gstr2b-parser.js?v=6.3.33"></script>
-  <script src="js/portal-module.js?v=6.3.33"></script>
+  <script src="js/jna-pdf.js?v=6.3.34"></script>
+  <script src="js/initial-data.js?v=6.3.34"></script>
+  <script src="js/tracker-and-sync.js?v=6.3.34"></script>
+  <script src="js/etsy-parser.js?v=6.3.34"></script>
+  <script src="js/fee-module.js?v=6.3.34"></script>
+  <script src="js/wa-queue.js?v=6.3.34"></script>
+  <script src="js/json-generator.js?v=6.3.34"></script>
+  <script src="js/master-etsy.js?v=6.3.34"></script>
+  <script src="js/ui-helpers.js?v=6.3.34"></script>
+  <script src="js/gstr2b-parser.js?v=6.3.34"></script>
+  <script src="js/portal-module.js?v=6.3.34"></script>
 </body>
 </html>
