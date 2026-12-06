@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import QuickLook
 
 /// Container modal controller for iPad / iPhone that allows toggling between a centered sheet
 /// and 100% edge-to-edge Full Screen WITHOUT reloading the WKWebView or losing the GST Portal session.
