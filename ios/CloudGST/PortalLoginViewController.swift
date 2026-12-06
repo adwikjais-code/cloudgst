@@ -1743,7 +1743,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-        previewURL as NSURL as QLPreviewItem
+        (previewURL! as NSURL) as QLPreviewItem
     }
 
     private func sanitizeFileName(_ name: String) -> String {
