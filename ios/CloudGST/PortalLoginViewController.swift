@@ -101,8 +101,8 @@ private final class PortalScriptWeakProxy: NSObject, WKScriptMessageHandler {
 }
 
 /// - Full Screen / Normal screen-size toggle button for iPad
-/// - In-app PDF / Challan / Ack / JSON / Blob download -> iOS Save to Files / Share sheet
-final class PortalLoginViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+/// - In-app PDF / Challan / Ack / JSON / Blob download -> iOS Quick Look "view mode" (v6.3.39)
+final class PortalLoginViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, QLPreviewControllerDataSource {
     private enum PortalAction: Equatable {
         case prepareGstr1
         case prepareGstr3b
@@ -234,6 +234,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private var activeDownloadDestinations: [ObjectIdentifier: URL] = [:]
     private var activeDownloadSources: [ObjectIdentifier: WKWebView] = [:]
     private var popupWebViews: [WKWebView] = []
+    private var previewURL: URL?
 
     override var keyCommands: [UIKeyCommand]? {
         let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(closeTapped))
@@ -1730,13 +1731,19 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     }
 
     private func presentDownloadedFile(_ url: URL) {
-        let av = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        if let pop = av.popoverPresentationController {
-            pop.sourceView = view
-            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.safeAreaInsets.top + 44, width: 1, height: 1)
-            pop.permittedArrowDirections = [.up]
-        }
-        present(av, animated: true)
+        // v6.3.39: Safari-style "view mode" — pehle seedha iOS Quick Look preview kholo
+        // (PDF/CSV/JSON/zip sab preview hote hain, upar share button bhi built-in hai).
+        previewURL = url
+        let ql = QLPreviewController()
+        ql.dataSource = self
+        ql.title = url.lastPathComponent
+        present(ql, animated: true)
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        previewURL as NSURL as QLPreviewItem
     }
 
     private func sanitizeFileName(_ name: String) -> String {

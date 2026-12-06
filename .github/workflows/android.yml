@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.38
+  RELEASE_TAG: android-v6.3.39
 
 jobs:
   build:
@@ -111,31 +111,31 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.38 — iOS GST Portal WAF Fix + E-Com/TCS History Fix)
+          ## CloudGST Android APK (v6.3.39 — iOS Download View-Mode Fix + Portal WAF + E-Com History)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.38.apk** download karein.
+          1. Neeche **CloudGST-v6.3.39.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.38 Update:
-          - 🛡️ **No functional change on Android** — v6.3.38 mainly **iOS/iPadOS GST Portal WAF hotfix** hai (fake desktop Safari User-Agent remove karke natural WebView UA). Android me waisa issue kabhi nahi tha (wahan natural WebView UA hi use hota hai) — isliye Android APK me koi naya fix nahi, bas version bump + notes.
-          - 🛍️ **E-Com/TCS Month-wise FIX (carry over from v6.3.37):** Portal ke TCS rows ab requested "Tax Period" se filter hote hain — har month ka apna actual E-Com/TCS save hoga. Purani identical entries khud theek NAHI hongi — ek baar **Re-Fetch** karein.
-          - 📝 No other changes — carry over from v6.3.37.
+          Naya v6.3.39 Update:
+          - 📄 **No functional change on Android** — v6.3.39 mainly **iOS/iPadOS download "View mode" fix** hai (GST portal se PDF/CSV/JSON download karne par ab Safari jaisi Quick Look preview khulti hai). Android APK me waisa issue nahi tha; bas version bump + notes.
+          - 🛍️ **E-Com/TCS Month-wise FIX (carry over from v6.3.37):** Requested month ke TCS rows hi save honge. Purani identical E-Com entries khud theek NAHI hongi — ek baar **Re-Fetch** karein.
+          - 📝 No other changes — carry over from v6.3.38.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.38.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_38.zip" app)
-          ls -lh "CloudGST-v6.3.38.apk" "CloudGST_web_v6_3_38.zip"
+          cp CloudGST.apk CloudGST-v6.3.39.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_39.zip" app)
+          ls -lh "CloudGST-v6.3.39.apk" "CloudGST_web_v6_3_39.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.38.apk" "CloudGST.apk" "CloudGST_web_v6_3_38.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.39.apk" "CloudGST.apk" "CloudGST_web_v6_3_39.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.38 (iOS Portal WAF Hotfix + E-Com History Fix)" \
+            --title "CloudGST Android v6.3.39 (iOS Download View-Mode Fix + E-Com History)" \
             --notes-file notes.md
