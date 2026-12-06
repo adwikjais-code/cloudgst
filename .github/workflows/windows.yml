@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.39
+  RELEASE_TAG: windows-v6.3.40
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.39 — iOS Download View-Mode Fix + Portal WAF + E-Com History)
+          ## CloudGST Windows PC App (v6.3.40 — Portal Back / Forward Buttons)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,10 +113,9 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naye Features (v6.3.39):
-          - 📄 **No functional change on Windows** — v6.3.39 mainly **iOS/iPadOS download "View mode" fix** hai. Windows desktop app par koi naya change nahi; bas version bump + notes.
-          - 🛍️ **E-Com/TCS Month-wise FIX (carry over from v6.3.37):** Requested month ke TCS rows hi save honge. Purani identical entries re-fetch karein.
-          - 📝 No other changes — carry over from v6.3.38.
+          ### Naye Features (v6.3.40):
+          - ⬅️➡️ **PORTAL BACK / FORWARD BUTTONS (NEW):** Portal window ke top-right bar me browser jaise ◀ aur ▶ buttons aa gaye — ◀ pichhle page pe, ▶ aage wala page. History ke hisaab se buttons fade hote hain. **Alt + Left** / **Alt + Right** shortcuts bhi kaam karte hain.
+          - 📄 **DOWNLOAD "VIEW MODE" (carry over from v6.3.39, iOS/iPadOS) + Portal WAF fix (carry over from v6.3.38) + E-Com/TCS Month-wise FIX (carry over from v6.3.37)** — sab isme included hain.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" hata diya**
@@ -135,5 +134,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.39 (iOS Download View-Mode Fix — Setup & Portable .exe)" \
+            --title "CloudGST Windows PC v6.3.40 (Portal Back / Forward Buttons)" \
             --notes-file notes_win.md

@@ -258,12 +258,19 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
   const injectTopBar = () => {
     if (win.isDestroyed()) return;
     const prevLbl = prevMonth.shortMonthYear.replace(/'/g, "");
+    let canBack = false, canFwd = false;
+    try { canBack = !!win.webContents.canGoBack(); } catch (_) {}
+    try { canFwd = !!win.webContents.canGoForward(); } catch (_) {}
+    const navBackStyle = `background:#334155;color:#fff;border:none;border-radius:6px;padding:5px 9px;font-weight:700;cursor:pointer;font-size:13px;opacity:${canBack ? 1 : 0.35};`;
+    const navFwdStyle = `background:#334155;color:#fff;border:none;border-radius:6px;padding:5px 9px;font-weight:700;cursor:pointer;font-size:13px;opacity:${canFwd ? 1 : 0.35};`;
     const barJs = `(function(){try{
       if(document.getElementById('__cgPortalTopBar'))return;
       var bar=document.createElement('div');
       bar.id='__cgPortalTopBar';
       bar.style.cssText='position:fixed;top:8px;right:14px;z-index:2147483647;display:flex;gap:6px;align-items:center;background:#12265C;color:#fff;padding:6px 10px;border-radius:10px;box-shadow:0 4px 16px rgba(18,38,92,.40);font-family:system-ui,sans-serif;font-size:12px;';
-      bar.innerHTML='<span style="opacity:.85;font-weight:600;margin-right:4px;">CloudGST • ${period.displayLabel.replace(/'/g, "")}</span>'
+      bar.innerHTML='<button id="__cgNavBack" title="Back" style="${navBackStyle}">◀</button>'
+        +'<button id="__cgNavFwd" title="Forward" style="${navFwdStyle}">▶</button>'
+        +'<span style="opacity:.85;font-weight:600;margin-right:4px;">CloudGST • ${period.displayLabel.replace(/'/g, "")}</span>'
         +'<button id="__cgBtnG1" style="background:#16a34a;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-1 (${period.monTitle})</button>'
         +'<button id="__cgBtnG3" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-3B (${period.monTitle})</button>'
         +'<div style="position:relative;display:inline-block;">'
@@ -282,6 +289,8 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
       document.getElementById('__cgDlG1').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_GSTR1';};
       document.getElementById('__cgDlG3').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_GSTR3B';};
       document.getElementById('__cgDlCert').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_CERT';};
+      document.getElementById('__cgNavBack').onclick=function(){window.__cgPortalCmd='NAV_BACK';};
+      document.getElementById('__cgNavFwd').onclick=function(){window.__cgPortalCmd='NAV_FORWARD';};
       document.addEventListener('click',function(){if(menu)menu.style.display='none';});
     }catch(_){}})()`;
     win.webContents.executeJavaScript(barJs, true).catch(() => {});
@@ -371,11 +380,23 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     prepTimer = setTimeout(step, 350);
   };
 
+  // Reflect main-process history state onto the injected ◀ / ▶ buttons
+  const refreshNavLight = () => {
+    if (win.isDestroyed()) return;
+    let canBack = false, canFwd = false;
+    try { canBack = !!win.webContents.canGoBack(); } catch (_) {}
+    try { canFwd = !!win.webContents.canGoForward(); } catch (_) {}
+    const js = `(function(){var b=document.getElementById('__cgNavBack'),f=document.getElementById('__cgNavFwd');if(b)b.style.opacity=${canBack ? 1 : 0.35};if(f)f.style.opacity=${canFwd ? 1 : 0.35};})()`;
+    win.webContents.executeJavaScript(js, true).catch(() => {});
+  };
+
   // Poll floating button commands cleanly without preload IPC
   const cmdPoller = setInterval(() => {
     if (win.isDestroyed()) { clearInterval(cmdPoller); return; }
     win.webContents.executeJavaScript(`(function(){var c=window.__cgPortalCmd||'';if(c)window.__cgPortalCmd='';return c;})()`, true)
       .then((cmd) => {
+        if (cmd === "NAV_BACK") { try { win.webContents.goBack(); } catch (_) {} refreshNavLight(); return; }
+        if (cmd === "NAV_FORWARD") { try { win.webContents.goForward(); } catch (_) {} refreshNavLight(); return; }
         if (cmd === "GSTR-1" || cmd === "GSTR-3B" || cmd === "DL_GSTR1" || cmd === "DL_GSTR3B" || cmd === "DL_CERT") {
           startPrepare(cmd);
         }
@@ -421,6 +442,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
 
   win.webContents.on("did-finish-load", () => {
     if (win.isDestroyed()) return;
+    refreshNavLight();
     const u = String(win.webContents.getURL() || "").toLowerCase();
     injectTopBar();
     if (u.includes("/login") && !didFill) {
@@ -429,14 +451,27 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     }
   });
 
+  win.webContents.on("did-navigate", () => {
+    if (win.isDestroyed()) return;
+    refreshNavLight();
+    injectTopBar();
+  });
+
   win.webContents.on("did-navigate-in-page", () => {
     if (win.isDestroyed()) return;
+    refreshNavLight();
     injectTopBar();
   });
 
   win.webContents.on("before-input-event", (_ev, input) => {
+    if (win.isDestroyed()) return;
+    if (input.type === "keyDown" && input.alt && (input.key === "ArrowLeft" || input.key === "ArrowRight")) {
+      try { if (input.key === "ArrowLeft") win.webContents.goBack(); else win.webContents.goForward(); } catch (_) {}
+      refreshNavLight();
+      return;
+    }
     if (input.type === "keyDown" && input.key === "Escape") {
-      if (!win.isDestroyed()) win.close();
+      win.close();
     }
   });
 
