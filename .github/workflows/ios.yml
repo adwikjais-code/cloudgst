@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.39
+  RELEASE_TAG: ios-v6.3.40
 
 jobs:
   build:
@@ -122,18 +122,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.39 — iOS Download View-Mode Fix + Portal WAF + E-Com History)
+          ## CloudGST iPad / iPhone IPA (v6.3.40 — Portal Back / Forward Buttons)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naye Features & Fixes (v6.3.39):
-          - 📄 **DOWNLOAD "VIEW MODE" FIX (MAIN):** Portal me login karke certificate/return PDF/JSON download karne par ab **Quick Look preview** khulta hai (Safari jaisa view mode) — PDF/CSV/JSON/zip sab isi me dikhta hai, upar share/Save-to-Files button built-in hai. Pehle file silently temp folder me save hoti thi aur direct share sheet khul jata tha.
-          - 🛡️ **GST PORTAL WAF FIX (carry over from v6.3.38):** 'The requested URL was rejected… Your support ID' error fix — WebView natural Safari-matching UA bhejti hai (fake macOS Safari UA hata diya).
+          ### Naye Features & Fixes (v6.3.40):
+          - ⬅️➡️ **PORTAL BACK / FORWARD BUTTONS (NEW):** Portal window ke top-left me browser jaise ◀ aur ▶ buttons aa gaye — ◀ pichhle page pe, ▶ aage wala page. Buttons history ke hisaab se auto enable/disable hote hain (WKWebView history KVO). iPad par **⌘ + ←** / **⌘ + →** keyboard shortcuts bhi kaam karte hain.
+          - 📄 **DOWNLOAD "VIEW MODE" (carry over from v6.3.39):** Portal me download karne par Quick Look preview khulta hai (Safari jaisa view mode) — PDF/CSV/JSON/zip built-in preview + share button.
+          - 🛡️ **GST PORTAL WAF FIX (carry over from v6.3.38):** 'The requested URL was rejected…' error fix — WebView natural Safari-matching UA bhejti hai.
           - 🛍️ **E-Com/TCS Month-wise FIX (carry over from v6.3.37):** Requested month ke TCS rows hi save honge. Purani identical entries re-fetch karein.
-          - 📝 No other changes — carry over from v6.3.38.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
@@ -146,5 +146,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.39 (Download View-Mode Fix + Portal WAF Fix)" \
+            --title "CloudGST iPad / iPhone v6.3.40 (Portal Back / Forward Buttons)" \
             --notes-file notes_ios.md

@@ -236,11 +236,17 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     private var activeDownloadSources: [ObjectIdentifier: WKWebView] = [:]
     private var popupWebViews: [WKWebView] = []
     private var previewURL: URL?
+    private var backBarItem: UIBarButtonItem?
+    private var fwdBarItem: UIBarButtonItem?
+    private var canGoBackObs: NSKeyValueObservation?
+    private var canGoForwardObs: NSKeyValueObservation?
 
     override var keyCommands: [UIKeyCommand]? {
         let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(closeTapped))
+        let back = UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: .command, action: #selector(goBackTapped))
+        let fwd = UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: .command, action: #selector(goForwardTapped))
         if #available(iOS 15.0, *) { esc.wantsPriorityOverSystemBehavior = true }
-        return [esc]
+        return [esc, back, fwd]
     }
 
     init(username: String, password: String, gstin: String, fp: String, periodLabel: String) {
@@ -255,6 +261,8 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
+        canGoBackObs?.invalidate()
+        canGoForwardObs?.invalidate()
         prepWork?.cancel()
         otpWatchWork?.cancel()
         if let obs = otpArrivedObserver { NotificationCenter.default.removeObserver(obs) }
@@ -284,6 +292,15 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         otpBarBtn = otpBtn
         refreshOtpBarButtonStyle()
 
+        let backItem = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: self, action: #selector(goBackTapped))
+        backItem.accessibilityLabel = "Back"
+        backItem.isEnabled = false
+        let fwdItem = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), style: .plain, target: self, action: #selector(goForwardTapped))
+        fwdItem.accessibilityLabel = "Forward"
+        fwdItem.isEnabled = false
+        backBarItem = backItem
+        fwdBarItem = fwdItem
+
         if UIDevice.current.userInterfaceIdiom == .pad {
             let fsBtn = makePillButton(
                 title: "⛶ Full",
@@ -293,12 +310,14 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
             fullScreenBtn = fsBtn
             refreshFullScreenButtonTitle()
             navigationItem.leftBarButtonItems = [
+                backItem,
+                fwdItem,
                 closeItem,
                 UIBarButtonItem(customView: fsBtn),
                 UIBarButtonItem(customView: otpBtn)
             ]
         } else {
-            navigationItem.leftBarButtonItems = [closeItem, UIBarButtonItem(customView: otpBtn)]
+            navigationItem.leftBarButtonItems = [backItem, fwdItem, closeItem, UIBarButtonItem(customView: otpBtn)]
         }
 
         let isPhone = (UIDevice.current.userInterfaceIdiom == .phone)
@@ -465,6 +484,15 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // Browser-style back/forward button enable-state driven by WKWebView history (KVO)
+        canGoBackObs = webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] wv, _ in
+            let enabled = wv.canGoBack
+            DispatchQueue.main.async { self?.backBarItem?.isEnabled = enabled }
+        }
+        canGoForwardObs = webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] wv, _ in
+            let enabled = wv.canGoForward
+            DispatchQueue.main.async { self?.fwdBarItem?.isEnabled = enabled }
+        }
         // NO customUserAgent — v6.3.38: GST portal WAF (30-11-2026 update) rejects a fake macOS-Safari UA
         // coming from an iPad/iPhone WKWebView. Default (natural) UA matches Safari and is accepted.
         view.addSubview(webView)
@@ -597,6 +625,14 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         } else {
             dismiss(animated: true)
         }
+    }
+
+    @objc private func goBackTapped() {
+        if webView?.canGoBack == true { webView?.goBack() }
+    }
+
+    @objc private func goForwardTapped() {
+        if webView?.canGoForward == true { webView?.goForward() }
     }
 
     @objc private func fullScreenTapped() {

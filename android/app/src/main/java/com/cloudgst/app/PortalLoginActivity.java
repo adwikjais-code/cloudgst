@@ -111,6 +111,8 @@ public class PortalLoginActivity extends Activity {
     // Built-in Turbo GST OTP Auto-Fill UI & State
     private static final int REQ_PORTAL_NOTIF = 4112;
     private Button otpBarBtn;
+    private Button backBtn;
+    private Button fwdBtn;
     private LinearLayout otpBannerBox;
     private TextView otpBannerText;
     private Button otpFillBtn;
@@ -143,6 +145,25 @@ public class PortalLoginActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(8), dp(8), dp(6), dp(8));
         bar.setBackgroundColor(Color.parseColor("#12265C"));
+
+        // ---- browser-style back / forward navigation ----
+        backBtn = makeBarBtn("◀", "#ffffff", "#334155");
+        backBtn.setTextSize(13f);
+        backBtn.setContentDescription("Back");
+        backBtn.setOnClickListener(v -> { if (web != null && web.canGoBack()) { web.goBack(); updateNavButtons(); } });
+        LinearLayout.LayoutParams lpb = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        lpb.rightMargin = dp(2);
+        bar.addView(backBtn, lpb);
+
+        fwdBtn = makeBarBtn("▶", "#ffffff", "#334155");
+        fwdBtn.setTextSize(13f);
+        fwdBtn.setContentDescription("Forward");
+        fwdBtn.setOnClickListener(v -> { if (web != null && web.canGoForward()) { web.goForward(); updateNavButtons(); } });
+        LinearLayout.LayoutParams lpf = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        lpf.rightMargin = dp(6);
+        bar.addView(fwdBtn, lpf);
 
         TextView title = new TextView(this);
         title.setText("Portal • " + targetMonTitle);
@@ -222,6 +243,7 @@ public class PortalLoginActivity extends Activity {
         root.addView(web, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
+        updateNavButtons();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -250,11 +272,13 @@ public class PortalLoginActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 pageLoading = true;
                 pageLoadStartedMs = System.currentTimeMillis();
+                updateNavButtons();
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 pageLoading = false;
+                updateNavButtons();
                 injectBlobHook(view);
                 injectOtpDetectorHook(view);
                 String u = url == null ? "" : url.toLowerCase(Locale.US);
@@ -737,6 +761,19 @@ public class PortalLoginActivity extends Activity {
         prevMonShort = prevMonFull.substring(0, 3);
         prevMonTitle = pName.substring(0, 3);
         prevMonthYear = prevMonTitle + " " + py;
+    }
+
+    private void updateNavButtons() {
+        boolean canBack = web != null && web.canGoBack();
+        boolean canFwd = web != null && web.canGoForward();
+        if (backBtn != null) {
+            backBtn.setEnabled(canBack);
+            backBtn.setAlpha(canBack ? 1f : 0.35f);
+        }
+        if (fwdBtn != null) {
+            fwdBtn.setEnabled(canFwd);
+            fwdBtn.setAlpha(canFwd ? 1f : 0.35f);
+        }
     }
 
     private Button makeBarBtn(String text, String fgHex, String bgHex) {
