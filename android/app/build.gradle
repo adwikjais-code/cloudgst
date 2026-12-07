@@ -12,8 +12,8 @@ android {
         applicationId 'com.cloudgst.app'
         minSdk 24
         targetSdk 34
-        versionCode 131
-        versionName '6.3.43'
+        versionCode 132
+        versionName '6.3.44'
     }
 
     signingConfigs {
@@ -64,6 +64,7 @@ dependencies {
     implementation 'androidx.core:core:1.13.1'
     // Android 7 (API 24) se hi fingerprint / device-PIN lock
     implementation 'androidx.biometric:biometric:1.1.0'
-    // New Reg PAN/Aadhaar scanner — fully on-device text recognition (bundled model, no network)
+    // New Reg PAN/Aadhaar scanner — fully on-device (bundled models, no network)
     implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:barcode-scanning:17.2.0'
 }

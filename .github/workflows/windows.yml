@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.43
+  RELEASE_TAG: windows-v6.3.44
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.43 — New GST Reg PAN/Aadhaar Scanner)
+          ## CloudGST Windows PC App (v6.3.44 — New GST Reg PAN/Aadhaar Scanner)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,7 +113,8 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naye Features (v6.3.43):
+          ### Naye Features (v6.3.44):
+          - 🔧 **Scan fix (v6.3.44):** Document upload/scan karne par ab image page me load hi nahi hoti — file bytes seedha device ke native scanner (QR + OCR) ko jate hain. Pehle portal ke security rules (CSP) ki wajah se image block ho jati thi, isliye values nahi aati thi — **ab ye theek hai**. QR: Android (ML Kit) • iOS (Vision) • Windows (jsQR + tesseract.js) — sab on-device. Clear, seedhi, poori card-photo lein.
           - 🆕 **New GST Registration — PAN/Aadhaar Scanner:** Registration window me upar-right **🪪 PAN/Aadhaar Scan** panel. **PAN card scan/upload** karne par — **Naam, Pita ka naam (first/middle/last alag), PAN number, DOB** auto-detect; **Aadhaar scan/upload** karne par — **Gender, Address, Aadhaar number, DOB, PIN** auto-detect. GST form me jis field me cursor rakhein, us row ke **⤵** button se value seedha bhar jayegi. **Sab processing on-device** — image kabhi kisi server pe upload nahi hoti, sirf extracted text device pe save hota hai (🗑️ **Clear Data** se har time mitaya ja sakta hai). QR (secure QR) se bhi seedha data mil jata hai. Verify karke hi bharayein — kisi bhi field ko haath se edit bhi kar sakte hain.
           - 🆕 **NEW GST REG AUTO-FILL (NEW):** In-app registration window khulte hi — **"I am a" = Taxpayer**, **State/UT = Uttar Pradesh**, **Email = pre-filled**. Clear karke apni values bhi bhar sakte hain; script overwrite nahi karti. Koi login nahi chahiye.
           - 🆕 **Carry over:** v6.3.41 New GST Reg tab, v6.3.40 portal back/forward buttons (Alt + ← / Alt + →), v6.3.39 iOS download view-mode, v6.3.38 WAF fix, v6.3.37 E-Com/TCS month-wise FIX — sab isme included hain.
@@ -135,5 +136,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.43 (New GST Reg PAN/Aadhaar Scanner)" \
+            --title "CloudGST Windows PC v6.3.44 (New GST Reg PAN/Aadhaar Scanner)" \
             --notes-file notes_win.md

@@ -421,31 +421,48 @@ function registerIpc() {
     } catch (_) {}
   });
 
-  ipcMain.on("cg:regScanOcr", async (_ev, arg) => {
+  ipcMain.on("cg:regScanProcess", async (_ev, arg) => {
     const kind = String((arg && arg.kind) || "pan");
     const b64 = String((arg && arg.b64) || "");
-    const deliver = (text) => {
+    const deliver = (payload) => {
       const target = regWinRef && !regWinRef.isDestroyed() ? regWinRef : null;
       if (!target) return;
       target.webContents.executeJavaScript(
-        `window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(${JSON.stringify(kind)},${JSON.stringify(text)})`,
+        `window.__cgRegScanProcessed && window.__cgRegScanProcessed(${JSON.stringify(kind)},${JSON.stringify(JSON.stringify(payload))})`,
         true
       ).catch(() => {});
     };
     try {
-      const { createWorker } = require("tesseract.js");
-      const langPath = path.join(__dirname, "node_modules", "@tesseract.js-data", "eng", "4.0.0");
-      const cachePath = path.join(app.getPath("userData"), "tess-cache");
-      const worker = await createWorker("eng", 1, { langPath, gzip: true, cachePath });
+      const buf = Buffer.from(b64, "base64");
+      // Step 1: QR decode (on-device, pure JS — jpeg-js + jsQR)
       try {
-        const { data } = await worker.recognize(Buffer.from(b64, "base64"));
-        const text = data && data.text ? String(data.text) : "";
-        deliver(text.trim() ? text : "ERROR");
-      } finally {
-        try { await worker.terminate(); } catch (_) {}
+        const jpeg = require("jpeg-js");
+        const jsQR = require("jsqr");
+        const raw = jpeg.decode(buf, { maxMemoryUsageInMB: 512, formatAsRGBA: true });
+        const code = jsQR(new Uint8ClampedArray(raw.data), raw.width, raw.height, { inversionAttempts: "attemptBoth" });
+        if (code && code.data) {
+          deliver({ qr: String(code.data) });
+          return;
+        }
+      } catch (_) { /* QR nahi mila ya decode fail — OCR try karo */ }
+      // Step 2: OCR (on-device tesseract.js)
+      try {
+        const { createWorker } = require("tesseract.js");
+        const langPath = path.join(__dirname, "node_modules", "@tesseract.js-data", "eng", "4.0.0");
+        const cachePath = path.join(app.getPath("userData"), "tess-cache");
+        const worker = await createWorker("eng", 1, { langPath, gzip: true, cachePath });
+        try {
+          const { data } = await worker.recognize(buf);
+          const text = data && data.text ? String(data.text) : "";
+          deliver({ text: text.trim() ? text : "ERROR" });
+        } finally {
+          try { await worker.terminate(); } catch (_) {}
+        }
+      } catch (_) {
+        deliver({ text: "ERROR" });
       }
     } catch (_) {
-      deliver("ERROR");
+      deliver({ text: "ERROR" });
     }
   });
 

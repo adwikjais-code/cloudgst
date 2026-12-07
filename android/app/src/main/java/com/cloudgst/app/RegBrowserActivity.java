@@ -108,8 +108,8 @@ public class RegBrowserActivity extends Activity {
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, true);
 
-        // PAN/Aadhaar scanner bridge — data sirf device pe (SharedPreferences), OCR on-device (ML Kit)
-        web.addJavascriptInterface(new RegScanBridge(), "CloudGSTNative");
+    // New Reg PAN/Aadhaar scanner bridge — data sirf device pe (SharedPreferences), scan/OCR on-device (ML Kit)
+    web.addJavascriptInterface(new RegScanBridge(), "CloudGSTNative");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -322,33 +322,70 @@ public class RegBrowserActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void regScanOcr(final String kind, final String base64Jpeg) {
+        public void regScanProcess(final String kind, final String base64Jpeg) {
             final String k = String.valueOf(kind == null ? "" : kind);
             try {
                 byte[] bytes = Base64.decode(base64Jpeg == null ? "" : base64Jpeg, Base64.DEFAULT);
                 final android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                 if (bmp == null) {
-                    deliverOcrText(k, "ERROR");
+                    deliverProcess(k, null, "ERROR");
                     return;
                 }
-                InputImage image = InputImage.fromBitmap(bmp, 0);
-                TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-                recognizer.process(image)
-                        .addOnSuccessListener(text ->
-                                deliverOcrText(k, text == null || text.getText() == null ? "" : text.getText()))
-                        .addOnFailureListener(e -> deliverOcrText(k, "ERROR"));
+                final InputImage image = InputImage.fromBitmap(bmp, 0);
+                try {
+                    com.google.mlkit.vision.barcode.BarcodeScanner scanner = com.google.mlkit.vision.barcode.BarcodeScanning.getClient(
+                            new com.google.mlkit.vision.barcode.BarcodeScannerOptions.Builder()
+                                    .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE)
+                                    .build());
+                    scanner.process(image)
+                            .addOnSuccessListener(barcodes -> {
+                                String qr = null;
+                                if (barcodes != null) {
+                                    for (com.google.mlkit.vision.barcode.common.Barcode b : barcodes) {
+                                        String raw = b.getRawValue();
+                                        if (raw != null && !raw.isEmpty()) { qr = raw; break; }
+                                    }
+                                }
+                                if (qr != null) {
+                                    deliverProcess(k, qr, null);
+                                } else {
+                                    runTextOcr(k, image);
+                                }
+                            })
+                            .addOnFailureListener(e -> runTextOcr(k, image));
+                } catch (Throwable t) {
+                    runTextOcr(k, image);
+                }
             } catch (Throwable t) {
-                deliverOcrText(k, "ERROR");
+                deliverProcess(k, null, "ERROR");
             }
         }
 
-        private void deliverOcrText(final String kind, final String text) {
+        private void runTextOcr(final String k, final InputImage image) {
+            try {
+                TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                recognizer.process(image)
+                        .addOnSuccessListener(text ->
+                                deliverProcess(k, null, text == null || text.getText() == null || text.getText().trim().isEmpty() ? "ERROR" : text.getText()))
+                        .addOnFailureListener(e -> deliverProcess(k, null, "ERROR"));
+            } catch (Throwable t) {
+                deliverProcess(k, null, "ERROR");
+            }
+        }
+
+        private void deliverProcess(final String kind, final String qr, final String text) {
+            final JSONObject obj = new JSONObject();
+            try {
+                if (qr != null) obj.put("qr", qr);
+                if (text != null) obj.put("text", text);
+            } catch (Throwable ignored) { }
+            final String jsonString = obj.toString();
             final String jk = JSONObject.quote(String.valueOf(kind));
-            final String jt = JSONObject.quote(String.valueOf(text));
+            final String jt = JSONObject.quote(jsonString);
             runOnUiThread(() -> {
                 if (web != null) {
                     web.evaluateJavascript(
-                            "window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + jk + "," + jt + ")",
+                            "window.__cgRegScanProcessed && window.__cgRegScanProcessed(" + jk + "," + jt + ")",
                             null);
                 }
             });

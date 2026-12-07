@@ -7,5 +7,5 @@ contextBridge.exposeInMainWorld("CloudGSTNative", {
   regScanSave: (json) => { try { ipcRenderer.send("cg:regScanStore", { action: "save", json: String(json || "") }); } catch (e) {} },
   regScanLoad: () => { try { ipcRenderer.send("cg:regScanStore", { action: "load" }); } catch (e) {} },
   regScanClear: () => { try { ipcRenderer.send("cg:regScanStore", { action: "clear" }); } catch (e) {} },
-  regScanOcr: (kind, b64) => { try { ipcRenderer.send("cg:regScanOcr", { kind: String(kind || ""), b64: String(b64 || "") }); } catch (e) {} }
+  regScanProcess: (kind, b64) => { try { ipcRenderer.send("cg:regScanProcess", { kind: String(kind || ""), b64: String(b64 || "") }); } catch (e) {} }
 });
