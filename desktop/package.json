@@ -1,8 +1,8 @@
 {
   "name": "cloudgst-desktop",
   "productName": "CloudGST",
-  "version": "6.3.42",
-  "description": "CloudGST Windows Desktop App — 5-Tab Parallel GST Portal Fetch, GSTR-1 Upload, Fee Tracker & Etsy Parser",
+  "version": "6.3.43",
+  "description": "CloudGST Windows Desktop App \u2014 5-Tab Parallel GST Portal Fetch, GSTR-1 Upload, Fee Tracker & Etsy Parser",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -23,6 +23,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "preload-reg.js",
       "phone-login.js",
       "phone-fetch.js",
       "portal-window.js",
@@ -35,7 +36,10 @@
     "asarUnpack": [
       "app/**/*",
       "icon.ico",
-      "icon.png"
+      "icon.png",
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/@tesseract.js-data/**"
     ],
     "win": {
       "icon": "icon.ico",
@@ -66,5 +70,9 @@
     "portable": {
       "artifactName": "CloudGST-Portable.exe"
     }
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "tesseract.js": "7.0.0"
   }
 }

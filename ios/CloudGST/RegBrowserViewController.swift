@@ -1,14 +1,17 @@
 import UIKit
 import WebKit
+import Vision
 
 /// Lightweight in-app browser for reg.gst.gov.in (naya GST registration).
 /// KHUD-KI DEFAULTS: "I am a" -> Taxpayer, State -> Uttar Pradesh, Email -> pre-filled
 /// (user chahe to clear karke apni values bhar sakta hai — script sirf khali fields
 /// hi bharati hai, dobara overwrite nahi karti).
 /// Koi login nahi chahiye; gst.gov.in host hi allow hai andar, baaki links system browser me.
-final class RegBrowserViewController: UIViewController, WKNavigationDelegate {
+/// PAN/Aadhaar scanner: data sirf device pe (UserDefaults), OCR iOS Vision se on-device.
+final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
 
     static let regURL = URL(string: "https://reg.gst.gov.in/registration/")!
+    private static let scanStoreKey = "cgRegScanData"
 
     private let topBar = UIView()
     private let webView: WKWebView
@@ -23,10 +26,38 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate {
                 WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
             )
         }
+        if let jsqr = Self.loadAppAsset("jsQR", subdirectory: "app/vendor") {
+            cfg.userContentController.addUserScript(
+                WKUserScript(source: jsqr, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+            )
+        }
+        if let scan = Self.loadAppAsset("reg-scan", subdirectory: "app/js") {
+            cfg.userContentController.addUserScript(
+                WKUserScript(source: scan, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+            )
+        }
+        // CloudGSTNative shim — page context me window.CloudGSTNative.* bridge (iOS nonPersistent store ke saath bhi kaam karta hai)
+        let shim = """
+        (function(){
+          if (window.CloudGSTNative) return;
+          window.CloudGSTNative = {
+            toast: function (m) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'toast', message: String(m || '') }); } catch (e) {} },
+            regScanSave: function (json) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'save', json: String(json || '') }); } catch (e) {} },
+            regScanLoad: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'load' }); } catch (e) {} },
+            regScanClear: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'clear' }); } catch (e) {} },
+            regScanOcr: function (kind, b64) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'ocr', kind: String(kind || ''), b64: String(b64 || '') }); } catch (e) {} }
+          };
+        })();
+        """
+        cfg.userContentController.addUserScript(
+            WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.allowsBackForwardNavigationGestures = true
         super.init(nibName: nil, bundle: nil)
+        // self super.init ke baad hi available hai — bridge handler yahin register karo
+        webView.configuration.userContentController.add(self, name: "regScanBridge")
         modalPresentationStyle = .fullScreen
         webView.navigationDelegate = self
     }
@@ -35,6 +66,13 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate {
 
     private static func loadAutofillJS() -> String? {
         guard let path = Bundle.main.path(forResource: "reg-autofill", ofType: "js", inDirectory: "app/js"),
+              let js = try? String(contentsOfFile: path, encoding: .utf8),
+              !js.isEmpty else { return nil }
+        return js
+    }
+
+    private static func loadAppAsset(_ name: String, subdirectory: String) -> String? {
+        guard let path = Bundle.main.path(forResource: name, ofType: "js", inDirectory: subdirectory),
               let js = try? String(contentsOfFile: path, encoding: .utf8),
               !js.isEmpty else { return nil }
         return js
@@ -98,6 +136,8 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate {
     }
 
     @objc private func closeTapped() {
+        // handler -> controller -> self cycle break karke dismiss
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "regScanBridge")
         dismiss(animated: true)
     }
 
@@ -129,6 +169,94 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate {
         // SPA step changes par bhi inject (script idempotent hai)
         if let js = Self.loadAutofillJS() {
             webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+        if let jsqr = Self.loadAppAsset("jsQR", subdirectory: "app/vendor") {
+            webView.evaluateJavaScript(jsqr, completionHandler: nil)
+        }
+        if let scan = Self.loadAppAsset("reg-scan", subdirectory: "app/js") {
+            webView.evaluateJavaScript(scan, completionHandler: nil)
+        }
+    }
+
+    // MARK: - WKScriptMessageHandler (PAN/Aadhaar scanner bridge)
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "regScanBridge", let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
+        switch action {
+        case "toast":
+            let text = (body["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { showToast(text) }
+        case "save":
+            UserDefaults.standard.set((body["json"] as? String ?? ""), forKey: Self.scanStoreKey)
+        case "clear":
+            UserDefaults.standard.removeObject(forKey: Self.scanStoreKey)
+        case "load":
+            let json = UserDefaults.standard.string(forKey: Self.scanStoreKey) ?? ""
+            deliverToPage("window.__cgRegScanLoaded && window.__cgRegScanLoaded(" + Self.jsString(json) + ")")
+        case "ocr":
+            let kind = (body["kind"] as? String ?? "").isEmpty ? "pan" : (body["kind"] as? String ?? "pan")
+            let b64 = body["b64"] as? String ?? ""
+            runOcr(kind: kind, base64: b64)
+        default:
+            break
+        }
+    }
+
+    private func showToast(_ text: String) {
+        let alert = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+        present(alert, animated: true) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { alert.dismiss(animated: true) }
+        }
+    }
+
+    private static func jsString(_ s: String) -> String {
+        if let data = try? JSONSerialization.data(withJSONObject: [s], options: [.fragmentsAllowed]),
+           var str = String(data: data, encoding: .utf8) {
+            str.removeFirst() // [
+            str.removeLast()  // ]
+            return str
+        }
+        return "\"\""
+    }
+
+    private func deliverToPage(_ js: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func runOcr(kind: String, base64: String) {
+        // On-device only: Vision framework, image kabhi device se bahar nahi jati
+        guard let data = Data(base64Encoded: base64, options: [.ignoreUnknownCharacters]),
+              let image = UIImage(data: data),
+              let cgImage = image.cgImage else {
+            deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + ",\"ERROR\")")
+            return
+        }
+        let request = VNRecognizeTextRequest { [weak self] req, err in
+            guard let self = self else { return }
+            let text: String
+            if err != nil {
+                text = "ERROR"
+            } else {
+                let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
+                text = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    text = "ERROR"
+                }
+            }
+            self.deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + "," + Self.jsString(text) + ")")
+        }
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["en-US"]
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try handler.perform([request])
+            } catch {
+                self.deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + ",\"ERROR\")")
+            }
         }
     }
 }

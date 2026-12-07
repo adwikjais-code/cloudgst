@@ -17,6 +17,8 @@ import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.ValueCallback;
@@ -24,6 +26,13 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
+import org.json.JSONObject;
 
 import java.util.Locale;
 
@@ -99,12 +108,19 @@ public class RegBrowserActivity extends Activity {
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, true);
 
+        // PAN/Aadhaar scanner bridge — data sirf device pe (SharedPreferences), OCR on-device (ML Kit)
+        web.addJavascriptInterface(new RegScanBridge(), "CloudGSTNative");
+
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
                 try {
                     String js = loadRegAutofillJS();
                     if (js != null) view.evaluateJavascript(js, null);
+                    String jsqr = loadAssetUtf8("app/vendor/jsQR.js");
+                    if (jsqr != null) view.evaluateJavascript(jsqr, null);
+                    String scan = loadAssetUtf8("app/js/reg-scan.js");
+                    if (scan != null) view.evaluateJavascript(scan, null);
                 } catch (Throwable ignored) { }
             }
 
@@ -240,7 +256,11 @@ public class RegBrowserActivity extends Activity {
 
     /** app bundle ke web assets (app/js/reg-autofill.js) se shared autofill script padhta hai. */
     private String loadRegAutofillJS() {
-        try (java.io.InputStream is = getAssets().open("app/js/reg-autofill.js")) {
+        return loadAssetUtf8("app/js/reg-autofill.js");
+    }
+
+    private String loadAssetUtf8(String assetPath) {
+        try (java.io.InputStream is = getAssets().open(assetPath)) {
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             byte[] chunk = new byte[8192];
             int n;
@@ -251,6 +271,87 @@ public class RegBrowserActivity extends Activity {
             return js.isEmpty() ? null : js;
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /** New Registration PAN/Aadhaar scanner — window.CloudGSTNative.*; data sirf device pe rehta hai. */
+    public final class RegScanBridge {
+        private static final String PREF = "cg_reg_scan_store";
+        private static final String KEY_DATA = "reg_scan_json";
+
+        @JavascriptInterface
+        public void toast(final String msg) {
+            try {
+                runOnUiThread(() -> Toast.makeText(RegBrowserActivity.this,
+                        String.valueOf(msg), Toast.LENGTH_SHORT).show());
+            } catch (Throwable ignored) { }
+        }
+
+        @JavascriptInterface
+        public void regScanSave(final String json) {
+            try {
+                getSharedPreferences(PREF, MODE_PRIVATE).edit()
+                        .putString(KEY_DATA, json == null ? "" : json)
+                        .apply();
+            } catch (Throwable ignored) { }
+        }
+
+        @JavascriptInterface
+        public void regScanLoad() {
+            final String v;
+            try {
+                v = getSharedPreferences(PREF, MODE_PRIVATE).getString(KEY_DATA, "");
+            } catch (Throwable t) {
+                return;
+            }
+            final String safe = v == null ? "" : v;
+            runOnUiThread(() -> {
+                if (web != null) {
+                    web.evaluateJavascript(
+                            "window.__cgRegScanLoaded && window.__cgRegScanLoaded(" + JSONObject.quote(safe) + ")",
+                            null);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void regScanClear() {
+            try {
+                getSharedPreferences(PREF, MODE_PRIVATE).edit().remove(KEY_DATA).apply();
+            } catch (Throwable ignored) { }
+        }
+
+        @JavascriptInterface
+        public void regScanOcr(final String kind, final String base64Jpeg) {
+            final String k = String.valueOf(kind == null ? "" : kind);
+            try {
+                byte[] bytes = Base64.decode(base64Jpeg == null ? "" : base64Jpeg, Base64.DEFAULT);
+                final android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bmp == null) {
+                    deliverOcrText(k, "ERROR");
+                    return;
+                }
+                InputImage image = InputImage.fromBitmap(bmp, 0);
+                TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                recognizer.process(image)
+                        .addOnSuccessListener(text ->
+                                deliverOcrText(k, text == null || text.getText() == null ? "" : text.getText()))
+                        .addOnFailureListener(e -> deliverOcrText(k, "ERROR"));
+            } catch (Throwable t) {
+                deliverOcrText(k, "ERROR");
+            }
+        }
+
+        private void deliverOcrText(final String kind, final String text) {
+            final String jk = JSONObject.quote(String.valueOf(kind));
+            final String jt = JSONObject.quote(String.valueOf(text));
+            runOnUiThread(() -> {
+                if (web != null) {
+                    web.evaluateJavascript(
+                            "window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + jk + "," + jt + ")",
+                            null);
+                }
+            });
         }
     }
 
