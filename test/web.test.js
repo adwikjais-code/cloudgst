@@ -307,7 +307,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.3\.48'/);
+  assert.match(gradle, /versionName\s+'6\.3\.49'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -596,7 +596,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.48/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.49/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -698,7 +698,7 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
     assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
     assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
   }
-  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.48/, "index.html must load js/wa-queue.js");
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.49/, "index.html must load js/wa-queue.js");
   assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
   assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
   assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
@@ -809,9 +809,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.48"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"136"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.48/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.49"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"137"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.49/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -1068,4 +1068,68 @@ test("reg-scan: parsePanQrPayload trusts compact payload with a single PAN", () 
   const out = scan.parsePanQrPayload("BEDPJ7366E");
   assert.equal(out.panNo, "BEDPJ7366E");
   assert.equal(out.panAmbiguous, false);
+});
+
+test("reg-scan: parseAadhaarText — DOB marker line wins over earlier Issue Date line", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  const raw = [
+    "Issue Date: 13/04/2013",
+    "अद्विक जायसवाल",
+    "Adwik Jaiswal",
+    "जन्म तिथि / DOB : 19/12/1996",
+    "पुरुष / Male",
+    "4403 0457 9105",
+    "मेरा आधार, मेरी पहचान"
+  ].join("\n");
+  const out = scan.parseAadhaarText(raw);
+  assert.equal(out.dob, "19/12/1996", "DOB must come from the DOB/जन्म तिथि line, not the Issue Date line");
+  assert.equal(out.aadhaarNo, "4403 0457 9105");
+  assert.equal(out.aadhaarFirst, "ADWIK");
+  assert.equal(out.aadhaarLast, "JAISWAL");
+  assert.equal(out.gender, "Male");
+});
+
+test("reg-scan: parseAadhaarText — DOB falls back to non-Issue date when no marker exists", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  const raw = [
+    "Government of India",
+    "Issue Date: 13/04/2013",
+    "SHUBHAM KUMAR VERMA",
+    "Male",
+    "12/08/1998",
+    "1234 5678 9012"
+  ].join("\n");
+  const out = scan.parseAadhaarText(raw);
+  assert.equal(out.dob, "12/08/1998", "Issue Date line must be excluded when no DOB marker is present");
+});
+
+test("reg-scan: parseAadhaarBackText — back side address/PIN/state/district, UIDAI junk filtered", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  const raw = [
+    "Address: Adwik Jaiswal",
+    "S/O Krishna Chand Jaiswal",
+    "230, Naya Sarai, Near Bnn Chauraha",
+    "Aliganj, Lucknow",
+    "Uttar Pradesh - 226024",
+    "Unique Identification Authority of India",
+    "Toll Free 1947 | www.uidai.gov.in"
+  ].join("\n");
+  const out = scan.parseAadhaarBackText(raw);
+  assert.equal(out.pincode, "226024");
+  assert.equal(out.state, "Uttar Pradesh");
+  assert.equal(out.district, "Lucknow");
+  assert.ok(/Krishna Chand Jaiswal/.test(out.address));
+  assert.ok(!/uidai|1947|Identification/i.test(out.address), "UIDAI footer must not leak into address");
+});
+
+test("reg-scan: parseAadhaarBackText — 12-digit Aadhaar number is never picked as PIN", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  const raw = [
+    "Address: SHUBHAM KUMAR VERMA",
+    "12, MG Road, Lucknow",
+    "Uttar Pradesh - 226001",
+    "1234 5678 9012"
+  ].join("\n");
+  const out = scan.parseAadhaarBackText(raw);
+  assert.equal(out.pincode, "226001");
 });
