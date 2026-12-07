@@ -440,7 +440,7 @@ public class RegBrowserActivity extends Activity {
                 byte[] bytes = Base64.decode(base64Jpeg == null ? "" : base64Jpeg, Base64.DEFAULT);
                 RegBrowserActivity.this.processScanBytes(k, bytes, null);
             } catch (Throwable t) {
-                deliverProcess(k, null, "ERROR");
+                deliverProcess(k, null, "ERROR", null);
             }
         }
 
@@ -612,7 +612,7 @@ public class RegBrowserActivity extends Activity {
                     .addOnSuccessListener(barcodes -> {
                         String qr = firstQrValue(barcodes);
                         if (qr != null) { runDualOcr(k, originalImage, InputImage.fromBitmap(enhanced, rotation), qr, side); return; }
-                        scanEnhancedQrThenOcr(k, original, enhanced, rotation);
+                        scanEnhancedQrThenOcr(k, original, enhanced, rotation, side);
                     })
                     .addOnFailureListener(e -> scanEnhancedQrThenOcr(k, original, enhanced, rotation, side));
         } catch (Throwable t) {
