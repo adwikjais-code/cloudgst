@@ -998,11 +998,10 @@
         dualScan.results.push({ qr: qr0, text: text0 });
         try { updateRawView(text0, qr0); } catch (_) {}
         if (dualScan.mode === 'camera' && dualScan.results.length === 1) {
-          setStatus('Front ✓ ho gaya — ab CARD KA BACK side dikhayein (camera dobara khulega)…');
+          setStatus('Front ✓ ho gaya — ab CARD KA BACK side dikhayein (camera 1-2 sec me dobara khulega)…');
           setTimeout(function () {
-            setPendingAadhaarSide('back');
-            openScan('aadhaar', 'back');
-          }, 700);
+            openAadhaarCamera('back');
+          }, 1500);
           return;
         }
         if (dualScan.results.length < 2) {
@@ -1168,6 +1167,21 @@
     if (assign.length < res.length) parts.push('(1 photo classify nahi hui — order se assign kiya)');
     renderFields(); saveScan();
     setStatus('Dono sides merge ho gaya ✓ — ' + parts.join(' | ') + ' — verify karke ⤵ se bharein.');
+  }
+  // Aadhaar camera (re)open — module scope se callable (openScan sirf ensurePanel ke closure me hai)
+  function openAadhaarCamera(side) {
+    setPendingAadhaarSide(side);
+    setPanelCollapsed(false);
+    var label = side === 'back' ? 'CARD KA BACK side' : 'CARD KA FRONT side';
+    setStatus('Camera khul raha hai — ' + label + ' ki photo lein…');
+    try {
+      if (window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function') {
+        window.CloudGSTNative.regScanCamera('aadhaar');
+        return;
+      }
+    } catch (_) { /* gallery/file pe gir jayein */ }
+    var input = panelEl && panelEl.querySelector('#__cgRSAadDualFile');
+    if (input) input.click();
   }
   function startDualCameraScan() {
     var nativeCam = window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function';
