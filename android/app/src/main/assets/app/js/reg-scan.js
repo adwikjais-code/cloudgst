@@ -360,18 +360,42 @@
   }
 
   // Aadhaar BACK side (address) — PIN/State/District/address lines. Front identity fields ise chhua nahi jata.
-  var AADHAAR_JUNK_RE = /unique\s+identification|uidai|toll\s*free|\b1947\b|adhar\.uidai|uidai\.gov|\.gov\.in|me\s*adhikar|mer[iye]?\s*adhikar|help\s*line|visit|download|secure|\bwww\b|customer/i;
-  var AADHAAR_STATE_RE = /\b(UTTAR\s+PRADESH|DELHI|MAHARASHTRA|BIHAR|JHARKHAND|GUJARAT|RAJASTHAN|HARYANA|PUNJAB|MADHYA\s+PRADESH|WEST\s+BENGAL|KARNATAKA|TAMIL\s+NADU|TELANGANA|KERALA|ODISHA|CHHATTISGARH|HIMACHAL\s+PRADESH|UTTARAKHAND|ASSAM|GOA|TRIPURA|MANIPUR|MEGHALAYA|NAGALAND|ARUNACHAL\s+PRADESH|MIZORAM|SIKKIM|ANDHRA\s+PRADESH)\b/i;
+  // iOS Vision kabhi poora English address block + footer ek hi line me de deta hai — isliye junk ko line se KAATO (prefix rakho), poori line drop nahi.
+  var AADHAAR_STATE_HI_RE = /(उत्तर\s*प्रदेश|महाराष्ट्र|गुजरात|राजस्थान|हरियाणा|पंजाब|मध्य\s*प्रदेश|पश्चिम\s*बंगाल|कर्नाटक|केरल|ओडिशा|छत्तीसगढ़|हिमाचल\s*प्रदेश|उत्तराखंड|असम|गोवा|तेलंगाना|आंध्र\s*प्रदेश|बिहार|झारखंड|दिल्ली|तमिल\s*नाडु)/;
+  var AADHAAR_STATE_LATIN_RE = /\b(UTTAR\s+PRADESH|DELHI|MAHARASHTRA|BIHAR|JHARKHAND|GUJARAT|RAJASTHAN|HARYANA|PUNJAB|MADHYA\s+PRADESH|WEST\s+BENGAL|KARNATAKA|TAMIL\s+NADU|TELANGANA|KERALA|ODISHA|CHHATTISGARH|HIMACHAL\s+PRADESH|UTTARAKHAND|ASSAM|GOA|TRIPURA|MANIPUR|MEGHALAYA|NAGALAND|ARUNACHAL\s+PRADESH|MIZORAM|SIKKIM|ANDHRA\s+PRADESH)\b/i;
+  var AADHAAR_STATE_RE = /(उत्तर\s*प्रदेश|महाराष्ट्र|गुजरात|राजस्थान|हरियाणा|पंजाब|मध्य\s*प्रदेश|पश्चिम\s*बंगाल|कर्नाटक|केरल|ओडिशा|छत्तीसगढ़|हिमाचल\s*प्रदेश|उत्तराखंड|असम|गोवा|तेलंगाना|आंध्र\s*प्रदेश|बिहार|झारखंड|दिल्ली|तमिल\s*नाडु)|\b(UTTAR\s+PRADESH|DELHI|MAHARASHTRA|BIHAR|JHARKHAND|GUJARAT|RAJASTHAN|HARYANA|PUNJAB|MADHYA\s+PRADESH|WEST\s+BENGAL|KARNATAKA|TAMIL\s+NADU|TELANGANA|KERALA|ODISHA|CHHATTISGARH|HIMACHAL\s+PRADESH|UTTARAKHAND|ASSAM|GOA|TRIPURA|MANIPUR|MEGHALAYA|NAGALAND|ARUNACHAL\s+PRADESH|MIZORAM|SIKKIM|ANDHRA\s+PRADESH)\b/i;
+  var AADHAAR_FOOTER_MARKERS = [/Unique\s+Identification/i, /UIDAI/i, /Toll\s*Free/i, /help@/i, /www\./i, /\.gov\.in/i, /\b1947\b/];
   function titleState(st) {
     return normSpaces(st).replace(/\s+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }
+  function stripFooterJunk(l) {
+    var cut = l.length;
+    for (var i = 0; i < AADHAAR_FOOTER_MARKERS.length; i++) {
+      var m = l.match(AADHAAR_FOOTER_MARKERS[i]);
+      if (m && m.index < cut) cut = m.index;
+    }
+    return l.slice(0, cut).replace(/[\s,|–\-]+$/, '').trim();
   }
   function parseAadhaarBackText(raw) {
     var text = String(raw || '').replace(/\u00a0/g, ' ');
     var out = { address: '', pincode: '', state: '', district: '' };
-    var lines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
+    var rawLines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
 
-    // Aadhaar number jaisa 12-digit PIN ka candidate nahi banega
-    var pins = text.match(/(^|[^\d])[1-9]\d{5}(?=[^\d]|$)/g);
+    // Step 1: lines ko clean karo — rotated Print Date line drop, footer junk KAATO (prefix rakho)
+    var lines = [];
+    for (var i0 = 0; i0 < rawLines.length; i0++) {
+      var l0 = rawLines[i0];
+      if (/^print\s*date|^प्रिंट/i.test(l0)) continue;                              // rotated print-date line
+      if (/^(DOB|YOB|Issue|Issued|जारी)\b/i.test(l0)) continue;
+      if (/^\d{4}[- ]?\d{4}[- ]?\d{4}$/.test(l0)) continue;                        // lone aadhaar no
+      if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(l0)) continue;            // lone date
+      var stripped = stripFooterJunk(l0);
+      if (stripped && stripped.length >= 2) lines.push(stripped);
+    }
+    var cleanText = lines.join('\n');
+
+    // Step 2: PIN — 6-digit, 12-digit aadhaar ko PIN nahi
+    var pins = cleanText.match(/(^|[^\d])[1-9]\d{5}(?=[^\d]|$)/g);
     if (pins && pins.length) {
       for (var i = pins.length - 1; i >= 0; i--) {
         var p = pins[i].replace(/\D/g, '');
@@ -379,18 +403,23 @@
       }
     }
 
-    var st = text.match(AADHAAR_STATE_RE);
+    // Step 3: State
+    // Latin (English) state ko priority — GST form dropdown English chahiye; warna Hindi
+    var st = cleanText.match(AADHAAR_STATE_LATIN_RE) || cleanText.match(AADHAAR_STATE_HI_RE);
     if (st) out.state = titleState(st[1]);
 
-    // District = state wali line me state se JUST PEHLE wala comma-part, ya state line ke pehli line
+    // Step 4: District = state wali line me state se JUST PEHLE wala comma-part, ya state line ke pehli line
     if (st) {
-      var stIdx = -1;
+      // Latin wali state line ko priority (District English me chahiye); warna Hindi wali
+      var stIdx = -1, stIdxAny = -1;
       for (var k = 0; k < lines.length; k++) {
-        if (AADHAAR_STATE_RE.test(lines[k]) || lines[k].toUpperCase().indexOf(out.state.toUpperCase()) >= 0) { stIdx = k; break; }
+        if (AADHAAR_STATE_LATIN_RE.test(lines[k])) { stIdx = k; break; }
+        if (stIdxAny < 0 && AADHAAR_STATE_RE.test(lines[k])) stIdxAny = k;
       }
+      if (stIdx < 0) stIdx = stIdxAny;
       if (stIdx >= 0) {
         var sameLine = lines[stIdx];
-        var lineMatch = sameLine.toUpperCase().match(AADHAAR_STATE_RE);
+        var lineMatch = sameLine.toUpperCase().match(AADHAAR_STATE_LATIN_RE) || sameLine.match(AADHAAR_STATE_HI_RE);
         var before = (lineMatch ? sameLine.slice(0, lineMatch.index) : '').replace(/[-–,]+\s*$/, '').trim();
         var bits = before.split(',').map(normSpaces).filter(Boolean);
         if (bits.length) out.district = bits[bits.length - 1].replace(/^distt?\.?\s*/i, '');
@@ -402,18 +431,24 @@
       }
     }
 
-    // Address lines = marker line ka remainder + baaki meaningful lines (junk/footer/PIN/DOB lines hatao)
+    // Step 5: Address — English "Address:" block mil jaye to WAHI use karo (Hindi block skip), warna marker remainder + baaki lines
+    var englishStart = -1;
+    for (var e = 0; e < lines.length; e++) {
+      if (/^address\s*[:\-–]/i.test(lines[e])) englishStart = e;               // LAST Address: marker wala block jeet ta hai
+    }
     var addrLines = [];
-    for (var i2 = 0; i2 < lines.length; i2++) {
-      var l = lines[i2];
-      if (AADHAAR_JUNK_RE.test(l)) continue;
-      var m = l.match(/^(?:Address|पता|Pata|ADDRESS)\s*[:\-–]?\s*(.*)$/i);
-      if (m) { if (normSpaces(m[1])) addrLines.push(normSpaces(m[1])); continue; }
-      if (/^\d{4}[- ]?\d{4}[- ]?\d{4}$/.test(l)) continue;                      // aadhaar number alone
-      if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(l)) continue;          // date alone
-      if (/^(DOB|YOB|Issue|Issued|जारी)\b/i.test(l)) continue;
-      if (/^[1-9]\d{5}$/.test(l.replace(/[^0-9]/g, '')) && l.replace(/[^0-9]/g, '').length === 6 && /^\D*[1-9]\d{5}\D*$/.test(l)) { addrLines.push(l); continue; }
-      addrLines.push(l);
+    if (englishStart >= 0) {
+      for (var a = englishStart; a < lines.length; a++) {
+        var mA = lines[a].match(/^address\s*[:\-–]\s*(.*)$/i);
+        var part = mA ? normSpaces(mA[1]) : lines[a];
+        if (part) addrLines.push(part);
+      }
+    } else {
+      for (var b = 0; b < lines.length; b++) {
+        var mB = lines[b].match(/^(?:पता|Pata|ADDRESS)\s*[:\-–]?\s*(.*)$/i);
+        var partB = mB ? normSpaces(mB[1]) : lines[b];
+        if (partB) addrLines.push(partB);
+      }
     }
     out.address = addrLines.join(', ').replace(/\s*,\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/,\s*$/, '').trim();
 

@@ -404,7 +404,9 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         }
         let request = VNRecognizeTextRequest(completionHandler: completionHandler)
         request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
+        request.usesLanguageCorrection = false   // ID-card text (naam/PAN/dates) dictionary-correction se garble hota hai
+        request.recognitionLanguages = ["en-US", "hi-IN"]  // Hindi + English dono scripts padhne ke liye
+        request.minimumTextHeight = 0.008        // chhoti Aadhaar card text bhi pakdo (default 1/32 se kaafi chhota)
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         DispatchQueue.global(qos: .userInitiated).async {
             do {
