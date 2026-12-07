@@ -130,7 +130,11 @@
       out.dob = d + '/' + m + '/' + dm[3];
     }
     var lines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
-    var nameLines = lines.filter(isLikelyPanNameLine);
+    var candidates = lines.filter(isLikelyPanNameLine);
+    // 2+ words wali lines ko priority (OCR ka eklaafat token jaise "ERAS" junk hota hai)
+    var multi = candidates.filter(function (l) { return l.split(/\s+/).filter(Boolean).length >= 2; });
+    var singles = candidates.filter(function (l) { return l.split(/\s+/).filter(Boolean).length < 2; });
+    var nameLines = multi.concat(singles);
     if (nameLines.length >= 1) {
       var s = splitName(nameLines[0]);
       out.panFirst = s.first; out.panMiddle = s.middle; out.panLast = s.last;
@@ -303,7 +307,8 @@
   }
 
   function setStatus(msg) {
-    var el = document.getElementById('__cgRSStatus');
+    var el = (panelEl && panelEl.querySelector && panelEl.querySelector('#__cgRSStatus'))
+      || document.getElementById('__cgRSStatus');
     if (el) el.textContent = msg || '';
   }
 
@@ -363,16 +368,19 @@
 
   function applyScanData(data) {
     if (!data || typeof data !== 'object') return;
+    // IMPORTANT: restore merge-only — sirf khali fields bharein, fresh scan ke non-empty values kabhi overwrite na ho.
+    // (Native load response aksar fresh scan ke BAAD aata hai; purana clobber hota tha.)
+    var changed = false;
     var base = emptyScanData();
     Object.keys(base).forEach(function (k) {
-      if (typeof data[k] === 'string') base[k] = data[k];
+      var v = data[k];
+      if (typeof v === 'string' && v && !scanData[k]) { scanData[k] = v; changed = true; }
     });
     // Aadhaar DOB key compatibility
-    if (!base.dobAadhaar && typeof data.dobAadhaar === 'undefined' && data.aadhaarNo) {
-      base.dobAadhaar = data.dob || '';
+    if (!scanData.dobAadhaar && typeof data.dobAadhaar === 'undefined' && data.aadhaarNo && data.dob) {
+      scanData.dobAadhaar = data.dob; changed = true;
     }
-    scanData = base;
-    renderFields();
+    if (changed) renderFields();
   }
 
   function fireAll(el) {
@@ -475,6 +483,10 @@
   }
 
   function renderFields() {
+    if (panelEl && document.body && !document.body.contains(panelEl)) {
+      try { document.body.appendChild(panelEl); } catch (_) {}
+    }
+    if (!panelEl) panelEl = document.getElementById('__cgRegScanPanel') || panelEl;
     if (!panelEl) return;
     var panBox = panelEl.querySelector('#__cgRSPanFields');
     var adBox = panelEl.querySelector('#__cgRSAadhaarFields');
@@ -505,7 +517,18 @@
   }
 
   function ensurePanel() {
-    if (panelEl) return panelEl;
+    if (panelEl) {
+      if (!document.body.contains(panelEl)) {
+        try { document.body.appendChild(panelEl); } catch (_) {}
+      }
+      return panelEl;
+    }
+    var existing = document.getElementById('__cgRegScanPanel');
+    if (existing) {
+      panelEl = existing;
+      setPanelCollapsed(false);
+      return existing;
+    }
     var host = document.createElement('div');
     host.id = '__cgRegScanPanel';
     host.style.cssText = 'position:fixed;top:8px;right:8px;z-index:2147483646;font-family:system-ui,-apple-system,Segoe UI,sans-serif;';
@@ -523,6 +546,7 @@
         '.__cgRSGroup{font-size:11px;font-weight:800;color:#1e293b;margin:6px 2px 4px;display:flex;align-items:center;gap:6px;}' +
         '.__cgRSClear{background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;font-size:10.5px;padding:3px 8px;cursor:pointer;font-weight:800;margin-left:auto;}' +
         '#__cgRSFab{display:none;align-items:center;justify-content:center;width:46px;height:46px;border-radius:23px;border:none;background:#12265C;color:#fff;font-size:22px;cursor:pointer;box-shadow:0 6px 18px rgba(18,38,92,.45);}' +
+        '.__cgRSLinkBtn{background:none;border:none;color:#475569;font-size:9.5px;text-decoration:underline;cursor:pointer;padding:2px 2px;font-weight:600;}' +
       '</style>' +
       '<button id="__cgRSFab" title="PAN / Aadhaar Scan">🪪</button>' +
       '<div id="__cgRSCard">' +
@@ -535,6 +559,10 @@
           '<div class="__cgRSScanRow">' +
             '<button type="button" id="__cgRSPanBtn" class="__cgRSScanBtn">📷 PAN Scan</button>' +
             '<button type="button" id="__cgRSAadBtn" class="__cgRSScanBtn">📷 Aadhaar Scan</button>' +
+          '</div>' +
+          '<div style="display:flex;gap:6px;margin:-2px 2px 4px;">' +
+            '<button type="button" id="__cgRSPanGal" class="__cgRSLinkBtn">📁 PAN — gallery/photos</button>' +
+            '<button type="button" id="__cgRSAadGal" class="__cgRSLinkBtn">📁 Aadhaar — gallery/photos</button>' +
           '</div>' +
           '<input type="file" accept="image/*" id="__cgRSPanFile" style="display:none" />' +
           '<input type="file" accept="image/*" id="__cgRSAadFile" style="display:none" />' +
@@ -552,8 +580,27 @@
     host.querySelector('#__cgRSClose').addEventListener('click', function () { setPanelCollapsed(true); });
     host.querySelector('#__cgRSFab').addEventListener('click', function () { setPanelCollapsed(false); });
     host.querySelector('#__cgRSClearBtn').addEventListener('click', function () { clearScan(); });
-    host.querySelector('#__cgRSPanBtn').addEventListener('click', function () { host.querySelector('#__cgRSPanFile').click(); });
-    host.querySelector('#__cgRSAadBtn').addEventListener('click', function () { host.querySelector('#__cgRSAadFile').click(); });
+    function openScan(kind) {
+      var nativeCam = window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function';
+      if (nativeCam) {
+        setStatus('Camera khul raha hai — card ko frame karke photo lein…');
+        try { window.CloudGSTNative.regScanCamera(kind); return; } catch (_) { /* gallery pe gir jayein */ }
+      }
+      var input = host.querySelector(kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadFile');
+      if (input) input.click();
+    }
+    window.__cgRegScanCameraFallback = function (kind) {
+      setStatus('Camera available nahi — gallery/photos se chunein.');
+      var input = host.querySelector(kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadFile');
+      if (input) input.click();
+    };
+    window.__cgRegScanCameraCancelled = function () {
+      setStatus('Camera band ho gaya — dobara 📷 dabayein.');
+    };
+    host.querySelector('#__cgRSPanBtn').addEventListener('click', function () { openScan('pan'); });
+    host.querySelector('#__cgRSAadBtn').addEventListener('click', function () { openScan('aadhaar'); });
+    host.querySelector('#__cgRSPanGal').addEventListener('click', function () { host.querySelector('#__cgRSPanFile').click(); });
+    host.querySelector('#__cgRSAadGal').addEventListener('click', function () { host.querySelector('#__cgRSAadFile').click(); });
     host.querySelector('#__cgRSPanFile').addEventListener('change', function (ev) { handleFile(ev, 'pan'); });
     host.querySelector('#__cgRSAadFile').addEventListener('change', function (ev) { handleFile(ev, 'aadhaar'); });
 

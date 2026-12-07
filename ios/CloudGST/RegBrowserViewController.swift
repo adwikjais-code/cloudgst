@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import CoreImage
 import Vision
 
 /// Lightweight in-app browser for reg.gst.gov.in (naya GST registration).
@@ -8,7 +9,7 @@ import Vision
 /// hi bharati hai, dobara overwrite nahi karti).
 /// Koi login nahi chahiye; gst.gov.in host hi allow hai andar, baaki links system browser me.
 /// PAN/Aadhaar scanner: data sirf device pe (UserDefaults), OCR iOS Vision se on-device.
-final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
+final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
 
     static let regURL = URL(string: "https://reg.gst.gov.in/registration/")!
     private static let scanStoreKey = "cgRegScanData"
@@ -45,7 +46,8 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             regScanSave: function (json) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'save', json: String(json || '') }); } catch (e) {} },
             regScanLoad: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'load' }); } catch (e) {} },
             regScanClear: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'clear' }); } catch (e) {} },
-            regScanProcess: function (kind, b64) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'process', kind: String(kind || ''), b64: String(b64 || '') }); } catch (e) {} }
+            regScanProcess: function (kind, b64) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'process', kind: String(kind || ''), b64: String(b64 || '') }); } catch (e) {} },
+            regScanCamera: function (kind) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'camera', kind: String(kind || '') }); } catch (e) {} }
           };
         })();
         """
@@ -197,9 +199,45 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             let kind = (body["kind"] as? String ?? "").isEmpty ? "pan" : (body["kind"] as? String ?? "pan")
             let b64 = body["b64"] as? String ?? ""
             processImage(kind: kind, base64: b64)
+        case "camera":
+            let kind = (body["kind"] as? String ?? "").isEmpty ? "pan" : (body["kind"] as? String ?? "pan")
+            presentCamera(kind: kind)
         default:
             break
         }
+    }
+
+    // MARK: - Native camera (PAN/Aadhaar photo seedha camera se)
+
+    private var pendingCameraKind: String = "pan"
+
+    private func presentCamera(kind: String) {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            deliverToPage("window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + Self.jsString(kind) + ")")
+            return
+        }
+        pendingCameraKind = kind == "aadhaar" ? "aadhaar" : "pan"
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        picker.allowsEditing = false
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        let kind = pendingCameraKind
+        if let image = info[.originalImage] as? UIImage {
+            scanCGImage(kind: kind, image: image)
+        } else {
+            deliverProcess(kind: kind, qr: nil, text: "ERROR")
+        }
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
+        deliverToPage("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()")
     }
 
     private func showToast(_ text: String) {
@@ -233,15 +271,40 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         deliverToPage("window.__cgRegScanProcessed && window.__cgRegScanProcessed(" + Self.jsString(kind) + "," + Self.jsString(jsonString) + ")")
     }
 
+    // On-device only: Vision framework, image kabhi device se bahar nahi jati
     private func processImage(kind: String, base64: String) {
-        // On-device only: Vision framework, image kabhi device se bahar nahi jati
         guard let data = Data(base64Encoded: base64, options: [.ignoreUnknownCharacters]),
-              let image = UIImage(data: data),
-              let cgImage = image.cgImage else {
+              let image = UIImage(data: data) else {
             deliverProcess(kind: kind, qr: nil, text: "ERROR")
             return
         }
-        // Step 1: QR detect
+        scanCGImage(kind: kind, image: image)
+    }
+
+    /// Camera/gallery dono ke liye common pipeline: orientation fix -> QR(original) -> QR(enhanced) -> OCR(enhanced)
+    private func scanCGImage(kind: String, image: UIImage) {
+        let normalized = Self.normalizeOrientation(image)
+        guard let cgImage = normalized.cgImage else {
+            deliverProcess(kind: kind, qr: nil, text: "ERROR")
+            return
+        }
+        let enhanced = Self.enhanceForOCR(cgImage) ?? cgImage
+        detectQR(in: cgImage) { qr in
+            if let qr = qr {
+                self.deliverProcess(kind: kind, qr: qr, text: nil)
+                return
+            }
+            self.detectQR(in: enhanced) { qr2 in
+                if let qr2 = qr2 {
+                    self.deliverProcess(kind: kind, qr: qr2, text: nil)
+                } else {
+                    self.runTextOcr(kind: kind, cgImage: enhanced)
+                }
+            }
+        }
+    }
+
+    private func detectQR(in cgImage: CGImage, completion: @escaping (String?) -> Void) {
         let qrRequest = VNDetectBarcodesRequest { request, _ in
             var qr: String? = nil
             if let observations = request.results as? [VNBarcodeObservation] {
@@ -255,11 +318,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
                     qr = observations.compactMap { $0.payloadStringValue }.first { !$0.isEmpty }
                 }
             }
-            if let qr = qr {
-                self.deliverProcess(kind: kind, qr: qr, text: nil)
-            } else {
-                self.runTextOcr(kind: kind, cgImage: cgImage)
-            }
+            completion(qr)
         }
         qrRequest.symbologies = [.qr]
         let qrHandler = VNImageRequestHandler(cgImage: cgImage, options: [:])
@@ -267,9 +326,38 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             do {
                 try qrHandler.perform([qrRequest])
             } catch {
-                self.runTextOcr(kind: kind, cgImage: cgImage)
+                completion(nil)
             }
         }
+    }
+
+    /// Gallery photos me aksar orientation metadata hota hai jo Vision use nahi karta — pixels rotate karke seedha karo
+    private static func normalizeOrientation(_ image: UIImage) -> UIImage {
+        if image.imageOrientation == .up { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+
+    /// QR/OCR ke liye enhance: grayscale + contrast + upscale (chhoti/blur photos fail hoti thin)
+    private static func enhanceForOCR(_ cgImage: CGImage) -> CGImage? {
+        let ci = CIImage(cgImage: cgImage)
+        let maxDim = max(ci.extent.width, ci.extent.height)
+        var scale: CGFloat = 1
+        if maxDim < 1800 { scale = min(3, 1800 / maxDim) }
+        else if maxDim > 3000 { scale = 3000 / maxDim }
+        let scaled = scale == 1 ? ci : ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let controls = CIFilter(name: "CIColorControls")
+        controls?.setValue(scaled, forKey: kCIInputImageKey)
+        controls?.setValue(NSNumber(value: 0.0), forKey: kCIInputSaturationKey)
+        controls?.setValue(NSNumber(value: 1.4), forKey: kCIInputContrastKey)
+        controls?.setValue(NSNumber(value: 0.02), forKey: kCIInputBrightnessKey)
+        let out = controls?.outputImage ?? scaled
+        let ctx = CIContext(options: nil)
+        return ctx.createCGImage(out, from: out.extent)
     }
 
     private func runTextOcr(kind: String, cgImage: CGImage) {
