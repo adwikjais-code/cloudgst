@@ -298,7 +298,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
                 if let qr2 = qr2 {
                     self.deliverProcess(kind: kind, qr: qr2, text: nil)
                 } else {
-                    self.runTextOcr(kind: kind, cgImage: enhanced)
+                    self.runDualOcr(kind: kind, original: cgImage, enhanced: enhanced)
                 }
             }
         }
@@ -360,8 +360,37 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         return ctx.createCGImage(out, from: out.extent)
     }
 
-    private func runTextOcr(kind: String, cgImage: CGImage) {
-        let completion: VNRequestCompletionHandler = { request, error in
+    // Original + enhanced dono pe OCR — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo
+    private func runDualOcr(kind: String, original: CGImage, enhanced: CGImage) {
+        let lock = NSLock()
+        var results: [String?] = [nil, nil]
+        var doneCount = 0
+        let finish = {
+            lock.lock()
+            doneCount += 1
+            let count = doneCount
+            let snapshot = results
+            lock.unlock()
+            guard count == 2 else { return }
+            let t0 = snapshot[0] ?? "ERROR"
+            let t1 = snapshot[1] ?? "ERROR"
+            if t0 == "ERROR" && t1 == "ERROR" {
+                self.deliverProcess(kind: kind, qr: nil, text: "ERROR")
+                return
+            }
+            let best = Self.ocrSignalScore(t1) > Self.ocrSignalScore(t0) ? t1 : t0
+            self.deliverProcess(kind: kind, qr: nil, text: best)
+        }
+        recognizeText(cgImage: original) { text in
+            lock.lock(); results[0] = text; lock.unlock(); finish()
+        }
+        recognizeText(cgImage: enhanced) { text in
+            lock.lock(); results[1] = text; lock.unlock(); finish()
+        }
+    }
+
+    private func recognizeText(cgImage: CGImage, completion: @escaping (String) -> Void) {
+        let completionHandler: VNRequestCompletionHandler = { request, error in
             var text = "ERROR"
             if error == nil {
                 let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
@@ -370,9 +399,9 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
                     text = joined
                 }
             }
-            self.deliverProcess(kind: kind, qr: nil, text: text)
+            completion(text)
         }
-        let request = VNRecognizeTextRequest(completionHandler: completion)
+        let request = VNRecognizeTextRequest(completionHandler: completionHandler)
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
@@ -380,8 +409,24 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             do {
                 try handler.perform([request])
             } catch {
-                self.deliverProcess(kind: kind, qr: nil, text: "ERROR")
+                completion("ERROR")
             }
         }
+    }
+
+    /// PAN/DOB/naam signal — kaunsa OCR pass behtar hai decide karne ke liye
+    private static func ocrSignalScore(_ t: String) -> Int {
+        if t == "ERROR" { return -1 }
+        let range = NSRange(t.startIndex..., in: t)
+        var score = 0
+        if let re = try? NSRegularExpression(pattern: "[A-Za-z]{5}[0-9]{4}[A-Za-z]"),
+           re.firstMatch(in: t, range: range) != nil { score += 6 }
+        if let re = try? NSRegularExpression(pattern: "\\b\\d{1,2}[/\\-.]\\d{1,2}[/\\-.]\\d{4}\\b") {
+            score += min(re.numberOfMatches(in: t, range: range) * 3, 9)
+        }
+        if let re = try? NSRegularExpression(pattern: "[A-Za-z]{3,}") {
+            score += min(re.numberOfMatches(in: t, range: range), 35)
+        }
+        return score
     }
 }
