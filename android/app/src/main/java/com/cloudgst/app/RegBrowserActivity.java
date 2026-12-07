@@ -67,6 +67,9 @@ public class RegBrowserActivity extends Activity {
     private Uri cameraOutputUri = null;
     private File cameraOutputFile = null;
     private String cameraScanKind = "pan";
+    // aadhaar_dual: FRONT shot ke turant baad BACK camera khud khulta hai (JS round-trip ka wait nahi)
+    private int dualCameraStage = 0;          // 0 = normal, 1 = front intezaar, 2 = back intezaar
+    private byte[] dualFrontBytes = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -246,14 +249,57 @@ public class RegBrowserActivity extends Activity {
             if (resultCode == RESULT_OK && cameraOutputFile != null && cameraOutputFile.exists()
                     && cameraOutputFile.length() > 0) {
                 byte[] bytes = readFileBytes(cameraOutputFile);
+                cameraOutputFile = null;
+                cameraOutputUri = null;
+                if ("aadhaar_dual".equals(k)) {
+                    if (bytes != null && (dualCameraStage <= 1 || dualFrontBytes == null)) {
+                        // FRONT capture hua — BACK ka camera turant dobara khulega (back-to-back)
+                        dualFrontBytes = bytes;
+                        dualCameraStage = 2;
+                        runOnUiThread(() -> launchCameraIntent("aadhaar_dual"));
+                        return;
+                    }
+                    byte[] front = dualFrontBytes;
+                    dualFrontBytes = null;
+                    dualCameraStage = 0;
+                    if (front != null) processScanBytes("aadhaar", front, "front");
+                    if (bytes != null) processScanBytes("aadhaar", bytes, "back");
+                    else if (front == null && web != null) {
+                        web.evaluateJavascript("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()", null);
+                    }
+                    return;
+                }
                 if (bytes != null && bytes.length > 0) {
-                    processScanBytes(k, bytes);
+                    processScanBytes(k, bytes, null);
                 } else if (web != null) {
                     web.evaluateJavascript("window.__cgRegScanProcessed && window.__cgRegScanProcessed("
                             + JSONObject.quote(k) + ",'{\"text\":\"ERROR\"}')", null);
                 }
-            } else if (web != null) {
-                web.evaluateJavascript("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()", null);
+            } else {
+                // Cancel — agar dual ke BACK pe tha to FRONT process karke cancel bhi batao (front-only merge)
+                if ("aadhaar_dual".equals(k)) {
+                    if (dualCameraStage == 2 && dualFrontBytes != null) {
+                        byte[] front = dualFrontBytes;
+                        dualFrontBytes = null;
+                        dualCameraStage = 0;
+                        processScanBytes("aadhaar", front, "front");
+                        if (web != null) {
+                            web.evaluateJavascript("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()", null);
+                        }
+                    } else {
+                        dualFrontBytes = null;
+                        dualCameraStage = 0;
+                        if (web != null) {
+                            web.evaluateJavascript("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()", null);
+                        }
+                    }
+                    cameraOutputFile = null;
+                    cameraOutputUri = null;
+                    return;
+                }
+                if (web != null) {
+                    web.evaluateJavascript("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()", null);
+                }
             }
             cameraOutputFile = null;
             cameraOutputUri = null;
@@ -392,7 +438,7 @@ public class RegBrowserActivity extends Activity {
             final String k = String.valueOf(kind == null ? "" : kind);
             try {
                 byte[] bytes = Base64.decode(base64Jpeg == null ? "" : base64Jpeg, Base64.DEFAULT);
-                RegBrowserActivity.this.processScanBytes(k, bytes);
+                RegBrowserActivity.this.processScanBytes(k, bytes, null);
             } catch (Throwable t) {
                 deliverProcess(k, null, "ERROR");
             }
@@ -403,39 +449,64 @@ public class RegBrowserActivity extends Activity {
             final String k = String.valueOf(kind == null ? "pan" : kind);
             try {
                 if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
-                    deliverCameraFallback(k);
+                    deliverCameraFallback("aadhaar_dual".equals(k) ? "aadhaar" : k);
+                    if ("aadhaar_dual".equals(k)) {
+                        dualFrontBytes = null;
+                        dualCameraStage = 0;
+                    }
                     return;
                 }
                 cameraScanKind = k;
-                cameraOutputFile = newCameraOutputFile("camera-");
-                cameraOutputUri = FileProvider.getUriForFile(RegBrowserActivity.this,
-                        getPackageName() + ".fileprovider", cameraOutputFile);
-                Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                capture.putExtra(MediaStore.EXTRA_OUTPUT, cameraOutputUri);
-                capture.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                List<ResolveInfo> ris = getPackageManager()
-                        .queryIntentActivities(capture, PackageManager.MATCH_DEFAULT_ONLY);
-                for (ResolveInfo ri : ris) {
-                    grantUriPermission(ri.activityInfo.packageName, cameraOutputUri,
-                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                }
-                final Intent finalCapture = capture;
-                runOnUiThread(() -> startActivityForResult(finalCapture, REG_CAMERA_REQ));
+                launchCameraIntent(k);
             } catch (Throwable t) {
-                deliverCameraFallback(k);
+                deliverCameraFallback("aadhaar_dual".equals(k) ? "aadhaar" : k);
+                if ("aadhaar_dual".equals(k)) {
+                    dualFrontBytes = null;
+                    dualCameraStage = 0;
+                }
             }
         }
 
-        private void deliverCameraFallback(final String k) {
-            runOnUiThread(() -> {
-                if (web != null) {
-                    web.evaluateJavascript(
-                            "window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + JSONObject.quote(k) + ")",
-                            null);
-                }
-            });
-        }
 
+    }
+
+    /** Capture intent bnaakar bhejo — dual sequence me bhi reuse hota hai. */
+    private void launchCameraIntent(final String k) {
+        try {
+            cameraScanKind = k;
+            cameraOutputFile = newCameraOutputFile("camera-");
+            cameraOutputUri = FileProvider.getUriForFile(RegBrowserActivity.this,
+                    getPackageName() + ".fileprovider", cameraOutputFile);
+            Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            capture.putExtra(MediaStore.EXTRA_OUTPUT, cameraOutputUri);
+            capture.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            List<ResolveInfo> ris = getPackageManager()
+                    .queryIntentActivities(capture, PackageManager.MATCH_DEFAULT_ONLY);
+            for (ResolveInfo ri : ris) {
+                grantUriPermission(ri.activityInfo.packageName, cameraOutputUri,
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            }
+            final Intent finalCapture = capture;
+            runOnUiThread(() -> startActivityForResult(finalCapture, REG_CAMERA_REQ));
+        } catch (Throwable t) {
+            cameraScanKind = "pan";
+            cameraOutputFile = null;
+            cameraOutputUri = null;
+            deliverCameraFallback("aadhaar_dual".equals(k) ? "aadhaar" : k);
+            if ("aadhaar_dual".equals(k)) {
+                dualFrontBytes = null;
+                dualCameraStage = 0;
+            }
+        }
+    }
+
+    private void deliverCameraFallback(final String k) {
+        runOnUiThread(() -> {
+            if (web != null) {
+                web.evaluateJavascript("window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback("
+                        + JSONObject.quote(k) + ")", null);
+            }
+        });
     }
 
     private File newCameraOutputFile(String prefix) throws Exception {
@@ -512,18 +583,18 @@ public class RegBrowserActivity extends Activity {
     }
 
     // QR pehle original pe, phir enhanced pe; dono fail to enhanced pe OCR
-    private void processScanBytes(final String k, final byte[] bytes) {
+    private void processScanBytes(final String k, final byte[] bytes, final String side) {
         try {
             final Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
             if (bmp == null) {
-                deliverProcess(k, null, "ERROR");
+                deliverProcess(k, null, "ERROR", side);
                 return;
             }
             final int rotation = exifRotationDegrees(bytes);
             final Bitmap enhanced = preprocessForOcr(bmp);
-            scanQrThenOcr(k, bmp, enhanced, rotation);
+            scanQrThenOcr(k, bmp, enhanced, rotation, side);
         } catch (Throwable t) {
-            deliverProcess(k, null, "ERROR");
+            deliverProcess(k, null, "ERROR", side);
         }
     }
 
@@ -534,32 +605,32 @@ public class RegBrowserActivity extends Activity {
                         .build());
     }
 
-    private void scanQrThenOcr(final String k, final Bitmap original, final Bitmap enhanced, final int rotation) {
+    private void scanQrThenOcr(final String k, final Bitmap original, final Bitmap enhanced, final int rotation, final String side) {
         try {
             InputImage originalImage = InputImage.fromBitmap(original, rotation);
             newQrScanner().process(originalImage)
                     .addOnSuccessListener(barcodes -> {
                         String qr = firstQrValue(barcodes);
-                        if (qr != null) { runDualOcr(k, originalImage, InputImage.fromBitmap(enhanced, rotation), qr); return; }
+                        if (qr != null) { runDualOcr(k, originalImage, InputImage.fromBitmap(enhanced, rotation), qr, side); return; }
                         scanEnhancedQrThenOcr(k, original, enhanced, rotation);
                     })
-                    .addOnFailureListener(e -> scanEnhancedQrThenOcr(k, original, enhanced, rotation));
+                    .addOnFailureListener(e -> scanEnhancedQrThenOcr(k, original, enhanced, rotation, side));
         } catch (Throwable t) {
-            scanEnhancedQrThenOcr(k, original, enhanced, rotation);
+            scanEnhancedQrThenOcr(k, original, enhanced, rotation, side);
         }
     }
 
-    private void scanEnhancedQrThenOcr(final String k, final Bitmap original, final Bitmap enhanced, final int rotation) {
+    private void scanEnhancedQrThenOcr(final String k, final Bitmap original, final Bitmap enhanced, final int rotation, final String side) {
         try {
             newQrScanner().process(InputImage.fromBitmap(enhanced, rotation))
                     .addOnSuccessListener(barcodes -> {
                         String qr = firstQrValue(barcodes);
-                        if (qr != null) { runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation), qr); return; }
-                        runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation));
+                        if (qr != null) { runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation), qr, side); return; }
+                        runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation), side);
                     })
-                    .addOnFailureListener(e -> runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation)));
+                    .addOnFailureListener(e -> runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation), side));
         } catch (Throwable t) {
-            runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation));
+            runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation), side);
         }
     }
 
@@ -574,39 +645,39 @@ public class RegBrowserActivity extends Activity {
     }
 
     // Original + enhanced dono pe OCR — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo
-    private void runDualOcr(final String k, final InputImage original, final InputImage enhanced) {
-        runDualOcr(k, original, enhanced, null);
+    private void runDualOcr(final String k, final InputImage original, final InputImage enhanced, final String side) {
+        runDualOcr(k, original, enhanced, null, side);
     }
 
     // qr diya ho to {qr, bestOcr} dono deliver karo (page merge karega); nahi to sirf bestText
-    private void runDualOcr(final String k, final InputImage original, final InputImage enhanced, final String qr) {
+    private void runDualOcr(final String k, final InputImage original, final InputImage enhanced, final String qr, final String side) {
         final String[] texts = new String[2];
         final java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger(0);
         try {
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(original)
-                    .addOnSuccessListener(t -> { texts[0] = mlKitText(t); checkDualOcrDone(k, texts, done, qr); })
-                    .addOnFailureListener(e -> { texts[0] = null; checkDualOcrDone(k, texts, done, qr); });
+                    .addOnSuccessListener(t -> { texts[0] = mlKitText(t); checkDualOcrDone(k, texts, done, qr, side); })
+                    .addOnFailureListener(e -> { texts[0] = null; checkDualOcrDone(k, texts, done, qr, side); });
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(enhanced)
-                    .addOnSuccessListener(t -> { texts[1] = mlKitText(t); checkDualOcrDone(k, texts, done, qr); })
-                    .addOnFailureListener(e -> { texts[1] = null; checkDualOcrDone(k, texts, done, qr); });
+                    .addOnSuccessListener(t -> { texts[1] = mlKitText(t); checkDualOcrDone(k, texts, done, qr, side); })
+                    .addOnFailureListener(e -> { texts[1] = null; checkDualOcrDone(k, texts, done, qr, side); });
         } catch (Throwable t) {
-            if (qr != null) deliverProcess(k, qr, null);
-            else deliverProcess(k, null, "ERROR");
+            if (qr != null) deliverProcess(k, qr, null, side);
+            else deliverProcess(k, null, "ERROR", side);
         }
     }
 
     private void checkDualOcrDone(final String k, final String[] texts,
                                   final java.util.concurrent.atomic.AtomicInteger done,
-                                  final String qr) {
+                                  final String qr, final String side) {
         if (done.incrementAndGet() != 2) return;
         int s0 = ocrSignalScore(texts[0]), s1 = ocrSignalScore(texts[1]);
         String best = s1 > s0 ? texts[1] : texts[0];
         boolean hasBest = best != null && !best.trim().isEmpty();
         if (qr != null) {
-            deliverProcess(k, qr, hasBest ? best : null);
+            deliverProcess(k, qr, hasBest ? best : null, side);
             return;
         }
-        deliverProcess(k, null, hasBest ? best : "ERROR");
+        deliverProcess(k, null, hasBest ? best : "ERROR", side);
     }
 
     private static String mlKitText(com.google.mlkit.vision.text.Text text) {
@@ -628,11 +699,12 @@ public class RegBrowserActivity extends Activity {
         return score + w;
     }
 
-    private void deliverProcess(final String kind, final String qr, final String text) {
+    private void deliverProcess(final String kind, final String qr, final String text, final String side) {
         final JSONObject obj = new JSONObject();
         try {
             if (qr != null) obj.put("qr", qr);
             if (text != null) obj.put("text", text);
+            if (side != null) obj.put("side", side);
         } catch (Throwable ignored) { }
         final String jsonString = obj.toString();
         final String jk = JSONObject.quote(String.valueOf(kind));

@@ -210,13 +210,21 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     // MARK: - Native camera (PAN/Aadhaar photo seedha camera se)
 
     private var pendingCameraKind: String = "pan"
+    // aadhaar_dual: FRONT shot ke turant baad BACK camera khud khulta hai (JS round-trip ka wait nahi)
+    private var dualCameraStage: Int = 0        // 0 = normal, 1 = front intezaar, 2 = back intezaar
+    private var dualFrontImage: UIImage? = nil
 
     private func presentCamera(kind: String) {
+        let normalized = (kind == "pan") ? "pan" : kind     // "aadhaar" ya "aadhaar_dual"
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-            deliverToPage("window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + Self.jsString(kind) + ")")
+            if normalized == "aadhaar_dual" {
+                dualCameraStage = 0
+                dualFrontImage = nil
+            }
+            deliverToPage("window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + Self.jsString(normalized == "pan" ? "pan" : "aadhaar") + ")")
             return
         }
-        pendingCameraKind = kind == "aadhaar" ? "aadhaar" : "pan"
+        pendingCameraKind = normalized
         let picker = UIImagePickerController()
         picker.sourceType = .camera
         picker.cameraCaptureMode = .photo
@@ -226,18 +234,64 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        picker.dismiss(animated: true)
         let kind = pendingCameraKind
-        if let image = info[.originalImage] as? UIImage {
-            scanCGImage(kind: kind, image: image)
-        } else {
-            deliverProcess(kind: kind, qr: nil, text: "ERROR")
+        picker.dismiss(animated: true) { [weak self] in
+            guard let self = self else { return }
+            if kind == "aadhaar_dual" {
+                self.handleDualCapture(image: info[.originalImage] as? UIImage)
+                return
+            }
+            if let image = info[.originalImage] as? UIImage {
+                self.scanCGImage(kind: kind, image: image)
+            } else {
+                self.deliverProcess(kind: kind, qr: nil, text: "ERROR")
+            }
         }
     }
 
-    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        picker.dismiss(animated: true)
+    private func handleDualCapture(image: UIImage?) {
+        guard let image = image else { handleDualCancel(); return }
+        if dualCameraStage <= 1 {
+            dualFrontImage = image
+            dualCameraStage = 2
+            // BACK ka camera turant dobara khulega — back-to-back capture
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.presentCamera(kind: "aadhaar_dual")
+            }
+            return
+        }
+        let front = dualFrontImage
+        dualCameraStage = 0
+        dualFrontImage = nil
+        guard let front = front else {
+            scanCGImage(kind: "aadhaar", image: image)
+            return
+        }
+        // Front pehle process hoke deliver ho, phir back — JS dono ko side hint ke saath merge karega
+        scanCGImage(kind: "aadhaar", image: front, side: "front") { [weak self] in
+            self?.scanCGImage(kind: "aadhaar", image: image, side: "back")
+        }
+    }
+
+    private func handleDualCancel() {
+        if dualCameraStage == 2, let front = dualFrontImage {
+            // Back shot cancel — front process karo, phir cancel batao (JS front-only merge karega)
+            dualCameraStage = 0
+            dualFrontImage = nil
+            scanCGImage(kind: "aadhaar", image: front, side: "front") { [weak self] in
+                self?.deliverToPage("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()")
+            }
+            return
+        }
+        dualCameraStage = 0
+        dualFrontImage = nil
         deliverToPage("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()")
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true) { [weak self] in
+            self?.handleDualCancel()
+        }
     }
 
     private func showToast(_ text: String) {
@@ -257,18 +311,23 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         return "\"\""
     }
 
-    private func deliverToPage(_ js: String) {
+    private func deliverToPage(_ js: String, completion: (() -> Void)? = nil) {
         DispatchQueue.main.async { [weak self] in
-            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+            if let completion = completion {
+                self?.webView.evaluateJavaScript(js) { _, _ in completion() }
+            } else {
+                self?.webView.evaluateJavaScript(js, completionHandler: nil)
+            }
         }
     }
-    private func deliverProcess(kind: String, qr: String?, text: String?) {
+    private func deliverProcess(kind: String, qr: String?, text: String?, side: String? = nil, completion: (() -> Void)? = nil) {
         var obj: [String: Any] = [:]
         if let qr = qr, !qr.isEmpty { obj["qr"] = qr }
         if let text = text, !text.isEmpty { obj["text"] = text }
+        if let side = side { obj["side"] = side }
         let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
         let jsonString = String(data: data, encoding: .utf8) ?? "{}"
-        deliverToPage("window.__cgRegScanProcessed && window.__cgRegScanProcessed(" + Self.jsString(kind) + "," + Self.jsString(jsonString) + ")")
+        deliverToPage("window.__cgRegScanProcessed && window.__cgRegScanProcessed(" + Self.jsString(kind) + "," + Self.jsString(jsonString) + ")", completion: completion)
     }
 
     // On-device only: Vision framework, image kabhi device se bahar nahi jati
@@ -282,10 +341,10 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     /// Camera/gallery dono ke liye common pipeline: orientation fix -> QR(original) -> QR(enhanced) -> OCR(enhanced)
-    private func scanCGImage(kind: String, image: UIImage) {
+    private func scanCGImage(kind: String, image: UIImage, side: String? = nil, completion: (() -> Void)? = nil) {
         let normalized = Self.normalizeOrientation(image)
         guard let cgImage = normalized.cgImage else {
-            deliverProcess(kind: kind, qr: nil, text: "ERROR")
+            deliverProcess(kind: kind, qr: nil, text: "ERROR", side: side, completion: completion)
             return
         }
         let enhanced = Self.enhanceForOCR(cgImage) ?? cgImage
@@ -297,16 +356,16 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
                 if let cardEnhanced = Self.enhanceForOCR(card) { images.append(cardEnhanced) }
             }
             self.detectQR(in: cgImage) { qr in
-                if let qr = qr { self.runOcrBatch(kind: kind, images: images, qr: qr); return }
+                if let qr = qr { self.runOcrBatch(kind: kind, images: images, qr: qr, side: side, completion: completion); return }
                 self.detectQR(in: enhanced) { qr2 in
-                    if let qr2 = qr2 { self.runOcrBatch(kind: kind, images: images, qr: qr2); return }
+                    if let qr2 = qr2 { self.runOcrBatch(kind: kind, images: images, qr: qr2, side: side, completion: completion); return }
                     if let card = card {
                         self.detectQR(in: card) { qr3 in
-                            self.runOcrBatch(kind: kind, images: images, qr: qr3)
+                            self.runOcrBatch(kind: kind, images: images, qr: qr3, side: side, completion: completion)
                         }
                         return
                     }
-                    self.runOcrBatch(kind: kind, images: images, qr: nil)
+                    self.runOcrBatch(kind: kind, images: images, qr: nil, side: side, completion: completion)
                 }
             }
         }
@@ -390,23 +449,18 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         let controls = CIFilter(name: "CIColorControls")
         controls?.setValue(scaled, forKey: kCIInputImageKey)
         controls?.setValue(NSNumber(value: 0.0), forKey: kCIInputSaturationKey)
-        controls?.setValue(NSNumber(value: 1.65), forKey: kCIInputContrastKey)
-        controls?.setValue(NSNumber(value: 0.03), forKey: kCIInputBrightnessKey)
-        var out = controls?.outputImage ?? scaled
-        if let sharpen = CIFilter(name: "CISharpenLuminance") {
-            sharpen.setValue(out, forKey: kCIInputImageKey)
-            sharpen.setValue(NSNumber(value: 0.5), forKey: kCIInputSharpnessKey)
-            out = sharpen.outputImage ?? out
-        }
+        controls?.setValue(NSNumber(value: 1.4), forKey: kCIInputContrastKey)
+        controls?.setValue(NSNumber(value: 0.02), forKey: kCIInputBrightnessKey)
+        let out = controls?.outputImage ?? scaled
         let ctx = CIContext(options: nil)
         return ctx.createCGImage(out, from: out.extent)
     }
 
     // Multiple OCR passes (original/enhanced/card-crop) — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo.
     // qr bhi diya ho to {qr, bestText} dono deliver karo (page merge karta hai)
-    private func runOcrBatch(kind: String, images: [CGImage], qr: String? = nil) {
+    private func runOcrBatch(kind: String, images: [CGImage], qr: String? = nil, side: String? = nil, completion: (() -> Void)? = nil) {
         let total = images.count
-        guard total > 0 else { deliverProcess(kind: kind, qr: qr, text: nil); return }
+        guard total > 0 else { deliverProcess(kind: kind, qr: qr, text: nil, side: side, completion: completion); return }
         let lock = NSLock()
         var results = [String?](repeating: nil, count: total)
         var doneCount = 0
@@ -425,10 +479,10 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
                 if sc > bestScore { bestScore = sc; best = (tt == "ERROR") ? nil : tt }
             }
             if let qr = qr {
-                self.deliverProcess(kind: kind, qr: qr, text: best)
+                self.deliverProcess(kind: kind, qr: qr, text: best, side: side, completion: completion)
                 return
             }
-            self.deliverProcess(kind: kind, qr: nil, text: best ?? "ERROR")
+            self.deliverProcess(kind: kind, qr: nil, text: best ?? "ERROR", side: side, completion: completion)
         }
         for (i, img) in images.enumerated() {
             recognizeText(cgImage: img) { text in

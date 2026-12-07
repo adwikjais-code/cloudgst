@@ -482,8 +482,13 @@
     var n = items.length;
     var cls = items.map(function (it) { return classifyAadhaarSide(it.text, it.qr); });
     var frontIdx = -1, backIdx = -1, i;
-    for (i = 0; i < n; i++) { if (cls[i] === 'front' && frontIdx < 0) frontIdx = i; }
-    for (i = 0; i < n; i++) { if (cls[i] === 'back' && backIdx < 0) backIdx = i; }
+    for (i = 0; i < n; i++) {                                                  // native sequence side hints — sabse reliable
+      var h = items[i] && items[i].side;
+      if (h === 'front' && frontIdx < 0) frontIdx = i;
+      else if (h === 'back' && backIdx < 0) backIdx = i;
+    }
+    for (i = 0; i < n; i++) { if (cls[i] === 'front' && frontIdx < 0 && i !== backIdx) frontIdx = i; }
+    for (i = 0; i < n; i++) { if (cls[i] === 'back' && backIdx < 0 && i !== frontIdx) backIdx = i; }
     for (i = 0; i < n; i++) {                                                   // QR XML = sab kuch wala image sabse pehle khali slot leta hai
       if (cls[i] === 'both') {
         if (frontIdx < 0 && i !== backIdx) frontIdx = i;
@@ -526,8 +531,8 @@
   }
 
   // Dual scan (dono sides ek saath): camera mode = 2 sequential shots; gallery mode = multi-select 2 photos
-  var dualScan = { mode: null, results: [] };
-  function resetDualScan() { dualScan.mode = null; dualScan.results = []; }
+  var dualScan = { mode: null, results: [], nativeSequence: false };
+  function resetDualScan() { dualScan.mode = null; dualScan.results = []; dualScan.nativeSequence = false; }
 
   var PAN_FIELDS = [
     { key: 'panFirst', label: 'First Name (Cardholder)' },
@@ -849,7 +854,7 @@
           '<div style="display:flex;gap:6px;margin:-2px 2px 2px;">' +
             '<button type="button" id="__cgRSPanGal" class="__cgRSLinkBtn">📁 PAN — gallery/photos</button>' +
           '</div>' +
-          '<button type="button" id="__cgRSAadDualBtn" class="__cgRSSideBtn" style="display:block;width:calc(100% - 4px);margin:0 2px 2px;background:#6d28d9;border-color:#6d28d9;color:#fff;font-size:11.5px;padding:8px 4px;">📷 Aadhaar — Dono sides ek saath<span style="display:block;font-size:9px;font-weight:600;color:#e9d5ff;">camera do baar khulega ya gallery se 2 photos — fields auto-merge</span></button>' +
+          '<button type="button" id="__cgRSAadDualBtn" class="__cgRSSideBtn" style="display:block;width:calc(100% - 4px);margin:0 2px 2px;background:#6d28d9;border-color:#6d28d9;color:#fff;font-size:11.5px;padding:8px 4px;">📷 Aadhaar — Dono sides ek saath<span style="display:block;font-size:9px;font-weight:600;color:#e9d5ff;">back to back: FRONT, phir BACK photos — fields auto-merge</span></button>' +
 
           '<div style="display:flex;gap:6px;margin:0 2px 4px;">' +
             '<button type="button" id="__cgRSAadDualGal" class="__cgRSLinkBtn" style="font-weight:800;color:#6d28d9;">📁 Dono — 2 photos select karo</button>' +
@@ -885,7 +890,8 @@
     }
     window.__cgRegScanCameraFallback = function (kind) {
       setStatus('Camera available nahi — gallery/photos se chunein.');
-      var side = pendingAadhaarSides.length ? pendingAadhaarSides[0] : null;
+      if (kind !== 'pan' && dualScan.mode) resetDualScan();   // native dual sequence gir gaya — state saaf karo
+      setPendingAadhaarSide(kind === 'aadhaar' ? 'front' : null);
       var sel = kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadDualFile';
       var input = host.querySelector(sel);
       if (input) input.click();
@@ -993,10 +999,20 @@
       var obj = payload && typeof payload === 'object' ? payload : JSON.parse(String(payload || '{}'));
       var qr0 = obj && obj.qr ? String(obj.qr) : null;
       var text0 = obj && obj.text ? String(obj.text) : null;
+      var sideHint = obj && (obj.side === 'front' || obj.side === 'back') ? obj.side : null;
       if (dualScan.mode) {
         if (pendingAadhaarSides.length) pendingAadhaarSides.shift();
-        dualScan.results.push({ qr: qr0, text: text0 });
+        dualScan.results.push({ qr: qr0, text: text0, side: sideHint });
         try { updateRawView(text0, qr0); } catch (_) {}
+        if (dualScan.nativeSequence) {          // aadhaar_dual: native back-to-back capture — camera JS se dubara nahi kholna
+          if (dualScan.results.length < 2) {
+            setStatus(sideHint === 'back' ? 'Back ✓ — Front bhi processing me hai…' : 'Front ✓ ho gaya — Back bhi processing me hai…');
+            armNativeDualWatchdog();
+            return;
+          }
+          finalizeDualScan();
+          return;
+        }
         if (dualScan.mode === 'camera' && dualScan.results.length === 1) {
           setStatus('Front ✓ ho gaya — ab CARD KA BACK side dikhayein (camera 1-2 sec me dobara khulega)…');
           setTimeout(function () {
@@ -1183,15 +1199,31 @@
     var input = panelEl && panelEl.querySelector('#__cgRSAadDualFile');
     if (input) input.click();
   }
+  // Safety net: native camera sequence ke 2nd result ke na aane par bhi flow dobhi na rahe
+  function armNativeDualWatchdog() {
+    try { if (window.__cgRSWatchdog) clearTimeout(window.__cgRSWatchdog); } catch (_) {}
+    window.__cgRSWatchdog = setTimeout(function () {
+      if (!dualScan.mode) return;
+      if (dualScan.results.length >= 1) {
+        setStatus('Back side scan timeout — jo photo mili wahi apply kar rahe hain…');
+        finalizeDualScan();
+      } else {
+        resetDualScan();
+        setStatus('Scan timeout — dobara try karein.');
+      }
+    }, 90000);
+  }
   function startDualCameraScan() {
     var nativeCam = window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function';
     if (nativeCam) {
       dualScan.mode = 'camera';
       dualScan.results = [];
+      dualScan.nativeSequence = true;   // native dono shots ek ke baad ek khud dikhayega
       setPendingAadhaarSide('front');
       setPanelCollapsed(false);
-      setStatus('Camera khul raha hai — pehle FRONT side ki photo lo…');
-      try { window.CloudGSTNative.regScanCamera('aadhaar'); return; } catch (_) { resetDualScan(); /* gallery pe gir jayein */ }
+      setStatus('Camera khul raha hai — pehle FRONT photo lo, BACK wala camera khud khulega…');
+      armNativeDualWatchdog();
+      try { window.CloudGSTNative.regScanCamera('aadhaar_dual'); return; } catch (_) { resetDualScan(); /* gallery pe gir jayein */ }
     }
     var input = panelEl && panelEl.querySelector('#__cgRSAadDualFile');
     if (input) input.click();
