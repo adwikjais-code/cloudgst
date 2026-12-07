@@ -611,7 +611,7 @@ public class RegBrowserActivity extends Activity {
         if (t == null) return -1;
         int score = 0;
         if (java.util.regex.Pattern.compile("[A-Za-z]{5}[0-9]{4}[A-Za-z]").matcher(t).find()) score += 6;
-        java.util.regex.Matcher dm = java.util.regex.Pattern.compile("\b\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}\b").matcher(t);
+        java.util.regex.Matcher dm = java.util.regex.Pattern.compile("\\b\\d{1,2}[/\\-.]\\d{1,2}[/\\-.]\\d{4}\\b").matcher(t);
         int d = 0;
         while (dm.find() && d < 3) { d++; score += 3; }
         java.util.regex.Matcher wm = java.util.regex.Pattern.compile("[A-Za-z]{3,}").matcher(t);
