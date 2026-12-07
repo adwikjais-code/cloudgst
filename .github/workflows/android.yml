@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.50
+  RELEASE_TAG: android-v6.3.51
 
 jobs:
   build:
@@ -120,19 +120,20 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.50 — New GST Reg PAN/Aadhaar Scanner)
+          ## CloudGST Android APK (v6.3.51 — New GST Reg PAN/Aadhaar Scanner)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.50.apk** download karein.
+          1. Neeche **CloudGST-v6.3.51.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.50 Update:
-          - 🪪 **Aadhaar back-side OCR + iOS Vision hardening (v6.3.50):** Back-side scan ab Vision ke merged lines (address + 1947/www.uidai.gov.in ek hi line me) me bhi seedha address/PIN/state/district nikaalta hai — footer junk line **काटकर prefix rakha jata hai** (poori line drop nahi), rotated 'Print Date' line drop, English 'Address:' block Hindi block se **prefer** hota hai (district English me). State ab Hindi me bhi match hota hai (Latin ko priority — GST dropdown ke liye). iOS Vision: usesLanguageCorrection **band** (naam garbage se bachne ke liye), recognitionLanguages **en-US + hi-IN** (Devanagari lines), minimumTextHeight **0.008** (chhoti card text).
-          - 🪪 **Aadhaar Front + Back dono scan (v6.3.50):** Registration panel me ab Aadhaar ke **dono sides ke alag scan buttons** hain — **📷 Front** (naam • DOB • Aadhaar no • gender) aur **📷 Back** (address • PIN • state • district). Dono ke fields automatically merge ho jate hain. Back side seedha address parse karta hai (UIDAI footer/junk filter), aur front par DOB ab **birth-date wali line se** aata hai — Issue Date line galat DOB nahi ban sakti. iOS Vision weak OCR ke liye naam line Devanagari naam ke turant baad wali English line prefer karti hai.
-          - 🛠️ **QR + OCR dono ab saath chalte hain (v6.3.50):** PAN 2.0 dense secure-QR ka data ek signed blob hota hai — pehle sirf QR padha jata tha aur uske andar ka ek stray 10-char token (jaise "OZSQO0000O") PAN ki jagah chala jata tha, naam/father/DOB khali rehte the. Ab **QR milne par bhi OCR hamesha chalta hai** (Android ML Kit • iOS Vision • Windows tesseract) aur dono results **per-field merge** hote hain: structured QR (pan/dob/name markers) strong mana jata hai, marker-less lamba blob me PAN-jaisa token OCR ke sahi data ko kabhi overwrite nahi karta — wahan weak QR-PAN sirf tab lagta hai jab OCR se PAN na mila ho. Aadhaar secure-QR XML hamesha sabse strong rehta hai.
-          - 🎯 **Card anchor parse + OCR pick (v6.3.50):** "Naam / Father's Name / Date of Birth" marker lines ke anchors se values pick hoti hain — signature-scribble junk ("ARE TRA" jaisi) aur loose name-lines ab galat fields me nahi jati (jaise is baar cardholder me ARE TRA, father me ADWIK aa gaya tha — ab sahi ADWIK JAISWAL / KRISHNA CHAND JAISWAL / DOB aayegi). PAN 2.0 dense-QR cards ke liye: OCR ab **original + enhanced dono images** pe chalta hai aur jise zyada signal (PAN/DOB/naam) mile wahi deliver hoti hai (Android ML Kit • iOS Vision • Windows tesseract).
+          Naya v6.3.51 Update:
+          - 🛠️ **Aadhaar scan debug + DOB safety (v6.3.51):** Panel me ab **🔎 Raw OCR text** toggle hai — scan ke baad mile text ko dekh/copy kar sakte hain (support ke liye — on-device hi). DOB ab **Print Date ko kabhi DOB nahi banta** (Print/Generated/Download lines DOB fallback se exclude; marker-less Aadhaar back-scan DOB khali chhodega, galat date nahi). iOS enhanced OCR: contrast 1.65 + sharpen.
+          - 🪪 **Aadhaar back-side OCR + iOS Vision hardening (v6.3.51):** Back-side scan ab Vision ke merged lines (address + 1947/www.uidai.gov.in ek hi line me) me bhi seedha address/PIN/state/district nikaalta hai — footer junk line **काटकर prefix rakha jata hai** (poori line drop nahi), rotated 'Print Date' line drop, English 'Address:' block Hindi block se **prefer** hota hai (district English me). State ab Hindi me bhi match hota hai (Latin ko priority — GST dropdown ke liye). iOS Vision: usesLanguageCorrection **band** (naam garbage se bachne ke liye), recognitionLanguages **en-US + hi-IN** (Devanagari lines), minimumTextHeight **0.008** (chhoti card text).
+          - 🪪 **Aadhaar Front + Back dono scan (v6.3.51):** Registration panel me ab Aadhaar ke **dono sides ke alag scan buttons** hain — **📷 Front** (naam • DOB • Aadhaar no • gender) aur **📷 Back** (address • PIN • state • district). Dono ke fields automatically merge ho jate hain. Back side seedha address parse karta hai (UIDAI footer/junk filter), aur front par DOB ab **birth-date wali line se** aata hai — Issue Date line galat DOB nahi ban sakti. iOS Vision weak OCR ke liye naam line Devanagari naam ke turant baad wali English line prefer karti hai.
+          - 🛠️ **QR + OCR dono ab saath chalte hain (v6.3.51):** PAN 2.0 dense secure-QR ka data ek signed blob hota hai — pehle sirf QR padha jata tha aur uske andar ka ek stray 10-char token (jaise "OZSQO0000O") PAN ki jagah chala jata tha, naam/father/DOB khali rehte the. Ab **QR milne par bhi OCR hamesha chalta hai** (Android ML Kit • iOS Vision • Windows tesseract) aur dono results **per-field merge** hote hain: structured QR (pan/dob/name markers) strong mana jata hai, marker-less lamba blob me PAN-jaisa token OCR ke sahi data ko kabhi overwrite nahi karta — wahan weak QR-PAN sirf tab lagta hai jab OCR se PAN na mila ho. Aadhaar secure-QR XML hamesha sabse strong rehta hai.
+          - 🎯 **Card anchor parse + OCR pick (v6.3.51):** "Naam / Father's Name / Date of Birth" marker lines ke anchors se values pick hoti hain — signature-scribble junk ("ARE TRA" jaisi) aur loose name-lines ab galat fields me nahi jati (jaise is baar cardholder me ARE TRA, father me ADWIK aa gaya tha — ab sahi ADWIK JAISWAL / KRISHNA CHAND JAISWAL / DOB aayegi). PAN 2.0 dense-QR cards ke liye: OCR ab **original + enhanced dono images** pe chalta hai aur jise zyada signal (PAN/DOB/naam) mile wahi deliver hoti hai (Android ML Kit • iOS Vision • Windows tesseract).
           - 📷 **Camera + field-show fix (v6.3.46):** 📷 PAN Scan / Aadhaar Scan ab **seedha device ka native camera** kholte hain — camera option na dikhne wala issue fix (Android me photo-picker ke saath "Take photo" bhi aata hai; panel me 📁 Gallery alag se). **"5 fields mile" likhne ke bawajood fields khali dikhte the — fix:** native se aane wala saved-data restore ab sirf khali fields bharta hai (fresh scan kabhi overwrite nahi hota), panel agar page ke DOM se hatt gaya ho to re-attach hoke render hota hai, status ab panel-scoped. OCR behtar: chhoti/blur photos **upscale + grayscale + contrast** karke padhi jati hain (Android ML Kit / iOS Vision / Windows tesseract), orientation auto-fix, QR enhanced image pe bhi retry. PAN naam ke liye **2+ words wali line ko priority** (ek-shabd junk "ERAS" jaise reject).
           - 🔧 **Scan refresh fix (v6.3.45):** Ab naya scan purane saved values ko poori tarah replace karta hai (purana naam bar-bar nahi dikhega). Status line ab batata hai **kaunse fields  mile** (naam/PAN/DOB etc.) — khali-scan par "details nahi mile" likhta hai, galat success nahi. PAN naam lines **mixed case** me bhi detect hoti hain. Scan hone par panel khud khul jata hai. Angular fields (mat-select/contenteditable) ke liye bhi fill support behtar.
           - 🔧 **Scan fix (v6.3.44):** Document upload/scan karne par ab image page me load hi nahi hoti — file bytes seedha device ke native scanner (QR + OCR) ko jate hain. Pehle portal ke security rules (CSP) ki wajah se image block ho jati thi, isliye values nahi aati thi — **ab ye theek hai**. QR: Android (ML Kit) • iOS (Vision) • Windows (jsQR + tesseract.js) — sab on-device. Clear, seedhi, poori card-photo lein.
@@ -145,13 +146,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.50.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_50.zip" app)
-          ls -lh "CloudGST-v6.3.50.apk" "CloudGST_web_v6_3_50.zip"
+          cp CloudGST.apk CloudGST-v6.3.51.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_51.zip" app)
+          ls -lh "CloudGST-v6.3.51.apk" "CloudGST_web_v6_3_51.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.50.apk" "CloudGST.apk" "CloudGST_web_v6_3_50.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.51.apk" "CloudGST.apk" "CloudGST_web_v6_3_51.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.50 (New GST Reg PAN/Aadhaar Scanner)" \
+            --title "CloudGST Android v6.3.51 (New GST Reg PAN/Aadhaar Scanner)" \
             --notes-file notes.md
