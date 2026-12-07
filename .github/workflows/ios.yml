@@ -92,7 +92,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log || { echo '===== xcodebuild FAILED — last 150 lines ====='; tail -n 150 build.log; exit 65; }
+            build 2>&1 | tee build.log || { echo '===== xcodebuild FAILED ====='; grep -E -i 'error|fatal' build.log | head -30 | while IFS= read -r line; do echo "::error title=xcodebuild::$line"; done; exit 65; }
 
       - name: Package CloudGST.ipa & verify
         run: |
