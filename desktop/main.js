@@ -13,6 +13,7 @@ const MAX_SLOTS = 5;
 const PREFERRED_PORT = 18472;
 
 let mainWin = null;
+let regWinRef = null;
 let assetServer = null;
 let serverPort = PREFERRED_PORT;
 
@@ -305,6 +306,37 @@ function registerIpc() {
     if (!REG_AUTOFILL_JS || !target || target.isDestroyed()) return;
     target.executeJavaScript(REG_AUTOFILL_JS, true).catch(() => {});
   };
+  const loadRegScanJs = () => {
+    const candidates = [
+      path.join(__dirname, "app", "js", "reg-scan.js"),
+      path.join(__dirname, "..", "android", "app", "src", "main", "assets", "app", "js", "reg-scan.js"),
+      path.join(__dirname, "..", "web", "js", "reg-scan.js")
+    ];
+    for (const c of candidates) {
+      try { const s = fs.readFileSync(c, "utf8"); if (s && s.trim()) return s; } catch (_) {}
+    }
+    return "";
+  };
+  const loadRegJsQr = () => {
+    const candidates = [
+      path.join(__dirname, "app", "vendor", "jsQR.js"),
+      path.join(__dirname, "..", "android", "app", "src", "main", "assets", "app", "vendor", "jsQR.js"),
+      path.join(__dirname, "..", "web", "vendor", "jsQR.js")
+    ];
+    for (const c of candidates) {
+      try { const s = fs.readFileSync(c, "utf8"); if (s && s.trim()) return s; } catch (_) {}
+    }
+    return "";
+  };
+  const REG_SCAN_JS = loadRegScanJs();
+  const REG_JSQR_JS = loadRegJsQr();
+  const injectRegScan = (target) => {
+    if (!target || target.isDestroyed()) return;
+    if (REG_JSQR_JS) target.executeJavaScript(REG_JSQR_JS, true).catch(() => {});
+    if (REG_SCAN_JS) target.executeJavaScript(REG_SCAN_JS, true).catch(() => {});
+  };
+  const REG_SCAN_STORE_FILE = () => path.join(app.getPath("userData"), "cg-reg-scan.json");
+
   ipcMain.on("cg:openReg", () => {
     try {
       const regWin = new BrowserWindow({
@@ -317,11 +349,15 @@ function registerIpc() {
         icon: resolveIconPath(),
         autoHideMenuBar: true,
         webPreferences: {
+          // scanned data is saved via the native userData bridge (cg-reg-scan.json) — page storage stays ephemeral
           partition: "reg_" + Date.now(),
           contextIsolation: true,
-          nodeIntegration: false
+          nodeIntegration: false,
+          preload: path.join(__dirname, "preload-reg.js")
         }
       });
+      regWinRef = regWin;
+      regWin.on("closed", () => { if (regWinRef === regWin) regWinRef = null; });
       regWin.webContents.setWindowOpenHandler(({ url }) => {
         try {
           const host = String((new URL(url)).hostname || "").toLowerCase();
@@ -330,12 +366,86 @@ function registerIpc() {
         if (url && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
         return { action: "deny" };
       });
-      regWin.webContents.on("did-finish-load", () => injectRegAutofill(regWin.webContents));
-      regWin.webContents.on("did-navigate-in-page", () => injectRegAutofill(regWin.webContents));
+      regWin.webContents.on("did-finish-load", () => {
+        injectRegAutofill(regWin.webContents);
+        injectRegScan(regWin.webContents);
+      });
+      regWin.webContents.on("did-navigate-in-page", () => {
+        injectRegAutofill(regWin.webContents);
+        injectRegScan(regWin.webContents);
+      });
       regWin.loadURL("https://reg.gst.gov.in/registration/").catch(() => {});
     } catch (e) {
       // Last resort: system browser me khol do
       try { shell.openExternal("https://reg.gst.gov.in/registration/"); } catch (_) {}
+    }
+  });
+
+  // ---- New Registration PAN/Aadhaar scanner bridge (sirf reg window ke liye) ----
+  ipcMain.on("cg:regToast", (_ev, msg) => {
+    const text = String(msg || "").replace(/[\\"']/g, " ").slice(0, 300);
+    const target = regWinRef && !regWinRef.isDestroyed() ? regWinRef : null;
+    if (target) {
+      target.webContents.executeJavaScript(
+        `(function(){var d=document.getElementById('__cgRegToast');if(!d){d=document.createElement('div');d.id='__cgRegToast';d.style.cssText='position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#12265C;color:#fff;font:600 13px system-ui;padding:10px 18px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.4);max-width:90%;';document.body.appendChild(d);}d.textContent=${JSON.stringify(text)};clearTimeout(window.__cgRegToastT);window.__cgRegToastT=setTimeout(function(){try{d.remove();}catch(e){}},2600);})()`,
+        true
+      ).catch(() => {});
+    } else {
+      notifyUiToast(text);
+    }
+  });
+
+  ipcMain.on("cg:regScanStore", (_ev, arg) => {
+    try {
+      const file = REG_SCAN_STORE_FILE();
+      const action = arg && arg.action;
+      if (action === "save") {
+        fs.writeFileSync(file, String((arg && arg.json) || ""), "utf8");
+        return;
+      }
+      if (action === "clear") {
+        try { fs.unlinkSync(file); } catch (_) {}
+        return;
+      }
+      if (action === "load") {
+        let json = "";
+        try { json = fs.readFileSync(file, "utf8"); } catch (_) {}
+        const target = regWinRef && !regWinRef.isDestroyed() ? regWinRef : null;
+        if (target) {
+          target.webContents.executeJavaScript(
+            `window.__cgRegScanLoaded && window.__cgRegScanLoaded(${JSON.stringify(json)})`,
+            true
+          ).catch(() => {});
+        }
+      }
+    } catch (_) {}
+  });
+
+  ipcMain.on("cg:regScanOcr", async (_ev, arg) => {
+    const kind = String((arg && arg.kind) || "pan");
+    const b64 = String((arg && arg.b64) || "");
+    const deliver = (text) => {
+      const target = regWinRef && !regWinRef.isDestroyed() ? regWinRef : null;
+      if (!target) return;
+      target.webContents.executeJavaScript(
+        `window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(${JSON.stringify(kind)},${JSON.stringify(text)})`,
+        true
+      ).catch(() => {});
+    };
+    try {
+      const { createWorker } = require("tesseract.js");
+      const langPath = path.join(__dirname, "node_modules", "@tesseract.js-data", "eng", "4.0.0");
+      const cachePath = path.join(app.getPath("userData"), "tess-cache");
+      const worker = await createWorker("eng", 1, { langPath, gzip: true, cachePath });
+      try {
+        const { data } = await worker.recognize(Buffer.from(b64, "base64"));
+        const text = data && data.text ? String(data.text) : "";
+        deliver(text.trim() ? text : "ERROR");
+      } finally {
+        try { await worker.terminate(); } catch (_) {}
+      }
+    } catch (_) {
+      deliver("ERROR");
     }
   });
 

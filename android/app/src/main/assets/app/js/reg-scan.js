@@ -1,0 +1,674 @@
+// New GST Registration — PAN / Aadhaar Scanner (on-device, nothing uploaded)
+//
+// In-app registration browser me drag panel khulta hai jisme:
+//   - 📷 PAN Scan / 📷 Aadhaar Scan buttons (camera ya gallery)
+//   - OCR/QR decoding sirf device pe hota hai; image kabhi kisi server pe NAHI jati
+//   - Extracted fields (naam, pita ka naam — first/last, PAN no, DOB, gender,
+//     address, Aadhaar no) editable hain aur device pe SAVE hote hain
+//     (clear karne ke liye 🗑️ Clear button)
+//   - GST form me field focus karke us row ke "⤵" pe click karein — value type ho jayegi
+//
+// Node tests ke liye parsing functions module.exports se bhi available hain.
+
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) { module.exports = api; return; }
+  root.CloudGSTRegScan = api;
+  try {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () { api.installUI(); }, { once: true });
+    } else {
+      api.installUI();
+    }
+  } catch (e) { try { api.installUI(); } catch (_) {} }
+})(typeof window !== 'undefined' ? window : this, function () {
+  'use strict';
+
+  var PAN_RE = /\b[A-Z]{5}[0-9]{4}[A-Z]\b/;
+  var AADHAAR_RE = /\b(\d{4})[- ]?(\d{4})[- ]?(\d{4})\b/;
+
+  // ---------- pure helpers (node-testable) ----------
+
+  function normSpaces(s) {
+    return String(s == null ? '' : s).replace(/ /g, ' ').replace(/[ \t]+/g, ' ').trim();
+  }
+
+  function splitName(full) {
+    var toks = normSpaces(String(full || '').toUpperCase()).split(/\s+/).filter(Boolean);
+    if (!toks.length) return { first: '', middle: '', last: '' };
+    if (toks.length === 1) return { first: toks[0], middle: '', last: '' };
+    if (toks.length === 2) return { first: toks[0], middle: '', last: toks[1] };
+    return { first: toks[0], middle: toks.slice(1, -1).join(' '), last: toks[toks.length - 1] };
+  }
+
+  function formatAadhaar(raw) {
+    var d = String(raw || '').replace(/\D/g, '');
+    if (d.length === 12) return d.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3');
+    return d;
+  }
+
+  function normGender(g) {
+    var t = String(g || '').trim().toUpperCase();
+    if (!t) return '';
+    if (/^(M\b|MALE|पुरुष)/.test(t)) return 'Male';
+    if (/^(F\b|FEMALE|महिला)/.test(t)) return 'Female';
+    if (/TRANS/.test(t)) return 'Transgender';
+    return '';
+  }
+
+  // PAN ka strict regex + OCR confusable repair (O<->0, I/L<->1, S<->5, Z<->2, B<->8, G<->6, A<->4, E<->3)
+  var PAN_TO_DIGIT = { O: '0', I: '1', L: '1', S: '5', Z: '2', B: '8', G: '6', A: '4', E: '3', T: '7', Q: '9' };
+  var PAN_TO_LETTER = { '0': 'O', '1': 'I', '5': 'S', '2': 'Z', '8': 'B', '6': 'G', '4': 'A', '3': 'E', '7': 'T', '9': 'Q' };
+
+  function repairPanTokenCost(tok) {
+    var t = String(tok || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (t.length !== 10) return null;
+    var out = [];
+    var cost = 0;
+    for (var i = 0; i < 10; i++) {
+      var ch = t.charAt(i);
+      var isLetterPos = (i < 5 || i === 9);
+      if (isLetterPos) {
+        if (/[A-Z]/.test(ch)) { out.push(ch); }
+        else if (PAN_TO_LETTER[ch]) { out.push(PAN_TO_LETTER[ch]); cost++; }
+        else { return null; }
+      } else {
+        if (/[0-9]/.test(ch)) { out.push(ch); }
+        else if (PAN_TO_DIGIT[ch]) { out.push(PAN_TO_DIGIT[ch]); cost++; }
+        else { return null; }
+      }
+    }
+    var cand = out.join('');
+    return PAN_RE.test(cand) ? { pan: cand, cost: cost } : null;
+  }
+
+  function findPan(raw) {
+    var text = String(raw || '').toUpperCase();
+    var strict = text.match(PAN_RE);
+    if (strict) return strict[0];
+    var tokens = text.match(/[A-Z0-9]{10,12}/g) || [];
+    var best = null;
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      for (var off = 0; off + 10 <= t.length; off++) {
+        var r = repairPanTokenCost(t.substr(off, 10));
+        if (r && (!best || r.cost < best.cost)) best = r;
+      }
+    }
+    return best ? best.pan : '';
+  }
+
+  function isLikelyPanNameLine(l) {
+    var t = normSpaces(l).toUpperCase();
+    if (!/^[A-Z][A-Z .'&()-]{1,58}$/.test(t)) return false;
+    if (t.replace(/[^A-Z]/g, '').length < 2) return false;
+    if (/(INCOME|TAX|DEPARTMENT|GOVT|GOVERNMENT|INDIA|PERMANENT|ACCOUNT|NUMBER|DOB|FATHER|MOTHER|SIGNATURE|DATE|BIRTH|CARD|PANCARD|PAN\s*CARD|VALID|APPLIED|ISSUE)/.test(t)) return false;
+    return true;
+  }
+
+  function isLikelyAadhaarNameLine(l) {
+    var t = normSpaces(l);
+    if (!/^[A-Za-z][A-Za-z .'&()-]{1,58}$/.test(t)) return false;
+    var up = t.toUpperCase();
+    if (/(GOVERNMENT|UIDAI|INDIA|UNIQUE|IDENTIFICATION|AUTHORITY|AADHAAR|DOB|MALE|FEMALE|ENROLMENT|ENROLLMENT|VID|HELP|VALID|DOWNLOAD|SECURE|QR|GENERATED|ISSUE|MERA|ADHIKAR)/.test(up)) return false;
+    if (/^(DOB|YOB|MALE|FEMALE|TRANSGENDER)\b/.test(up)) return false;
+    if (/^\d/.test(up)) return false;
+    return true;
+  }
+
+  function parsePanText(raw) {
+    var text = String(raw || '').replace(/ /g, ' ');
+    var out = {
+      panNo: '', dob: '',
+      panFirst: '', panMiddle: '', panLast: '',
+      fatherFirst: '', fatherMiddle: '', fatherLast: ''
+    };
+    out.panNo = findPan(text);
+    var dm = text.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/);
+    if (dm) {
+      var d = dm[1].padStart(2, '0'), m = dm[2].padStart(2, '0');
+      out.dob = d + '/' + m + '/' + dm[3];
+    }
+    var lines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
+    var nameLines = lines.filter(isLikelyPanNameLine);
+    if (nameLines.length >= 1) {
+      var s = splitName(nameLines[0]);
+      out.panFirst = s.first; out.panMiddle = s.middle; out.panLast = s.last;
+    }
+    if (nameLines.length >= 2) {
+      var s2 = splitName(nameLines[1]);
+      out.fatherFirst = s2.first; out.fatherMiddle = s2.middle; out.fatherLast = s2.last;
+    }
+    return out;
+  }
+
+  function parseAadhaarQrXml(xmlText) {
+    var s = String(xmlText || '');
+    if (!/PrintLetterBarcodeData/i.test(s)) return null;
+    function attr(name) {
+      var m = s.match(new RegExp('(?:^|\\s)' + name + '\\s*=\\s*"([^"]*)"', 'i'));
+      return m ? normSpaces(m[1]) : '';
+    }
+    var uid = attr('uid');
+    var name = attr('name');
+    if (!uid && !name) return null;
+    var co = attr('co'), house = attr('house'), street = attr('street'), lm = attr('lm'), loc = attr('loc'), vtc = attr('vtc'), dist = attr('dist'), state = attr('state');
+    var addr = [co, house, street, lm, loc, vtc, dist, state].filter(Boolean).join(', ');
+    var dobA = attr('dob'), yob = attr('yob');
+    var dob = dobA || (yob ? '01/01/' + yob : '');
+    var sn = splitName((name || '').toUpperCase());
+    return {
+      aadhaarNo: formatAadhaar(uid),
+      aadhaarFirst: sn.first, aadhaarMiddle: sn.middle, aadhaarLast: sn.last,
+      gender: normGender(attr('gender')),
+      dob: dob,
+      address: addr,
+      pincode: attr('pc'),
+      state: state,
+      district: dist
+    };
+  }
+
+  function parseAadhaarText(raw) {
+    var text = String(raw || '').replace(/ /g, ' ');
+    var out = {
+      aadhaarNo: '', aadhaarFirst: '', aadhaarMiddle: '', aadhaarLast: '',
+      gender: '', dob: '', address: '', pincode: '', state: '', district: ''
+    };
+    var am = text.match(AADHAAR_RE);
+    if (am) out.aadhaarNo = am[1] + ' ' + am[2] + ' ' + am[3];
+
+    var dm = text.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/);
+    if (dm) out.dob = dm[1].padStart(2, '0') + '/' + dm[2].padStart(2, '0') + '/' + dm[3];
+    if (!out.dob) {
+      var ym = text.match(/(?:DOB|YOB|Year\s*of\s*Birth|Birth)\D{0,20}(\d{4})/i);
+      if (ym) out.dob = '01/01/' + ym[1];
+    }
+
+    var gm = text.match(/\b(MALE|FEMALE|TRANSGENDER|पुरुष|महिला)\b/i);
+    if (gm) out.gender = normGender(gm[1]);
+
+    var pins = text.match(/\b[1-9]\d{5}\b/g);
+    if (pins && pins.length) {
+      for (var i = pins.length - 1; i >= 0; i--) {
+        if (!out.aadhaarNo.replace(/\s/g, '').includes(pins[i])) { out.pincode = pins[i]; break; }
+      }
+      if (!out.pincode) out.pincode = pins[pins.length - 1];
+    }
+
+    var lines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
+
+    for (var n = 0; n < lines.length; n++) {
+      if (isLikelyAadhaarNameLine(lines[n])) {
+        var sn = splitName(lines[n].toUpperCase());
+        out.aadhaarFirst = sn.first; out.aadhaarMiddle = sn.middle; out.aadhaarLast = sn.last;
+        break;
+      }
+    }
+
+    // Address = gender wali line ke baad se Aadhaar number wali line tak ke lines
+    var genderIdx = -1, aadIdx = -1;
+    var AADHAAR_IN = /\d{4}[- ]?\d{4}[- ]?\d{4}/;
+    for (var i2 = 0; i2 < lines.length; i2++) {
+      if (genderIdx < 0 && /^(MALE|FEMALE|TRANSGENDER|पुरुष|महिला)\b/i.test(lines[i2])) genderIdx = i2;
+      if (genderIdx >= 0 && AADHAAR_IN.test(lines[i2]) && i2 > genderIdx) { aadIdx = i2; break; }
+    }
+    var addrLines = [];
+    if (genderIdx >= 0 && aadIdx > genderIdx) addrLines = lines.slice(genderIdx + 1, aadIdx);
+    else if (genderIdx >= 0) addrLines = lines.slice(genderIdx + 1, Math.min(lines.length, genderIdx + 5));
+    addrLines = addrLines.filter(function (l) {
+      if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(l)) return false;         // DOB line
+      if (/^(DOB|YOB|DOY|YEAR OF BIRTH)\b/i.test(l)) return false;                   // DOB/YOB line
+      return true;
+    });
+    out.address = addrLines.join(', ').replace(/\s*,\s*,\s*/g, ', ').trim();
+
+    var st = out.address.match(/\b(UTTAR\s+PRADESH|DELHI|MAHARASHTRA|BIHAR|JHARKHAND|GUJARAT|RAJASTHAN|HARYANA|PUNJAB|MADHYA\s+PRADESH|WEST\s+BENGAL|KARNATAKA|TAMIL\s+NADU|TELANGANA|KERALA|ODISHA|CHHATTISGARH|HIMACHAL\s+PRADESH|UTTARAKHAND|ASSAM|GOA|TRIPURA|MANIPUR|MEGHALAYA|NAGALAND|ARUNACHAL\s+PRADESH|MIZORAM|SIKKIM|ANDHRA\s+PRADESH)\b/i);
+    if (st) out.state = normSpaces(st[1]).replace(/\s+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+    var dm2 = out.address.match(/,\s*([^,]+?),\s*[^,]+\s*(?:UTTAR|DELHI|MAH|BIH|JHAR|GUJ|RAJ|HAR|PUN|MAD|WEST|KAR|TAM|TEL|KER|ODI|CHH|HIM|UTT|ASS|GOA)/i);
+    if (dm2) out.district = normSpaces(dm2[1]);
+
+    return out;
+  }
+
+  // ---------- browser-only: panel UI + native OCR bridge ----------
+
+  function emptyScanData() {
+    return {
+      panNo: '', dob: '',
+      panFirst: '', panMiddle: '', panLast: '',
+      fatherFirst: '', fatherMiddle: '', fatherLast: '',
+      aadhaarNo: '', aadhaarFirst: '', aadhaarMiddle: '', aadhaarLast: '',
+      gender: '', dobAadhaar: '', address: '', pincode: '', state: '', district: ''
+    };
+  }
+
+  var scanData = emptyScanData();
+
+  var PAN_FIELDS = [
+    { key: 'panFirst', label: 'First Name (Cardholder)' },
+    { key: 'panMiddle', label: 'Middle Name' },
+    { key: 'panLast', label: 'Last Name' },
+    { key: 'fatherFirst', label: "Father's First Name" },
+    { key: 'fatherMiddle', label: "Father's Middle Name" },
+    { key: 'fatherLast', label: "Father's Last Name" },
+    { key: 'panNo', label: 'PAN Number' },
+    { key: 'dob', label: 'Date of Birth (PAN)' }
+  ];
+  var AADHAAR_FIELDS = [
+    { key: 'aadhaarFirst', label: 'First Name (Aadhaar)' },
+    { key: 'aadhaarMiddle', label: 'Middle Name' },
+    { key: 'aadhaarLast', label: 'Last Name' },
+    { key: 'aadhaarNo', label: 'Aadhaar Number' },
+    { key: 'gender', label: 'Gender' },
+    { key: 'dobAadhaar', label: 'Date of Birth (Aadhaar)' },
+    { key: 'address', label: 'Address' },
+    { key: 'pincode', label: 'PIN Code' },
+    { key: 'state', label: 'State' },
+    { key: 'district', label: 'District' }
+  ];
+
+  var lastFocusEl = null;
+  var panelEl = null;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function toast(msg) {
+    try {
+      if (window.CloudGSTNative && window.CloudGSTNative.toast) { window.CloudGSTNative.toast(String(msg)); return; }
+    } catch (_) {}
+    try { console.log('[RegScan]', msg); } catch (_) {}
+  }
+
+  function trackFocus() {
+    document.addEventListener('focusin', function (e) {
+      var t = e.target;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')) lastFocusEl = t;
+    }, true);
+  }
+
+  function setStatus(msg) {
+    var el = document.getElementById('__cgRSStatus');
+    if (el) el.textContent = msg || '';
+  }
+
+  function saveScan() {
+    try {
+      var json = JSON.stringify(scanData);
+      if (window.CloudGSTNative && window.CloudGSTNative.regScanSave) {
+        window.CloudGSTNative.regScanSave(json);
+        return;
+      }
+      try { window.localStorage.setItem('__cg_reg_scan', json); } catch (_) {}
+    } catch (_) {}
+  }
+
+  function loadScanFromStorage() {
+    try {
+      if (window.CloudGSTNative && window.CloudGSTNative.regScanLoad) {
+        window.CloudGSTNative.regScanLoad(); // native wapas window.__cgRegScanLoaded(json) call karega
+        return;
+      }
+      var raw = null;
+      try { raw = window.localStorage.getItem('__cg_reg_scan'); } catch (_) {}
+      if (raw) applyScanData(JSON.parse(raw));
+    } catch (_) {}
+  }
+
+  function clearScan() {
+    scanData = emptyScanData();
+    try {
+      if (window.CloudGSTNative && window.CloudGSTNative.regScanClear) window.CloudGSTNative.regScanClear();
+    } catch (_) {}
+    try { window.localStorage.removeItem('__cg_reg_scan'); } catch (_) {}
+    renderFields();
+    setStatus('Scanned data clear ho gaya.');
+  }
+
+  function applyScanData(data) {
+    if (!data || typeof data !== 'object') return;
+    var base = emptyScanData();
+    Object.keys(base).forEach(function (k) {
+      if (typeof data[k] === 'string') base[k] = data[k];
+    });
+    // Aadhaar DOB key compatibility
+    if (!base.dobAadhaar && typeof data.dobAadhaar === 'undefined' && data.aadhaarNo) {
+      base.dobAadhaar = data.dob || '';
+    }
+    scanData = base;
+    renderFields();
+  }
+
+  function fireAll(el) {
+    ['input', 'change', 'keyup', 'blur'].forEach(function (n) {
+      try { el.dispatchEvent(new Event(n, { bubbles: true })); } catch (_) {}
+    });
+  }
+
+  function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(String(text));
+        return true;
+      }
+    } catch (_) {}
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = String(text);
+      ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      return true;
+    } catch (_) { return false; }
+  }
+
+  function insertAtFocus(value) {
+    var v = String(value == null ? '' : value);
+    if (!v.trim()) { setStatus('Value khali hai.'); return; }
+    var el = lastFocusEl;
+    if (!el || !document.contains(el)) {
+      if (copyText(v)) { setStatus('Field focus nahi hai — clipboard me copy ho gaya (Ctrl/Cmd+V).'); }
+      else setStatus('Field focus karein, phir ⤵ dabayein.');
+      return;
+    }
+    var tag = el.tagName;
+    try { el.focus(); } catch (_) {}
+    if (tag === 'SELECT') {
+      var matched = false;
+      var target = v.toLowerCase();
+      if (el.options) {
+        for (var i = 0; i < el.options.length; i++) {
+          var o = el.options[i];
+          var ov = String(o.value || '').toLowerCase();
+          var ot = String(o.text || '').toLowerCase().trim();
+          if (ov === target || ot === target || (ot && ot.indexOf(target) !== -1)) {
+            el.selectedIndex = i;
+            fireAll(el);
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched) { setStatus('Dropdown me select ho gaya ✓'); return; }
+      if (copyText(v)) { setStatus('Dropdown match nahi hua — clipboard me copy ho gaya.'); }
+      return;
+    }
+    // Text input/textarea: insertText sabse pehle (React/Angular ke saath kaam karta hai)
+    var inserted = false;
+    try { inserted = !!(document.execCommand && document.execCommand('insertText', false, v)); } catch (_) {}
+    if (!inserted) {
+      try {
+        var proto = tag === 'TEXTAREA' ? window.HTMLTextAreaElement : window.HTMLInputElement;
+        var desc = Object.getOwnPropertyDescriptor(proto.prototype, 'value');
+        if (desc && desc.set) desc.set.call(el, v); else el.value = v;
+        fireAll(el);
+        inserted = true;
+      } catch (_) {}
+    }
+    if (inserted) setStatus('Field me bhar diya ✓');
+    else if (copyText(v)) setStatus('Direct fill nahi ho paya — clipboard me copy ho gaya (Ctrl/Cmd+V).');
+  }
+
+  function fieldRow(group, f) {
+    return (
+      '<label class="__cgRSRow" style="display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">' +
+        '<span style="flex:0 0 132px;font-size:10px;font-weight:700;color:#334155;line-height:1.25;">' + esc(f.label) + '</span>' +
+        '<input data-cgkey="' + esc(f.key) + '" type="text" spellcheck="false" ' +
+          'style="flex:1 1 auto;min-width:0;border:1px solid #cbd5e1;border-radius:6px;padding:3px 6px;font-size:11px;font-weight:600;color:#0f172a;background:#fff;" value="' + esc(scanData[f.key] || '') + '" />' +
+        '<button type="button" class="__cgRSFill" data-cgkey="' + esc(f.key) + '" title="Focused field me bharo" ' +
+          'style="flex:0 0 auto;border:none;border-radius:6px;background:#0ea5e9;color:#fff;font-size:12px;padding:3px 7px;cursor:pointer;font-weight:800;">⤵</button>' +
+      '</label>'
+    );
+  }
+
+  function renderFields() {
+    if (!panelEl) return;
+    var panBox = panelEl.querySelector('#__cgRSPanFields');
+    var adBox = panelEl.querySelector('#__cgRSAadhaarFields');
+    if (panBox) panBox.innerHTML = PAN_FIELDS.map(function (f) { return fieldRow('pan', f); }).join('');
+    if (adBox) adBox.innerHTML = AADHAAR_FIELDS.map(function (f) { return fieldRow('aadhaar', f); }).join('');
+    panelEl.querySelectorAll('input[data-cgkey]').forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        scanData[inp.getAttribute('data-cgkey')] = inp.value;
+        saveScan();
+      });
+    });
+    panelEl.querySelectorAll('.__cgRSFill').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var key = btn.getAttribute('data-cgkey');
+        insertAtFocus(scanData[key] || '');
+      });
+    });
+  }
+
+  function setPanelCollapsed(collapsed) {
+    if (!panelEl) return;
+    var body = panelEl.querySelector('#__cgRSBody');
+    var fab = panelEl.querySelector('#__cgRSFab');
+    if (body) body.style.display = collapsed ? 'none' : 'block';
+    if (fab) fab.style.display = collapsed ? 'flex' : 'none';
+  }
+
+  function ensurePanel() {
+    if (panelEl) return panelEl;
+    var host = document.createElement('div');
+    host.id = '__cgRegScanPanel';
+    host.style.cssText = 'position:fixed;top:8px;right:8px;z-index:2147483646;font-family:system-ui,-apple-system,Segoe UI,sans-serif;';
+    host.innerHTML =
+      '<style>' +
+        '#__cgRSCard button:focus{outline:2px solid #38bdf8;}' +
+        '#__cgRSBody{width:330px;max-width:92vw;max-height:82vh;overflow:auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 30px rgba(15,23,42,.35);padding:10px;}' +
+        '.__cgRSHead{display:flex;align-items:center;gap:6px;margin-bottom:8px;}' +
+        '.__cgRSTitle{font-size:13px;font-weight:800;color:#0f172a;flex:1 1 auto;}' +
+        '.__cgRSIconBtn{border:none;background:#e2e8f0;color:#0f172a;border-radius:8px;width:28px;height:28px;cursor:pointer;font-size:13px;font-weight:800;}' +
+        '.__cgRSScanRow{display:flex;gap:6px;margin:6px 0;}' +
+        '.__cgRSScanBtn{flex:1 1 auto;border:none;border-radius:10px;padding:9px 6px;font-size:12px;font-weight:800;color:#fff;cursor:pointer;}' +
+        '#__cgRSPanBtn{background:#16a34a;} #__cgRSAadBtn{background:#7c3aed;}' +
+        '#__cgRSStatus{font-size:10.5px;color:#475569;min-height:14px;margin:2px 2px 6px;}' +
+        '.__cgRSGroup{font-size:11px;font-weight:800;color:#1e293b;margin:6px 2px 4px;display:flex;align-items:center;gap:6px;}' +
+        '.__cgRSClear{background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;font-size:10.5px;padding:3px 8px;cursor:pointer;font-weight:800;margin-left:auto;}' +
+        '#__cgRSFab{display:none;align-items:center;justify-content:center;width:46px;height:46px;border-radius:23px;border:none;background:#12265C;color:#fff;font-size:22px;cursor:pointer;box-shadow:0 6px 18px rgba(18,38,92,.45);}' +
+      '</style>' +
+      '<button id="__cgRSFab" title="PAN / Aadhaar Scan">🪪</button>' +
+      '<div id="__cgRSCard">' +
+        '<div id="__cgRSBody">' +
+          '<div class="__cgRSHead">' +
+            '<div class="__cgRSTitle">🪪 PAN / Aadhaar Scan <span style="font-weight:600;color:#64748b;font-size:10px;">(on-device only)</span></div>' +
+            '<button type="button" class="__cgRSIconBtn" id="__cgRSMin" title="Minimize">—</button>' +
+            '<button type="button" class="__cgRSIconBtn" id="__cgRSClose" title="Hide">✕</button>' +
+          '</div>' +
+          '<div class="__cgRSScanRow">' +
+            '<button type="button" id="__cgRSPanBtn" class="__cgRSScanBtn">📷 PAN Scan</button>' +
+            '<button type="button" id="__cgRSAadBtn" class="__cgRSScanBtn">📷 Aadhaar Scan</button>' +
+          '</div>' +
+          '<input type="file" accept="image/*" id="__cgRSPanFile" style="display:none" />' +
+          '<input type="file" accept="image/*" id="__cgRSAadFile" style="display:none" />' +
+          '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
+          '<div class="__cgRSGroup">🪪 PAN <button type="button" class="__cgRSClear" id="__cgRSClearBtn">🗑️ Clear Data</button></div>' +
+          '<div id="__cgRSPanFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
+          '<div class="__cgRSGroup">🪪 Aadhaar</div>' +
+          '<div id="__cgRSAadhaarFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
+        '</div>' +
+      '</div>';
+    (document.body || document.documentElement).appendChild(host);
+    panelEl = host;
+
+    host.querySelector('#__cgRSMin').addEventListener('click', function () { setPanelCollapsed(true); });
+    host.querySelector('#__cgRSClose').addEventListener('click', function () { setPanelCollapsed(true); });
+    host.querySelector('#__cgRSFab').addEventListener('click', function () { setPanelCollapsed(false); });
+    host.querySelector('#__cgRSClearBtn').addEventListener('click', function () { clearScan(); });
+    host.querySelector('#__cgRSPanBtn').addEventListener('click', function () { host.querySelector('#__cgRSPanFile').click(); });
+    host.querySelector('#__cgRSAadBtn').addEventListener('click', function () { host.querySelector('#__cgRSAadFile').click(); });
+    host.querySelector('#__cgRSPanFile').addEventListener('change', function (ev) { handleFile(ev, 'pan'); });
+    host.querySelector('#__cgRSAadFile').addEventListener('change', function (ev) { handleFile(ev, 'aadhaar'); });
+
+    renderFields();
+    loadScanFromStorage();
+    return host;
+  }
+
+  function fileToImage(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('File read fail')); };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('Image load fail')); };
+        img.onload = function () { resolve(img); };
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function imageToCanvas(img, maxSide) {
+    var w = img.naturalWidth || img.width || 1;
+    var h = img.naturalHeight || img.height || 1;
+    var scale = Math.min(1, (maxSide || 1600) / Math.max(w, h));
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    var ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  function tryQrDecode(canvas) {
+    try {
+      if (typeof window.jsQR !== 'function') return null;
+      var ctx = canvas.getContext('2d');
+      var imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      var out = window.jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' });
+      return out && out.data ? out.data : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function applyParsed(kind, parsed) {
+    if (!parsed) return false;
+    if (kind === 'pan') {
+      scanData.panNo = parsed.panNo || scanData.panNo;
+      scanData.dob = parsed.dob || scanData.dob;
+      if (parsed.panFirst) { scanData.panFirst = parsed.panFirst; scanData.panMiddle = parsed.panMiddle; scanData.panLast = parsed.panLast; }
+      if (parsed.fatherFirst) { scanData.fatherFirst = parsed.fatherFirst; scanData.fatherMiddle = parsed.fatherMiddle; scanData.fatherLast = parsed.fatherLast; }
+      return true;
+    }
+    scanData.aadhaarNo = parsed.aadhaarNo || scanData.aadhaarNo;
+    scanData.gender = parsed.gender || scanData.gender;
+    scanData.dobAadhaar = parsed.dob || scanData.dobAadhaar;
+    if (parsed.aadhaarFirst) { scanData.aadhaarFirst = parsed.aadhaarFirst; scanData.aadhaarMiddle = parsed.aadhaarMiddle; scanData.aadhaarLast = parsed.aadhaarLast; }
+    scanData.address = parsed.address || scanData.address;
+    scanData.pincode = parsed.pincode || scanData.pincode;
+    scanData.state = parsed.state || scanData.state;
+    scanData.district = parsed.district || scanData.district;
+    return true;
+  }
+
+  var __isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
+  if (__isBrowser) {
+  window.__cgRegScanOcrDone = function (kind, payload) {
+    try {
+      if (payload === 'ERROR') { setStatus('OCR fail hua — clearer photo try karein.'); return; }
+      var text = String(payload || '');
+      var parsed = kind === 'pan' ? parsePanText(text) : parseAadhaarText(text);
+      applyParsed(kind, parsed);
+      renderFields();
+      saveScan();
+      var found = 0;
+      Object.keys(scanData).forEach(function (k) { if (scanData[k]) found++; });
+      setStatus('OCR se ' + found + ' field(s) bhare — verify karke ⤵ se bharein.');
+    } catch (e) {
+      setStatus('OCR parse fail — clearer photo try karein.');
+    }
+  };
+
+  window.__cgRegScanLoaded = function (json) {
+    try { applyScanData(JSON.parse(String(json || 'null'))); } catch (_) {}
+  };
+  }
+
+  function requestNativeOcr(kind, dataUrl) {
+    var b64 = String(dataUrl || '');
+    var comma = b64.indexOf(',');
+    b64 = comma >= 0 ? b64.slice(comma + 1) : b64;
+    try {
+      if (window.CloudGSTNative && window.CloudGSTNative.regScanOcr) {
+        window.CloudGSTNative.regScanOcr(kind, b64);
+        setStatus('On-device OCR chal raha hai…');
+        return true;
+      }
+    } catch (_) {}
+    setStatus('Is platform par OCR bridge nahi mila.');
+    return false;
+  }
+
+  function handleFile(ev, kind) {
+    var input = ev && ev.target;
+    var file = input && input.files && input.files[0];
+    try { if (input) input.value = ''; } catch (_) {}
+    if (!file) return;
+    setStatus('Image load ho rahi hai…');
+    fileToImage(file).then(function (img) {
+      var canvas = imageToCanvas(img, 1600);
+      setStatus('QR scan try ho raha hai…');
+      var qr = tryQrDecode(canvas);
+      if (qr) {
+        var xmlParsed = parseAadhaarQrXml(qr);
+        var panParsed = xmlParsed ? null : parsePanText(qr);
+        if (xmlParsed) {
+          applyParsed('aadhaar', xmlParsed);
+          renderFields(); saveScan();
+          setStatus('QR se Aadhaar data mil gaya ✓ (verify karke ⤵ se bharein)');
+          return;
+        }
+        if (panParsed && (panParsed.panNo || panParsed.panFirst)) {
+          applyParsed('pan', panParsed);
+          renderFields(); saveScan();
+          setStatus('QR se PAN data mil gaya ✓ (verify karke ⤵ se bharein)');
+          return;
+        }
+        setStatus('QR mila par readable data nahi — OCR try ho raha hai…');
+      } else {
+        setStatus('QR nahi mila — OCR try ho raha hai…');
+      }
+      // Native OCR bridge (on-device)
+      requestNativeOcr(kind, canvas.toDataURL('image/jpeg', 0.92));
+    }).catch(function (err) {
+      setStatus('Image load fail: ' + (err && err.message ? err.message : 'unknown'));
+    });
+  }
+
+  function installUI() {
+    try {
+      var host = String((window.location && window.location.hostname) || '').toLowerCase();
+      if (!/(^|\.)gst\.gov\.in$/.test(host)) return;
+      if (window.__cgRegScanInstalled) return;
+      window.__cgRegScanInstalled = 1;
+      trackFocus();
+      if (!document.body) {
+        document.addEventListener('DOMContentLoaded', installUI, { once: true });
+        return;
+      }
+      ensurePanel();
+    } catch (e) { /* never break the page */ }
+  }
+
+  return {
+    splitName: splitName,
+    formatAadhaar: formatAadhaar,
+    normGender: normGender,
+    findPan: findPan,
+    parsePanText: parsePanText,
+    parseAadhaarQrXml: parseAadhaarQrXml,
+    parseAadhaarText: parseAadhaarText,
+    emptyScanData: emptyScanData,
+    installUI: installUI
+  };
+});

@@ -82,6 +82,9 @@ function main() {
   fs.copyFileSync(path.join(pdfBuildDir, "pdf.min.js"), path.join(OUT_DIR, "vendor", "pdf.min.js"));
   fs.copyFileSync(path.join(pdfBuildDir, "pdf.worker.min.js"), path.join(OUT_DIR, "vendor", "pdf.worker.min.js"));
 
+  // Copy offline vendor scripts (jsQR for on-device Aadhaar QR decode)
+  copyDirFiles(path.join(WEB_DIR, "vendor"), path.join(OUT_DIR, "vendor"), name => name.endsWith(".js"));
+
   // Compile offline Tailwind CSS across web/index.html and web/js/*.js
   const twCli = require.resolve("tailwindcss/lib/cli.js", { paths: [ROOT] });
   execFileSync(process.execPath, [
@@ -112,7 +115,9 @@ function main() {
     "js/master-etsy.js",
     "js/ui-helpers.js",
     "js/gstr2b-parser.js",
-    "js/portal-module.js"
+    "js/portal-module.js",
+    "js/reg-scan.js",
+    "vendor/jsQR.js"
   ];
   for (const rel of requiredOutputs) {
     const full = path.join(OUT_DIR, rel);

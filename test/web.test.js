@@ -307,7 +307,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.3\.42'/);
+  assert.match(gradle, /versionName\s+'6\.3\.43'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -596,7 +596,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.42/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.43/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -698,7 +698,7 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
     assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
     assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
   }
-  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.42/, "index.html must load js/wa-queue.js");
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.43/, "index.html must load js/wa-queue.js");
   assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
   assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
   assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
@@ -809,9 +809,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.42"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"130"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.42/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.43"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"131"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.43/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -895,4 +895,90 @@ test("gstr2b-parser: FY-wide table rows are cut down to the requested month (ide
   assert.equal(out.rows[0].grossTaxableAmount, 1000);
   assert.equal(out.dropped, 12);
   assert.equal(out.mismatchAll, false);
+});
+
+test("reg-scan: PAN/Aadhaar on-device parser — splitName / formatAadhaar / normGender", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  assert.deepEqual(scan.splitName("SHUBHAM KUMAR VERMA"), { first: "SHUBHAM", middle: "KUMAR", last: "VERMA" });
+  assert.deepEqual(scan.splitName("SHUBHAM VERMA"), { first: "SHUBHAM", middle: "", last: "VERMA" });
+  assert.deepEqual(scan.splitName("SHUBHAM"), { first: "SHUBHAM", middle: "", last: "" });
+  assert.deepEqual(scan.splitName("SHRI RAJESH KUMAR VERMA"), { first: "SHRI", middle: "RAJESH KUMAR", last: "VERMA" });
+  assert.equal(scan.formatAadhaar("123456789012"), "1234 5678 9012");
+  assert.equal(scan.formatAadhaar("1234 5678 9012"), "1234 5678 9012");
+  assert.equal(scan.normGender("M"), "Male");
+  assert.equal(scan.normGender("MALE"), "Male");
+  assert.equal(scan.normGender("FEMALE"), "Female");
+  assert.equal(scan.normGender("महिला"), "Female");
+  assert.equal(scan.normGender(""), "");
+});
+
+test("reg-scan: findPan — strict match + OCR-confusable repair (O<->0 etc.)", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  assert.equal(scan.findPan("pan no AFZPK4321L done"), "AFZPK4321L");
+  // letter-position O misread as 0 -> repair to letter
+  assert.equal(scan.findPan("AB0DE1234F"), "ABODE1234F");
+  // digit-position misread (letter O in digit zone) -> repair to digit
+  assert.equal(scan.findPan("ABCDEI234F".replace("I2", "12")), "ABCDE1234F");
+  assert.equal(scan.findPan("no pan here"), "");
+});
+
+test("reg-scan: parsePanText — naam, pita ka naam (first/last alag), PAN no, DOB", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  const raw = [
+    "INCOME TAX DEPARTMENT",
+    "GOVT. OF INDIA",
+    "",
+    "SHUBHAM KUMAR VERMA",
+    "RAJESH KUMAR VERMA",
+    "",
+    "DOB: 12/08/1998",
+    "AFZPK4321L"
+  ].join("\n");
+  const out = scan.parsePanText(raw);
+  assert.equal(out.panNo, "AFZPK4321L");
+  assert.equal(out.dob, "12/08/1998");
+  assert.equal(out.panFirst, "SHUBHAM");
+  assert.equal(out.panMiddle, "KUMAR");
+  assert.equal(out.panLast, "VERMA");
+  assert.equal(out.fatherFirst, "RAJESH");
+  assert.equal(out.fatherMiddle, "KUMAR");
+  assert.equal(out.fatherLast, "VERMA");
+});
+
+test("reg-scan: parseAadhaarText — Aadhaar no, gender, DOB, address, PIN, state", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  const raw = [
+    "Government of India",
+    "Unique Identification Authority of India",
+    "SHUBHAM KUMAR VERMA",
+    "Male",
+    "12/08/1998",
+    "123 MG Road, Hazratganj, Lucknow, Lucknow, Uttar Pradesh - 226001",
+    "1234 5678 9012"
+  ].join("\n");
+  const out = scan.parseAadhaarText(raw);
+  assert.equal(out.aadhaarNo, "1234 5678 9012");
+  assert.equal(out.gender, "Male");
+  assert.equal(out.dob, "12/08/1998");
+  assert.equal(out.aadhaarFirst, "SHUBHAM");
+  assert.equal(out.aadhaarLast, "VERMA");
+  assert.equal(out.pincode, "226001");
+  assert.equal(out.state, "Uttar Pradesh");
+  assert.ok(!/^12\/08\/1998/.test(out.address), "DOB line must not leak into address");
+  assert.ok(/MG Road/.test(out.address));
+});
+
+test("reg-scan: parseAadhaarQrXml — UIDAI signed QR XML fields", () => {
+  const scan = require(path.join(WEB_DIR, "js", "reg-scan.js"));
+  const xml = '<PrintLetterBarcodeData uid="123456789012" name="SHUBHAM KUMAR VERMA" gender="M" yob="1998" co="S/O: RAJESH" house="123" street="MG Road" lm="Hazratganj" loc="" vtc="Lucknow" dist="Lucknow" state="Uttar Pradesh" pc="226001"/>';
+  const out = scan.parseAadhaarQrXml(xml);
+  assert.equal(out.aadhaarNo, "1234 5678 9012");
+  assert.equal(out.aadhaarFirst, "SHUBHAM");
+  assert.equal(out.aadhaarLast, "VERMA");
+  assert.equal(out.gender, "Male");
+  assert.equal(out.dob, "01/01/1998");
+  assert.equal(out.pincode, "226001");
+  assert.equal(out.state, "Uttar Pradesh");
+  assert.ok(/MG Road/.test(out.address));
+  assert.equal(scan.parseAadhaarQrXml("not xml at all"), null);
 });
