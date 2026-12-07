@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.41
+  RELEASE_TAG: ios-v6.3.42
 
 jobs:
   build:
@@ -122,19 +122,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.41 — New GST Registration Page)
+          ## CloudGST iPad / iPhone IPA (v6.3.42 — New GST Registration Auto-Fill)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
 
-          ### Naye Features & Fixes (v6.3.41):
-          - 🆕 **NEW GST REG TAB (NEW):** Top navigation me naya **🆕 New GST Reg** tab — tab dabte hi **reg.gst.gov.in** ka official naya GST registration page **app ke andar in-app browser** me khulta hai (SFSafariViewController — Safari jaisa hi andar hi andar, band karke Wapas app me). Koi login nahi chahiye.
-          - ⬅️➡️ **PORTAL BACK / FORWARD BUTTONS (carry over from v6.3.40):** Portal window ke top-left me ◀ / ▶ buttons + **⌘ + ←** / **⌘ + →** shortcuts.
-          - 📄 **DOWNLOAD "VIEW MODE" (carry over from v6.3.39):** Portal me download karne par Quick Look preview khulta hai (Safari jaisa view mode) — PDF/CSV/JSON/zip built-in preview + share button.
-          - 🛡️ **GST PORTAL WAF FIX (carry over from v6.3.38):** 'The requested URL was rejected…' error fix — WebView natural Safari-matching UA bhejti hai.
-          - 🛍️ **E-Com/TCS Month-wise FIX (carry over from v6.3.37):** Requested month ke TCS rows hi save honge. Purani identical entries re-fetch karein.
+          ### Naye Features & Fixes (v6.3.42):
+          - 🆕 **NEW GST REG AUTO-FILL (NEW):** In-app registration window khulte hi — **"I am a" = Taxpayer**, **State/UT = Uttar Pradesh**, **Email = pre-filled**. Clear karke apni values bhi bhar sakte hain (script overwrite nahi karti). In-app browser WKWebView (swipe-back works); koi login nahi chahiye.
+          - 🆕 **Carry over:** v6.3.41 New GST Reg tab, v6.3.40 portal back/forward buttons (⌘ + ← / ⌘ + →), v6.3.39 Quick Look download view-mode, v6.3.38 WAF fix, v6.3.37 E-Com/TCS month-wise fix — sab isme included hain.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
@@ -147,5 +144,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.41 (New GST Registration Page)" \
+            --title "CloudGST iPad / iPhone v6.3.42 (New GST Registration Auto-Fill)" \
             --notes-file notes_ios.md

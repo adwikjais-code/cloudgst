@@ -1,5 +1,5 @@
 // =====================================================================================
-// WHATSAPP QUEUE MODE ("Send & Next ->") — 100% Free Official wa.me Queue (v6.3.41)
+// WHATSAPP QUEUE MODE ("Send & Next ->") — 100% Free Official wa.me Queue (v6.3.42)
 // Zero paid API / zero subscription: personalized bulk follow-ups in 3-4 minutes!
 // =====================================================================================
 (function initWaQueueModule() {

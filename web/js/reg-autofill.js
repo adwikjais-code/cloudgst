@@ -1,0 +1,223 @@
+// New GST Registration (reg.gst.gov.in) — default auto-fill
+// "I am a" -> Taxpayer | State/UT -> Uttar Pradesh | Email -> shubham8009140861@gmail.com
+//
+// Note: yeh script reg.gst.gov.in ke naye registration form par INJECT hoti hai
+// (native in-app browser ke through). Koi data kahin bheja nahi jata —
+// yeh sirf fields fill karti hai. User jab chahe fields clear karke
+// apni values bhar sakta hai — script dobara overwrite NAHI karti
+// (har field sirf ek baar / jab tak khali ho tabhi fill hoti hai).
+//
+// Host guard: sirf *.gst.gov.in par hi kuch karegi — kahin aur idle rahegi.
+(function () {
+  'use strict';
+
+  var EMAIL = 'shubham8009140861@gmail.com';
+  var UP_RE = /uttar\s*pradesh/i;
+  var TAXPAYER_RE = /^\s*taxpayer\s*$/i;
+  var MAX_TRIES = 80;
+
+  try {
+    var host = String((window.location && window.location.hostname) || '').toLowerCase();
+    if (!/(^|\.)gst\.gov\.in$/.test(host)) return;
+
+    if (window.__cgRegAutofillInstalled) {
+      if (window.__cgRegStep) { try { window.__cgRegStep(); } catch (_) {} }
+      return;
+    }
+    window.__cgRegAutofillInstalled = 1;
+
+    var flags = { email: false, stateSel: false, amaSel: false, tries: 0 };
+
+    function fireAll(el) {
+      ['input', 'change', 'keyup', 'blur'].forEach(function (n) {
+        try { el.dispatchEvent(new Event(n, { bubbles: true })); } catch (_) {}
+      });
+    }
+
+    function setText(el, value) {
+      try {
+        var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+        if (desc && desc.set) { desc.set.call(el, value); } else { el.value = value; }
+      } catch (_) {
+        try { el.value = value; } catch (__) {}
+      }
+      fireAll(el);
+    }
+
+    function setSelect(sel, opt) {
+      try { sel.value = opt.value; } catch (_) {}
+      try { sel.selectedIndex = opt.index; } catch (_) {}
+      fireAll(sel);
+    }
+
+    function findOption(sel, re) {
+      var opts = sel.options || [];
+      for (var i = 0; i < opts.length; i++) {
+        try { if (re.test(opts[i].text || '')) return opts[i]; } catch (_) {}
+      }
+      return null;
+    }
+
+    function cssEscape(s) {
+      if (window.CSS && CSS.escape) return CSS.escape(String(s));
+      return String(s).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+    }
+
+    function nearbyText(el) {
+      var t = ' ';
+      try {
+        if (el.id) {
+          var lab = document.querySelector('label[for="' + cssEscape(el.id) + '"]');
+          if (lab && lab.innerText) t += ' ' + lab.innerText;
+        }
+      } catch (_) {}
+      var p = el.parentElement;
+      for (var i = 0; i < 2 && p; i++, p = p.parentElement) {
+        if (p.innerText && p.innerText.length < 400) t += ' ' + p.innerText;
+      }
+      return t.toLowerCase();
+    }
+
+    function looksLikeTaxpayer(hint) {
+      var h = (hint || '').toLowerCase();
+      if (!/taxpayer/.test(h)) return false;
+      return !/(non|practitioner|deductor|collector|tourist|evec|evc)/.test(h);
+    }
+
+    function step() {
+      flags.tries++;
+      if (flags.tries > MAX_TRIES) return;
+
+      // ---- 1) "I am a" -> Taxpayer ----
+      if (!flags.amaSel) {
+        // 1a) radio inputs
+        var radios = document.querySelectorAll('input[type="radio"]');
+        for (var i = 0; i < radios.length; i++) {
+          var r = radios[i];
+          var hint = nearbyText(r) + ' ' + (r.value || '') + ' ' + (r.name || '') + ' ' + (r.id || '');
+          if (looksLikeTaxpayer(hint)) {
+            if (!r.checked) { try { r.click(); } catch (_) {} }
+            flags.amaSel = true;
+            break;
+          }
+        }
+        // 1b) plain <select>
+        if (!flags.amaSel) {
+          var sels = document.querySelectorAll('select');
+          for (var j = 0; j < sels.length; j++) {
+            var s = sels[j];
+            if (s.dataset.cgAtu === '1') { flags.amaSel = true; break; }
+            var cur = s.options && s.options[s.selectedIndex];
+            if (cur && looksLikeTaxpayer(cur.text || '')) { s.dataset.cgAtu = '1'; flags.amaSel = true; break; }
+            var o = findOption(s, TAXPAYER_RE);
+            if (o) { setSelect(s, o); s.dataset.cgAtu = '1'; flags.amaSel = true; break; }
+          }
+        }
+        // 1c) Angular Material mat-select / ng-select fallback
+        if (!flags.amaSel) {
+          try {
+            var amaCand = document.querySelectorAll('mat-select, .mat-select-trigger, .ng-select-container, .ng-select');
+            for (var a = 0; a < amaCand.length; a++) {
+              var ac = amaCand[a];
+              if (ac.dataset.cgAmaT === '1') { flags.amaSel = true; break; }
+              var aWrap = ac.closest('mat-form-field, .mat-form-field, .ng-select, .form-group, div') || ac;
+              var aTxt = ((aWrap && aWrap.innerText) || '').toLowerCase();
+              if (!/(i\s*am\s*a?|register\s*as|am\s*a\b|registration\s*type|category)/.test(aTxt)) continue;
+              if (/taxpayer/.test((ac.innerText || ac.textContent || '').toLowerCase())) { ac.dataset.cgAmaT = '1'; flags.amaSel = true; break; }
+              ac.dataset.cgAmaT = '1';
+              try { ac.click(); } catch (_) {}
+              setTimeout(function () {
+                try {
+                  var opts = document.querySelectorAll('mat-option, .mat-option, [role="option"]');
+                  for (var q = 0; q < opts.length; q++) {
+                    var ot = (opts[q].innerText || opts[q].textContent || '').trim();
+                    if (TAXPAYER_RE.test(ot)) { opts[q].click(); break; }
+                  }
+                } catch (_) {}
+              }, 220);
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+
+      // ---- 2) State/UT -> Uttar Pradesh ----
+      if (!flags.stateSel) {
+        // 2a) plain <select>
+        var sels2 = document.querySelectorAll('select');
+        for (var k = 0; k < sels2.length; k++) {
+          var s2 = sels2[k];
+          if (s2.dataset.cgUp === '1') { flags.stateSel = true; break; }
+          var cur2 = s2.options && s2.options[s2.selectedIndex];
+          var curTxt = cur2 ? String(cur2.text || '') : '';
+          if (UP_RE.test(curTxt)) { s2.dataset.cgUp = '1'; flags.stateSel = true; break; }
+          var target = findOption(s2, UP_RE);
+          if (!target) continue; // UP option wala select nahi — koi aur field hai
+          var isPlaceholder = !String(curTxt).trim() || /^(select|choose|--|state\b)/i.test(String(curTxt).trim());
+          if (!isPlaceholder && cur2 && cur2.value) {
+            // User ne khud koi aur state choose kiya — respect, dobara touch nahi karenge
+            s2.dataset.cgUp = '1';
+            flags.stateSel = true;
+            continue;
+          }
+          setSelect(s2, target);
+          s2.dataset.cgUp = '1';
+          flags.stateSel = true;
+          break;
+        }
+        // 2b) mat-select / ng-select fallback
+        if (!flags.stateSel) {
+          try {
+            var stCand = document.querySelectorAll('mat-select, .mat-select-trigger, .ng-select-container, .ng-select');
+            for (var m = 0; m < stCand.length; m++) {
+              var sc = stCand[m];
+              if (sc.dataset.cgUpT === '1') { flags.stateSel = true; break; }
+              var sWrap = sc.closest('mat-form-field, .mat-form-field, .ng-select, .form-group, div') || sc;
+              var sTxt = ((sWrap && sWrap.innerText) || '').toLowerCase();
+              var scSelf = (sc.innerText || sc.textContent || '').toLowerCase();
+              if (UP_RE.test(scSelf)) { sc.dataset.cgUpT = '1'; flags.stateSel = true; break; }
+              if (!/(state|ut\b|ut\/ut|union|state\/ut|province)/.test(sTxt)) continue;
+              sc.dataset.cgUpT = '1';
+              try { sc.click(); } catch (_) {}
+              setTimeout(function () {
+                try {
+                  var opts2 = document.querySelectorAll('mat-option, .mat-option, [role="option"]');
+                  for (var w = 0; w < opts2.length; w++) {
+                    var ot2 = (opts2[w].innerText || opts2[w].textContent || '').trim();
+                    if (UP_RE.test(ot2) && ot2.length < 30) { opts2[w].click(); break; }
+                  }
+                } catch (_) {}
+              }, 220);
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+
+      // ---- 3) Email -> default ----
+      if (!flags.email) {
+        var em = document.querySelector(
+          'input[type="email"], input[name*="email" i], input[id*="email" i], ' +
+          'input[placeholder*="email" i], input[formcontrolname*="email" i]'
+        );
+        if (em) {
+          if (!String(em.value || '').trim()) setText(em, EMAIL);
+          try { em.dataset.cgEmail = '1'; } catch (_) {}
+          flags.email = true;
+        }
+      }
+    }
+
+    window.__cgRegStep = step;
+    step();
+
+    var iv = window.setInterval(function () {
+      flags.tries++;
+      if (flags.tries > MAX_TRIES || (flags.email && flags.stateSel && flags.amaSel)) {
+        try { window.clearInterval(iv); } catch (_) {}
+        return;
+      }
+      try { step(); } catch (_) {}
+    }, 650);
+  } catch (e) { /* best-effort — kabhi app ko break na kare */ }
+})();

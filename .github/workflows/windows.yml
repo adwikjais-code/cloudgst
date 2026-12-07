@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.41
+  RELEASE_TAG: windows-v6.3.42
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.41 — New GST Registration Page)
+          ## CloudGST Windows PC App (v6.3.42 — New GST Registration Auto-Fill)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -113,9 +113,9 @@ jobs:
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
 
-          ### Naye Features (v6.3.41):
-          - 🆕 **NEW GST REG TAB (NEW):** Top navigation me naya **🆕 New GST Reg** tab — tab dabte hi **reg.gst.gov.in** ka official naya GST registration page **app ke andar hi naya browser window** me khulta hai. Koi login nahi chahiye.
-          - ⬅️➡️ **PORTAL BACK / FORWARD BUTTONS (carry over from v6.3.40) + Download View-Mode (v6.3.39, iOS/iPadOS) + WAF fix (v6.3.38) + E-Com/TCS Month-wise FIX (v6.3.37)** — sab isme included hain.
+          ### Naye Features (v6.3.42):
+          - 🆕 **NEW GST REG AUTO-FILL (NEW):** In-app registration window khulte hi — **"I am a" = Taxpayer**, **State/UT = Uttar Pradesh**, **Email = pre-filled**. Clear karke apni values bhi bhar sakte hain; script overwrite nahi karti. Koi login nahi chahiye.
+          - 🆕 **Carry over:** v6.3.41 New GST Reg tab, v6.3.40 portal back/forward buttons (Alt + ← / Alt + →), v6.3.39 iOS download view-mode, v6.3.38 WAF fix, v6.3.37 E-Com/TCS month-wise FIX — sab isme included hain.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" hata diya**
@@ -134,5 +134,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.41 (New GST Registration Page)" \
+            --title "CloudGST Windows PC v6.3.42 (New GST Registration Auto-Fill)" \
             --notes-file notes_win.md

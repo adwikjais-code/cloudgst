@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.41
+  RELEASE_TAG: android-v6.3.42
 
 jobs:
   build:
@@ -111,30 +111,30 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.41 — New GST Registration Page)
+          ## CloudGST Android APK (v6.3.42 — New GST Registration Auto-Fill)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.41.apk** download karein.
+          1. Neeche **CloudGST-v6.3.42.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.41 Update:
-          - 🆕 **New GST Reg tab (NEW):** Top navigation me naya **🆕 New GST Reg** tab add hua — tab dabte hi **reg.gst.gov.in** ka official naya GST registration page **app ke andar in-app browser** me khulta hai (lightweight RegBrowser window, koi login nahi chahiye; document file upload bhi isi window se ho sakta hai). Hardware Back history se pages piche jaata hai.
-          - ⬅️➡️ **Carry over:** v6.3.40 portal back/forward buttons, v6.3.39 iOS Quick Look download view-mode, v6.3.38 portal WAF fix, E-Com/TCS month-wise fix — sab isme included hain.
+          Naya v6.3.42 Update:
+          - 🆕 **New GST Registration auto-fill:** In-app registration window khulte hi — **"I am a" = Taxpayer**, **State/UT = Uttar Pradesh**, **Email = pre-filled**. Change karna ho to fields clear karke apni values bhar sakte hain (script dobara overwrite nahi karti). Koi login nahi chahiye; document file upload isi window se ho sakta hai.
+          - 🆕 **Carry over:** v6.3.41 New GST Reg tab, v6.3.40 portal back/forward buttons, v6.3.39 iOS Quick Look download view-mode, v6.3.38 portal WAF fix, E-Com/TCS month-wise fix — sab isme included hain.
 
           Included from v6.3.34/6.3.35:
           - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.41.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_41.zip" app)
-          ls -lh "CloudGST-v6.3.41.apk" "CloudGST_web_v6_3_41.zip"
+          cp CloudGST.apk CloudGST-v6.3.42.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_42.zip" app)
+          ls -lh "CloudGST-v6.3.42.apk" "CloudGST_web_v6_3_42.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.41.apk" "CloudGST.apk" "CloudGST_web_v6_3_41.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.42.apk" "CloudGST.apk" "CloudGST_web_v6_3_42.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.41 (New GST Registration Page)" \
+            --title "CloudGST Android v6.3.42 (New GST Registration Auto-Fill)" \
             --notes-file notes.md
