@@ -1,7 +1,7 @@
 // New GST Registration — PAN / Aadhaar Scanner (on-device, nothing uploaded)
 //
 // In-app registration browser me drag panel khulta hai jisme:
-//   - 📷 PAN Scan / 📷 Aadhaar Scan buttons (camera ya gallery)
+//   - 📷 PAN Scan + 📷 Aadhaar (Dono sides ek saath) buttons (camera ya gallery)
 //   - OCR/QR decoding sirf device pe hota hai; image kabhi kisi server pe NAHI jati
 //   - Extracted fields (naam, pita ka naam — first/last, PAN no, DOB, gender,
 //     address, Aadhaar no) editable hain aur device pe SAVE hote hain
@@ -827,7 +827,7 @@
         '.__cgRSIconBtn{border:none;background:#e2e8f0;color:#0f172a;border-radius:8px;width:28px;height:28px;cursor:pointer;font-size:13px;font-weight:800;}' +
         '.__cgRSScanRow{display:flex;gap:6px;margin:6px 0;}' +
         '.__cgRSScanBtn{flex:1 1 auto;border:none;border-radius:10px;padding:9px 6px;font-size:12px;font-weight:800;color:#fff;cursor:pointer;}' +
-        '#__cgRSPanBtn{background:#16a34a;} #__cgRSAadBtn{background:#7c3aed;}' +
+        '#__cgRSPanBtn{background:#16a34a;}' +
         '#__cgRSStatus{font-size:10.5px;color:#475569;min-height:14px;margin:2px 2px 6px;}' +
         '.__cgRSGroup{font-size:11px;font-weight:800;color:#1e293b;margin:6px 2px 4px;display:flex;align-items:center;gap:6px;}' +
         '.__cgRSClear{background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;font-size:10.5px;padding:3px 8px;cursor:pointer;font-weight:800;margin-left:auto;}' +
@@ -845,32 +845,22 @@
           '</div>' +
           '<div class="__cgRSScanRow">' +
             '<button type="button" id="__cgRSPanBtn" class="__cgRSScanBtn">📷 PAN Scan</button>' +
-            '<button type="button" id="__cgRSAadBtn" class="__cgRSScanBtn">📷 Aadhaar Scan</button>' +
           '</div>' +
           '<div style="display:flex;gap:6px;margin:-2px 2px 2px;">' +
             '<button type="button" id="__cgRSPanGal" class="__cgRSLinkBtn">📁 PAN — gallery/photos</button>' +
-            '<button type="button" id="__cgRSAadGal" class="__cgRSLinkBtn">📁 Aadhaar — gallery/photos</button>' +
           '</div>' +
           '<button type="button" id="__cgRSAadDualBtn" class="__cgRSSideBtn" style="display:block;width:calc(100% - 4px);margin:0 2px 2px;background:#6d28d9;border-color:#6d28d9;color:#fff;font-size:11.5px;padding:8px 4px;">📷 Aadhaar — Dono sides ek saath<span style="display:block;font-size:9px;font-weight:600;color:#e9d5ff;">camera do baar khulega ya gallery se 2 photos — fields auto-merge</span></button>' +
-          '<div style="display:flex;gap:6px;margin:0 2px 2px;">' +
-            '<button type="button" id="__cgRSAadFrontBtn" class="__cgRSSideBtn">📷 Aadhaar — Front<span style="display:block;font-size:8.5px;font-weight:600;color:#6d28d9;">naam • DOB • Aadhaar no • gender</span></button>' +
-            '<button type="button" id="__cgRSAadBackBtn" class="__cgRSSideBtn">📷 Aadhaar — Back<span style="display:block;font-size:8.5px;font-weight:600;color:#6d28d9;">address • PIN • state • district</span></button>' +
-          '</div>' +
+
           '<div style="display:flex;gap:6px;margin:0 2px 4px;">' +
             '<button type="button" id="__cgRSAadDualGal" class="__cgRSLinkBtn" style="font-weight:800;color:#6d28d9;">📁 Dono — 2 photos select karo</button>' +
-            '<button type="button" id="__cgRSAadFrontGal" class="__cgRSLinkBtn">📁 Front — gallery</button>' +
-            '<button type="button" id="__cgRSAadBackGal" class="__cgRSLinkBtn">📁 Back — gallery</button>' +
           '</div>' +
           '<input type="file" accept="image/*" id="__cgRSPanFile" style="display:none" />' +
-          '<input type="file" accept="image/*" id="__cgRSAadFile" style="display:none" />' +
-          '<input type="file" accept="image/*" id="__cgRSAadFrontFile" style="display:none" />' +
-          '<input type="file" accept="image/*" id="__cgRSAadBackFile" style="display:none" />' +
           '<input type="file" accept="image/*" id="__cgRSAadDualFile" multiple style="display:none" />' +
           '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
           '<details id="__cgRSRawWrap" style="display:none;margin:0 2px 6px;"><summary style="font-size:9.5px;color:#475569;cursor:pointer;font-weight:700;">🔎 Raw OCR text (support ke liye — copy karke bhejo)</summary><pre id="__cgRSRawText" style="white-space:pre-wrap;word-break:break-word;font-size:9px;max-height:110px;overflow:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:4px;margin:4px 0 0;color:#334155;"></pre></details>' +
           '<div class="__cgRSGroup">🪪 PAN <button type="button" class="__cgRSClear" id="__cgRSClearBtn">🗑️ Clear Data</button></div>' +
           '<div id="__cgRSPanFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
-          '<div class="__cgRSGroup">🪪 Aadhaar <span style="font-weight:600;color:#64748b;font-size:9px;">— Front + Back dono scan karein, fields merge ho jayengi</span></div>' +
+          '<div class="__cgRSGroup">🪪 Aadhaar <span style="font-weight:600;color:#64748b;font-size:9px;">— ek tap: दोनों side scan, fields auto-merge</span></div>' +
           '<div id="__cgRSAadhaarFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
         '</div>' +
       '</div>';
@@ -889,14 +879,14 @@
         setStatus('Camera khul raha hai — ' + label + ' ko frame karke photo lein…');
         try { window.CloudGSTNative.regScanCamera(kind); return; } catch (_) { /* gallery pe gir jayein */ }
       }
-      var sel = kind === 'pan' ? '#__cgRSPanFile' : (side === 'front' ? '#__cgRSAadFrontFile' : side === 'back' ? '#__cgRSAadBackFile' : '#__cgRSAadFile');
+      var sel = kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadDualFile';
       var input = host.querySelector(sel);
       if (input) input.click();
     }
     window.__cgRegScanCameraFallback = function (kind) {
       setStatus('Camera available nahi — gallery/photos se chunein.');
       var side = pendingAadhaarSides.length ? pendingAadhaarSides[0] : null;
-      var sel = kind === 'pan' ? '#__cgRSPanFile' : (side === 'front' ? '#__cgRSAadFrontFile' : side === 'back' ? '#__cgRSAadBackFile' : '#__cgRSAadFile');
+      var sel = kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadDualFile';
       var input = host.querySelector(sel);
       if (input) input.click();
     };
@@ -916,20 +906,11 @@
       setStatus('Camera band ho gaya — dobara 📷 dabayein.');
     };
     host.querySelector('#__cgRSPanBtn').addEventListener('click', function () { openScan('pan'); });
-    host.querySelector('#__cgRSAadBtn').addEventListener('click', function () { openScan('aadhaar'); });
     host.querySelector('#__cgRSPanGal').addEventListener('click', function () { host.querySelector('#__cgRSPanFile').click(); });
-    host.querySelector('#__cgRSAadGal').addEventListener('click', function () { host.querySelector('#__cgRSAadFile').click(); });
     host.querySelector('#__cgRSPanFile').addEventListener('change', function (ev) { handleFile(ev, 'pan'); });
-    host.querySelector('#__cgRSAadFile').addEventListener('change', function (ev) { handleFile(ev, 'aadhaar'); });
     host.querySelector('#__cgRSAadDualBtn').addEventListener('click', function () { startDualCameraScan(); });
     host.querySelector('#__cgRSAadDualGal').addEventListener('click', function () { host.querySelector('#__cgRSAadDualFile').click(); });
     host.querySelector('#__cgRSAadDualFile').addEventListener('change', function (ev) { handleDualFiles(ev); });
-    host.querySelector('#__cgRSAadFrontBtn').addEventListener('click', function () { openScan('aadhaar', 'front'); });
-    host.querySelector('#__cgRSAadBackBtn').addEventListener('click', function () { openScan('aadhaar', 'back'); });
-    host.querySelector('#__cgRSAadFrontGal').addEventListener('click', function () { host.querySelector('#__cgRSAadFrontFile').click(); });
-    host.querySelector('#__cgRSAadBackGal').addEventListener('click', function () { host.querySelector('#__cgRSAadBackFile').click(); });
-    host.querySelector('#__cgRSAadFrontFile').addEventListener('change', function (ev) { handleFile(ev, 'aadhaar', 'front'); });
-    host.querySelector('#__cgRSAadBackFile').addEventListener('change', function (ev) { handleFile(ev, 'aadhaar', 'back'); });
 
     renderFields();
     loadScanFromStorage();
