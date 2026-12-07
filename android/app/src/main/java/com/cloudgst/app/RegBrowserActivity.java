@@ -17,6 +17,16 @@ import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Paint;
+import android.provider.MediaStore;
+import androidx.core.content.FileProvider;
+import android.content.pm.ResolveInfo;
+import android.os.Parcelable;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -34,6 +44,11 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -45,9 +60,13 @@ public class RegBrowserActivity extends Activity {
 
     private static final String REG_URL = "https://reg.gst.gov.in/registration/";
     private static final int FILE_CHOOSER_REQ = 4210;
+    private static final int REG_CAMERA_REQ = 4211;
 
     private WebView web;
     private ValueCallback<Uri[]> fileChooserCallback = null;
+    private Uri cameraOutputUri = null;
+    private File cameraOutputFile = null;
+    private String cameraScanKind = "pan";
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -171,18 +190,41 @@ public class RegBrowserActivity extends Activity {
                 }
                 fileChooserCallback = callback;
                 try {
-                    Intent intent = params != null ? params.createIntent() : null;
-                    if (intent == null) {
-                        intent = new Intent(Intent.ACTION_GET_CONTENT);
-                        intent.setType("*/*");
-                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    Intent gallery = params != null ? params.createIntent() : null;
+                    if (gallery == null) {
+                        gallery = new Intent(Intent.ACTION_GET_CONTENT);
+                        gallery.setType("image/*");
+                        gallery.addCategory(Intent.CATEGORY_OPENABLE);
+                    } else {
+                        try { gallery.addCategory(Intent.CATEGORY_OPENABLE); } catch (Throwable ignored) { }
                     }
-                    startActivityForResult(intent, FILE_CHOOSER_REQ);
-                    return true;
+                    // Camera option bhi chooser me dikhao ("Take photo")
+                    try {
+                        cameraOutputFile = newCameraOutputFile("chooser-");
+                        cameraOutputUri = FileProvider.getUriForFile(RegBrowserActivity.this,
+                                getPackageName() + ".fileprovider", cameraOutputFile);
+                        Intent cameraIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        cameraIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraOutputUri);
+                        cameraIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                        List<ResolveInfo> ris = getPackageManager()
+                                .queryIntentActivities(cameraIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                        for (ResolveInfo ri : ris) {
+                            grantUriPermission(ri.activityInfo.packageName, cameraOutputUri,
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                        }
+                        Intent chooser = Intent.createChooser(gallery, "Photo kahan se?");
+                        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Parcelable[]{ cameraIntent });
+                        startActivityForResult(chooser, FILE_CHOOSER_REQ);
+                        return true;
+                    } catch (Throwable camFail) {
+                        startActivityForResult(gallery, FILE_CHOOSER_REQ);
+                        return true;
+                    }
                 } catch (Exception e) {
                     try {
-                        Intent fallback = params != null ? params.createIntent() : new Intent(Intent.ACTION_GET_CONTENT);
-                        if (fallback.getType() == null) fallback.setType("*/*");
+                        Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                        fallback.setType("image/*");
+                        fallback.addCategory(Intent.CATEGORY_OPENABLE);
                         startActivityForResult(fallback, FILE_CHOOSER_REQ);
                         return true;
                     } catch (Exception ignored) {
@@ -198,22 +240,46 @@ public class RegBrowserActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REG_CAMERA_REQ) {
+            String k = cameraScanKind == null ? "pan" : cameraScanKind;
+            cameraScanKind = "pan";
+            if (resultCode == RESULT_OK && cameraOutputFile != null && cameraOutputFile.exists()
+                    && cameraOutputFile.length() > 0) {
+                byte[] bytes = readFileBytes(cameraOutputFile);
+                if (bytes != null && bytes.length > 0) {
+                    processScanBytes(k, bytes);
+                } else if (web != null) {
+                    web.evaluateJavascript("window.__cgRegScanProcessed && window.__cgRegScanProcessed("
+                            + JSONObject.quote(k) + ",'{\"text\":\"ERROR\"}')", null);
+                }
+            } else if (web != null) {
+                web.evaluateJavascript("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()", null);
+            }
+            cameraOutputFile = null;
+            cameraOutputUri = null;
+            return;
+        }
         if (requestCode == FILE_CHOOSER_REQ) {
             ValueCallback<Uri[]> cb = fileChooserCallback;
             fileChooserCallback = null;
             if (cb != null) {
                 Uri[] results = null;
-                if (resultCode == RESULT_OK && data != null) {
-                    if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                if (resultCode == RESULT_OK) {
+                    if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
                         int n = data.getClipData().getItemCount();
                         results = new Uri[n];
                         for (int i = 0; i < n; i++) {
                             results[i] = data.getClipData().getItemAt(i).getUri();
                         }
-                    } else if (data.getData() != null) {
+                    } else if (data != null && data.getData() != null) {
                         results = new Uri[] { data.getData() };
+                    } else if (cameraOutputUri != null) {
+                        // Camera (EXTRA_OUTPUT) se photo — content:// URI hamara hi FileProvider ka hai
+                        results = new Uri[] { cameraOutputUri };
                     }
                 }
+                cameraOutputFile = null;
+                cameraOutputUri = null;
                 try { cb.onReceiveValue(results); } catch (Exception ignored) { }
             }
             return;
@@ -326,70 +392,215 @@ public class RegBrowserActivity extends Activity {
             final String k = String.valueOf(kind == null ? "" : kind);
             try {
                 byte[] bytes = Base64.decode(base64Jpeg == null ? "" : base64Jpeg, Base64.DEFAULT);
-                final android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                if (bmp == null) {
-                    deliverProcess(k, null, "ERROR");
+                RegBrowserActivity.this.processScanBytes(k, bytes);
+            } catch (Throwable t) {
+                deliverProcess(k, null, "ERROR");
+            }
+        }
+
+        @JavascriptInterface
+        public void regScanCamera(final String kind) {
+            final String k = String.valueOf(kind == null ? "pan" : kind);
+            try {
+                if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                    deliverCameraFallback(k);
                     return;
                 }
-                final InputImage image = InputImage.fromBitmap(bmp, 0);
-                try {
-                    com.google.mlkit.vision.barcode.BarcodeScanner scanner = com.google.mlkit.vision.barcode.BarcodeScanning.getClient(
-                            new com.google.mlkit.vision.barcode.BarcodeScannerOptions.Builder()
-                                    .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE)
-                                    .build());
-                    scanner.process(image)
-                            .addOnSuccessListener(barcodes -> {
-                                String qr = null;
-                                if (barcodes != null) {
-                                    for (com.google.mlkit.vision.barcode.common.Barcode b : barcodes) {
-                                        String raw = b.getRawValue();
-                                        if (raw != null && !raw.isEmpty()) { qr = raw; break; }
-                                    }
-                                }
-                                if (qr != null) {
-                                    deliverProcess(k, qr, null);
-                                } else {
-                                    runTextOcr(k, image);
-                                }
-                            })
-                            .addOnFailureListener(e -> runTextOcr(k, image));
-                } catch (Throwable t) {
-                    runTextOcr(k, image);
+                cameraScanKind = k;
+                cameraOutputFile = newCameraOutputFile("camera-");
+                cameraOutputUri = FileProvider.getUriForFile(RegBrowserActivity.this,
+                        getPackageName() + ".fileprovider", cameraOutputFile);
+                Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                capture.putExtra(MediaStore.EXTRA_OUTPUT, cameraOutputUri);
+                capture.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                List<ResolveInfo> ris = getPackageManager()
+                        .queryIntentActivities(capture, PackageManager.MATCH_DEFAULT_ONLY);
+                for (ResolveInfo ri : ris) {
+                    grantUriPermission(ri.activityInfo.packageName, cameraOutputUri,
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 }
+                final Intent finalCapture = capture;
+                runOnUiThread(() -> startActivityForResult(finalCapture, REG_CAMERA_REQ));
             } catch (Throwable t) {
-                deliverProcess(k, null, "ERROR");
+                deliverCameraFallback(k);
             }
         }
 
-        private void runTextOcr(final String k, final InputImage image) {
-            try {
-                TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-                recognizer.process(image)
-                        .addOnSuccessListener(text ->
-                                deliverProcess(k, null, text == null || text.getText() == null || text.getText().trim().isEmpty() ? "ERROR" : text.getText()))
-                        .addOnFailureListener(e -> deliverProcess(k, null, "ERROR"));
-            } catch (Throwable t) {
-                deliverProcess(k, null, "ERROR");
-            }
-        }
-
-        private void deliverProcess(final String kind, final String qr, final String text) {
-            final JSONObject obj = new JSONObject();
-            try {
-                if (qr != null) obj.put("qr", qr);
-                if (text != null) obj.put("text", text);
-            } catch (Throwable ignored) { }
-            final String jsonString = obj.toString();
-            final String jk = JSONObject.quote(String.valueOf(kind));
-            final String jt = JSONObject.quote(jsonString);
+        private void deliverCameraFallback(final String k) {
             runOnUiThread(() -> {
                 if (web != null) {
                     web.evaluateJavascript(
-                            "window.__cgRegScanProcessed && window.__cgRegScanProcessed(" + jk + "," + jt + ")",
+                            "window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + JSONObject.quote(k) + ")",
                             null);
                 }
             });
         }
+
+    }
+
+    private File newCameraOutputFile(String prefix) throws Exception {
+        File dir = new File(getCacheDir(), "camera-scans");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        return new File(dir, prefix + System.currentTimeMillis() + ".jpg");
+    }
+
+    private static byte[] readFileBytes(File f) {
+        try {
+            FileInputStream in = new FileInputStream(f);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            in.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** QR/OCR ke liye image enhance: grayscale + contrast + upscale (chhoti/blur photos fail hoti thin). */
+    private Bitmap preprocessForOcr(Bitmap src) {
+        try {
+            int w = src.getWidth(), h = src.getHeight();
+            if (w <= 1 || h <= 1) return src;
+            float maxSide = Math.max(w, h);
+            float scale = 1f;
+            if (maxSide < 1800) scale = Math.min(3f, 1800f / maxSide);
+            else if (maxSide > 3000) scale = 3000f / maxSide;
+            Bitmap scaled = scale == 1f ? src
+                    : Bitmap.createScaledBitmap(src, Math.max(1, Math.round(w * scale)),
+                        Math.max(1, Math.round(h * scale)), true);
+            Bitmap gray = Bitmap.createBitmap(scaled.getWidth(), scaled.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas c1 = new Canvas(gray);
+            Paint p1 = new Paint();
+            ColorMatrix sat = new ColorMatrix();
+            sat.setSaturation(0f);
+            p1.setColorFilter(new ColorMatrixColorFilter(sat));
+            c1.drawBitmap(scaled, 0, 0, p1);
+            if (scaled != src) scaled.recycle();
+            Bitmap out = Bitmap.createBitmap(gray.getWidth(), gray.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas c2 = new Canvas(out);
+            Paint p2 = new Paint();
+            float ct = 1.35f, t = (1f - ct) * 127.5f;
+            ColorMatrix contrast = new ColorMatrix(new float[]{
+                    ct, 0, 0, 0, t,
+                    0, ct, 0, 0, t,
+                    0, 0, ct, 0, t,
+                    0, 0, 0, 1, 0 });
+            p2.setColorFilter(new ColorMatrixColorFilter(contrast));
+            c2.drawBitmap(gray, 0, 0, p2);
+            gray.recycle();
+            return out;
+        } catch (Throwable t) {
+            return src;
+        }
+    }
+
+    private int exifRotationDegrees(byte[] bytes) {
+        try {
+            android.media.ExifInterface exif = new android.media.ExifInterface(new ByteArrayInputStream(bytes));
+            int o = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL);
+            if (o == android.media.ExifInterface.ORIENTATION_ROTATE_90) return 90;
+            if (o == android.media.ExifInterface.ORIENTATION_ROTATE_180) return 180;
+            if (o == android.media.ExifInterface.ORIENTATION_ROTATE_270) return 270;
+            return 0;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    // QR pehle original pe, phir enhanced pe; dono fail to enhanced pe OCR
+    private void processScanBytes(final String k, final byte[] bytes) {
+        try {
+            final Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bmp == null) {
+                deliverProcess(k, null, "ERROR");
+                return;
+            }
+            final int rotation = exifRotationDegrees(bytes);
+            final Bitmap enhanced = preprocessForOcr(bmp);
+            scanQrThenOcr(k, bmp, enhanced, rotation);
+        } catch (Throwable t) {
+            deliverProcess(k, null, "ERROR");
+        }
+    }
+
+    private com.google.mlkit.vision.barcode.BarcodeScanner newQrScanner() {
+        return com.google.mlkit.vision.barcode.BarcodeScanning.getClient(
+                new com.google.mlkit.vision.barcode.BarcodeScannerOptions.Builder()
+                        .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE)
+                        .build());
+    }
+
+    private void scanQrThenOcr(final String k, final Bitmap original, final Bitmap enhanced, final int rotation) {
+        try {
+            InputImage originalImage = InputImage.fromBitmap(original, rotation);
+            newQrScanner().process(originalImage)
+                    .addOnSuccessListener(barcodes -> {
+                        String qr = firstQrValue(barcodes);
+                        if (qr != null) { deliverProcess(k, qr, null); return; }
+                        scanEnhancedQrThenOcr(k, enhanced, rotation);
+                    })
+                    .addOnFailureListener(e -> scanEnhancedQrThenOcr(k, enhanced, rotation));
+        } catch (Throwable t) {
+            scanEnhancedQrThenOcr(k, enhanced, rotation);
+        }
+    }
+
+    private void scanEnhancedQrThenOcr(final String k, final Bitmap enhanced, final int rotation) {
+        try {
+            newQrScanner().process(InputImage.fromBitmap(enhanced, rotation))
+                    .addOnSuccessListener(barcodes -> {
+                        String qr = firstQrValue(barcodes);
+                        if (qr != null) { deliverProcess(k, qr, null); return; }
+                        runTextOcr(k, InputImage.fromBitmap(enhanced, rotation));
+                    })
+                    .addOnFailureListener(e -> runTextOcr(k, InputImage.fromBitmap(enhanced, rotation)));
+        } catch (Throwable t) {
+            runTextOcr(k, InputImage.fromBitmap(enhanced, rotation));
+        }
+    }
+
+    private static String firstQrValue(List<com.google.mlkit.vision.barcode.common.Barcode> barcodes) {
+        if (barcodes != null) {
+            for (com.google.mlkit.vision.barcode.common.Barcode b : barcodes) {
+                String raw = b.getRawValue();
+                if (raw != null && !raw.isEmpty()) return raw;
+            }
+        }
+        return null;
+    }
+
+    private void runTextOcr(final String k, final InputImage image) {
+        try {
+            TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+            recognizer.process(image)
+                    .addOnSuccessListener(text ->
+                            deliverProcess(k, null, text == null || text.getText() == null || text.getText().trim().isEmpty() ? "ERROR" : text.getText()))
+                    .addOnFailureListener(e -> deliverProcess(k, null, "ERROR"));
+        } catch (Throwable t) {
+            deliverProcess(k, null, "ERROR");
+        }
+    }
+
+    private void deliverProcess(final String kind, final String qr, final String text) {
+        final JSONObject obj = new JSONObject();
+        try {
+            if (qr != null) obj.put("qr", qr);
+            if (text != null) obj.put("text", text);
+        } catch (Throwable ignored) { }
+        final String jsonString = obj.toString();
+        final String jk = JSONObject.quote(String.valueOf(kind));
+        final String jt = JSONObject.quote(jsonString);
+        runOnUiThread(() -> {
+            if (web != null) {
+                web.evaluateJavascript(
+                        "window.__cgRegScanProcessed && window.__cgRegScanProcessed(" + jk + "," + jt + ")",
+                        null);
+            }
+        });
     }
 
     private int dp(int v) {

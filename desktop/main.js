@@ -421,6 +421,57 @@ function registerIpc() {
     } catch (_) {}
   });
 
+  // --- Scan enhancement: grayscale + contrast + upscale (chhoti/blur photos fail hoti thin) ---
+  function preprocessRgba(raw, width, height) {
+    try {
+      const src = raw.data;
+      // upscale x2 if small (bilinear)
+      let w = width, h = height, data = src;
+      const maxSide = Math.max(w, h);
+      let scale = 1;
+      if (maxSide < 1400) scale = Math.min(2, 1600 / maxSide);
+      else if (maxSide > 3000) scale = 3000 / maxSide;
+      if (scale !== 1) {
+        const nw = Math.max(1, Math.round(w * scale));
+        const nh = Math.max(1, Math.round(h * scale));
+        const out = new Uint8Array(nw * nh * 4);
+        for (let y = 0; y < nh; y++) {
+          const gy = (y * (h - 1)) / Math.max(1, nh - 1);
+          const y0 = Math.floor(gy), y1 = Math.min(h - 1, y0 + 1), fy = gy - y0;
+          for (let x = 0; x < nw; x++) {
+            const gx = (x * (w - 1)) / Math.max(1, nw - 1);
+            const x0 = Math.floor(gx), x1 = Math.min(w - 1, x0 + 1), fx = gx - x0;
+            const i00 = (y0 * w + x0) * 4, i01 = (y0 * w + x1) * 4, i10 = (y1 * w + x0) * 4, i11 = (y1 * w + x1) * 4;
+            for (let c = 0; c < 4; c++) {
+              const v00 = src[i00 + c], v01 = src[i01 + c], v10 = src[i10 + c], v11 = src[i11 + c];
+              const top = v00 + (v01 - v00) * fx, bot = v10 + (v11 - v10) * fx;
+              out[(y * nw + x) * 4 + c] = Math.round(top + (bot - top) * fy);
+            }
+          }
+        }
+        data = out; w = nw; h = nh;
+      }
+      // grayscale + contrast 1.4
+      const ctr = 1.4, thr = (1 - ctr) * 127.5;
+      for (let i = 0; i < data.length; i += 4) {
+        const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        let v = lum * ctr + thr;
+        v = v < 0 ? 0 : v > 255 ? 255 : v;
+        data[i] = data[i + 1] = data[i + 2] = v;
+      }
+      return { data, width: w, height: h };
+    } catch (_) {
+      return { data: raw.data, width, height };
+    }
+  }
+
+  function rgbaToPngBuffer(data, width, height) {
+    const { PNG } = require("pngjs");
+    const png = new PNG({ width, height });
+    Buffer.from(data).copy(png.data);
+    return PNG.sync.write(png);
+  }
+
   ipcMain.on("cg:regScanProcess", async (_ev, arg) => {
     const kind = String((arg && arg.kind) || "pan");
     const b64 = String((arg && arg.b64) || "");
@@ -434,25 +485,42 @@ function registerIpc() {
     };
     try {
       const buf = Buffer.from(b64, "base64");
-      // Step 1: QR decode (on-device, pure JS — jpeg-js + jsQR)
+      const jpeg = require("jpeg-js");
+      const jsQR = require("jsqr");
+      let raw = null;
       try {
-        const jpeg = require("jpeg-js");
-        const jsQR = require("jsqr");
-        const raw = jpeg.decode(buf, { maxMemoryUsageInMB: 512, formatAsRGBA: true });
-        const code = jsQR(new Uint8ClampedArray(raw.data), raw.width, raw.height, { inversionAttempts: "attemptBoth" });
-        if (code && code.data) {
-          deliver({ qr: String(code.data) });
-          return;
+        raw = jpeg.decode(buf, { maxMemoryUsageInMB: 512, formatAsRGBA: true });
+      } catch (_) { raw = null; }
+      const processed = raw ? preprocessRgba(raw, raw.width, raw.height) : null;
+      // Step 1a: QR decode on original (on-device, pure JS)
+      if (raw) {
+        try {
+          const code = jsQR(new Uint8ClampedArray(raw.data), raw.width, raw.height, { inversionAttempts: "attemptBoth" });
+          if (code && code.data) {
+            deliver({ qr: String(code.data) });
+            return;
+          }
+        } catch (_) { /* 1b try */ }
+        // Step 1b: QR decode on enhanced image
+        if (processed) {
+          try {
+            const code = jsQR(new Uint8ClampedArray(processed.data), processed.width, processed.height, { inversionAttempts: "attemptBoth" });
+            if (code && code.data) {
+              deliver({ qr: String(code.data) });
+              return;
+            }
+          } catch (_) { /* OCR try karo */ }
         }
-      } catch (_) { /* QR nahi mila ya decode fail — OCR try karo */ }
-      // Step 2: OCR (on-device tesseract.js)
+      }
+      // Step 2: OCR (on-device tesseract.js) — enhanced PNG pass karo, original nahi
       try {
+        const ocrBuf = processed ? rgbaToPngBuffer(processed.data, processed.width, processed.height) : buf;
         const { createWorker } = require("tesseract.js");
         const langPath = path.join(__dirname, "node_modules", "@tesseract.js-data", "eng", "4.0.0");
         const cachePath = path.join(app.getPath("userData"), "tess-cache");
         const worker = await createWorker("eng", 1, { langPath, gzip: true, cachePath });
         try {
-          const { data } = await worker.recognize(buf);
+          const { data } = await worker.recognize(ocrBuf);
           const text = data && data.text ? String(data.text) : "";
           deliver({ text: text.trim() ? text : "ERROR" });
         } finally {
