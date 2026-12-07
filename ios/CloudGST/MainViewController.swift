@@ -2,7 +2,6 @@ import UIKit
 import WebKit
 import LocalAuthentication
 import UniformTypeIdentifiers
-import SafariServices
 
 private final class MainScriptWeakProxy: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
@@ -555,12 +554,10 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             topMostPresenter().present(host, animated: true)
 
         case "openReg":
-            // In-app browser (SFSafariViewController): user app ke andar hi reg.gst.gov.in khulta dekhega
-            if let url = URL(string: "https://reg.gst.gov.in/registration/") {
-                let safari = SFSafariViewController(url: url)
-                safari.preferredControlTintColor = UIColor(red: 0x16 / 255.0, green: 0xA3 / 255.0, blue: 0x4A / 255.0, alpha: 1.0)
-                topMostPresenter().present(safari, animated: true)
-            }
+            // In-app browser (WKWebView): reg.gst.gov.in andar hi khulta hai,
+            // "I am a" -> Taxpayer, State -> Uttar Pradesh, Email pre-filled (user badal sakta hai)
+            let reg = RegBrowserViewController()
+            topMostPresenter().present(reg, animated: true)
 
         case "saveBase64":
             presentShareFile(name: body["name"] as? String ?? "CloudGST_file", b64: body["b64"] as? String ?? "", text: nil)

@@ -101,6 +101,14 @@ public class RegBrowserActivity extends Activity {
 
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                try {
+                    String js = loadRegAutofillJS();
+                    if (js != null) view.evaluateJavascript(js, null);
+                } catch (Throwable ignored) { }
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
                 String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.US);
@@ -228,6 +236,22 @@ public class RegBrowserActivity extends Activity {
         b.setMinimumHeight(0);
         b.setPadding(dp(8), 0, dp(8), 0);
         return b;
+    }
+
+    /** app bundle ke web assets (app/js/reg-autofill.js) se shared autofill script padhta hai. */
+    private String loadRegAutofillJS() {
+        try (java.io.InputStream is = getAssets().open("app/js/reg-autofill.js")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = is.read(chunk)) != -1) {
+                out.write(chunk, 0, n);
+            }
+            String js = new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            return js.isEmpty() ? null : js;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private int dp(int v) {

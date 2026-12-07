@@ -287,7 +287,24 @@ function registerIpc() {
     });
   });
 
-  // 🆕 New GST Registration — in-app (same machine) browser window, koi login nahi
+  // 🆕 New GST Registration — in-app browser window, koi login nahi.
+  // "I am a" -> Taxpayer, State -> Uttar Pradesh, Email pre-filled (user badal sakta hai).
+  const loadRegAutofillJs = () => {
+    const candidates = [
+      path.join(__dirname, "app", "js", "reg-autofill.js"),
+      path.join(__dirname, "..", "android", "app", "src", "main", "assets", "app", "js", "reg-autofill.js"),
+      path.join(__dirname, "..", "web", "js", "reg-autofill.js")
+    ];
+    for (const c of candidates) {
+      try { const s = fs.readFileSync(c, "utf8"); if (s && s.trim()) return s; } catch (_) {}
+    }
+    return "";
+  };
+  const REG_AUTOFILL_JS = loadRegAutofillJs();
+  const injectRegAutofill = (target) => {
+    if (!REG_AUTOFILL_JS || !target || target.isDestroyed()) return;
+    target.executeJavaScript(REG_AUTOFILL_JS, true).catch(() => {});
+  };
   ipcMain.on("cg:openReg", () => {
     try {
       const regWin = new BrowserWindow({
@@ -313,6 +330,8 @@ function registerIpc() {
         if (url && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
         return { action: "deny" };
       });
+      regWin.webContents.on("did-finish-load", () => injectRegAutofill(regWin.webContents));
+      regWin.webContents.on("did-navigate-in-page", () => injectRegAutofill(regWin.webContents));
       regWin.loadURL("https://reg.gst.gov.in/registration/").catch(() => {});
     } catch (e) {
       // Last resort: system browser me khol do
