@@ -465,6 +465,17 @@ function registerIpc() {
     }
   }
 
+  const scoreSignal = (t) => {
+    if (!t) return -1;
+    let s = 0;
+    if (/[A-Za-z]{5}[0-9]{4}[A-Za-z]/.test(t)) s += 6;
+    const dm = t.match(/\b\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}\b/g);
+    s += dm ? Math.min(dm.length * 3, 9) : 0;
+    const wm = t.match(/[A-Za-z]{3,}/g);
+    s += wm ? Math.min(wm.length, 35) : 0;
+    return s;
+  };
+
   function rgbaToPngBuffer(data, width, height) {
     const { PNG } = require("pngjs");
     const png = new PNG({ width, height });
@@ -512,20 +523,29 @@ function registerIpc() {
           } catch (_) { /* OCR try karo */ }
         }
       }
-      // Step 2: OCR (on-device tesseract.js) — enhanced PNG pass karo, original nahi
-      try {
-        const ocrBuf = processed ? rgbaToPngBuffer(processed.data, processed.width, processed.height) : buf;
+      // Step 2: OCR (on-device tesseract.js) — enhanced pe pehle; signal kam ho to original pe bhi try karke behtar chuno
+      const langPath = path.join(__dirname, "node_modules", "@tesseract.js-data", "eng", "4.0.0");
+      const cachePath = path.join(app.getPath("userData"), "tess-cache");
+      const recognizeOn = async (imageBuf) => {
         const { createWorker } = require("tesseract.js");
-        const langPath = path.join(__dirname, "node_modules", "@tesseract.js-data", "eng", "4.0.0");
-        const cachePath = path.join(app.getPath("userData"), "tess-cache");
         const worker = await createWorker("eng", 1, { langPath, gzip: true, cachePath });
         try {
-          const { data } = await worker.recognize(ocrBuf);
-          const text = data && data.text ? String(data.text) : "";
-          deliver({ text: text.trim() ? text : "ERROR" });
+          const { data } = await worker.recognize(imageBuf);
+          return data && data.text ? String(data.text) : "";
         } finally {
           try { await worker.terminate(); } catch (_) {}
         }
+      };
+      try {
+        const ocrBuf = processed ? rgbaToPngBuffer(processed.data, processed.width, processed.height) : buf;
+        let text = await recognizeOn(ocrBuf);
+        if (scoreSignal(text) < 8) {
+          try {
+            const alt = await recognizeOn(buf);
+            if (scoreSignal(alt) > scoreSignal(text)) text = alt;
+          } catch (_) { /* best-effort fallback */ }
+        }
+        deliver({ text: text && text.trim() ? text : "ERROR" });
       } catch (_) {
         deliver({ text: "ERROR" });
       }

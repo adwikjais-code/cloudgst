@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.46
+  RELEASE_TAG: android-v6.3.47
 
 jobs:
   build:
@@ -111,15 +111,16 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.46 — New GST Reg PAN/Aadhaar Scanner)
+          ## CloudGST Android APK (v6.3.47 — New GST Reg PAN/Aadhaar Scanner)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.46.apk** download karein.
+          1. Neeche **CloudGST-v6.3.47.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.46 Update:
+          Naya v6.3.47 Update:
+          - 🎯 **Card anchor parse + OCR pick (v6.3.47):** "Naam / Father's Name / Date of Birth" marker lines ke anchors se values pick hoti hain — signature-scribble junk ("ARE TRA" jaisi) aur loose name-lines ab galat fields me nahi jati (jaise is baar cardholder me ARE TRA, father me ADWIK aa gaya tha — ab sahi ADWIK JAISWAL / KRISHNA CHAND JAISWAL / DOB aayegi). PAN 2.0 dense-QR cards ke liye: OCR ab **original + enhanced dono images** pe chalta hai aur jise zyada signal (PAN/DOB/naam) mile wahi deliver hoti hai (Android ML Kit • iOS Vision • Windows tesseract).
           - 📷 **Camera + field-show fix (v6.3.46):** 📷 PAN Scan / Aadhaar Scan ab **seedha device ka native camera** kholte hain — camera option na dikhne wala issue fix (Android me photo-picker ke saath "Take photo" bhi aata hai; panel me 📁 Gallery alag se). **"5 fields mile" likhne ke bawajood fields khali dikhte the — fix:** native se aane wala saved-data restore ab sirf khali fields bharta hai (fresh scan kabhi overwrite nahi hota), panel agar page ke DOM se hatt gaya ho to re-attach hoke render hota hai, status ab panel-scoped. OCR behtar: chhoti/blur photos **upscale + grayscale + contrast** karke padhi jati hain (Android ML Kit / iOS Vision / Windows tesseract), orientation auto-fix, QR enhanced image pe bhi retry. PAN naam ke liye **2+ words wali line ko priority** (ek-shabd junk "ERAS" jaise reject).
           - 🔧 **Scan refresh fix (v6.3.45):** Ab naya scan purane saved values ko poori tarah replace karta hai (purana naam bar-bar nahi dikhega). Status line ab batata hai **kaunse fields  mile** (naam/PAN/DOB etc.) — khali-scan par "details nahi mile" likhta hai, galat success nahi. PAN naam lines **mixed case** me bhi detect hoti hain. Scan hone par panel khud khul jata hai. Angular fields (mat-select/contenteditable) ke liye bhi fill support behtar.
           - 🔧 **Scan fix (v6.3.44):** Document upload/scan karne par ab image page me load hi nahi hoti — file bytes seedha device ke native scanner (QR + OCR) ko jate hain. Pehle portal ke security rules (CSP) ki wajah se image block ho jati thi, isliye values nahi aati thi — **ab ye theek hai**. QR: Android (ML Kit) • iOS (Vision) • Windows (jsQR + tesseract.js) — sab on-device. Clear, seedhi, poori card-photo lein.
@@ -132,13 +133,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.46.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_46.zip" app)
-          ls -lh "CloudGST-v6.3.46.apk" "CloudGST_web_v6_3_46.zip"
+          cp CloudGST.apk CloudGST-v6.3.47.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_47.zip" app)
+          ls -lh "CloudGST-v6.3.47.apk" "CloudGST_web_v6_3_47.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.46.apk" "CloudGST.apk" "CloudGST_web_v6_3_46.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.47.apk" "CloudGST.apk" "CloudGST_web_v6_3_47.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.46 (New GST Reg PAN/Aadhaar Scanner)" \
+            --title "CloudGST Android v6.3.47 (New GST Reg PAN/Aadhaar Scanner)" \
             --notes-file notes.md

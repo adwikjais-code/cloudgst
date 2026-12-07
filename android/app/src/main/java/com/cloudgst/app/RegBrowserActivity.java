@@ -541,25 +541,25 @@ public class RegBrowserActivity extends Activity {
                     .addOnSuccessListener(barcodes -> {
                         String qr = firstQrValue(barcodes);
                         if (qr != null) { deliverProcess(k, qr, null); return; }
-                        scanEnhancedQrThenOcr(k, enhanced, rotation);
+                        scanEnhancedQrThenOcr(k, original, enhanced, rotation);
                     })
-                    .addOnFailureListener(e -> scanEnhancedQrThenOcr(k, enhanced, rotation));
+                    .addOnFailureListener(e -> scanEnhancedQrThenOcr(k, original, enhanced, rotation));
         } catch (Throwable t) {
-            scanEnhancedQrThenOcr(k, enhanced, rotation);
+            scanEnhancedQrThenOcr(k, original, enhanced, rotation);
         }
     }
 
-    private void scanEnhancedQrThenOcr(final String k, final Bitmap enhanced, final int rotation) {
+    private void scanEnhancedQrThenOcr(final String k, final Bitmap original, final Bitmap enhanced, final int rotation) {
         try {
             newQrScanner().process(InputImage.fromBitmap(enhanced, rotation))
                     .addOnSuccessListener(barcodes -> {
                         String qr = firstQrValue(barcodes);
                         if (qr != null) { deliverProcess(k, qr, null); return; }
-                        runTextOcr(k, InputImage.fromBitmap(enhanced, rotation));
+                        runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation));
                     })
-                    .addOnFailureListener(e -> runTextOcr(k, InputImage.fromBitmap(enhanced, rotation)));
+                    .addOnFailureListener(e -> runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation)));
         } catch (Throwable t) {
-            runTextOcr(k, InputImage.fromBitmap(enhanced, rotation));
+            runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation));
         }
     }
 
@@ -573,16 +573,51 @@ public class RegBrowserActivity extends Activity {
         return null;
     }
 
-    private void runTextOcr(final String k, final InputImage image) {
+    // Original + enhanced dono pe OCR — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo
+    private void runDualOcr(final String k, final InputImage original, final InputImage enhanced) {
+        final String[] texts = new String[2];
+        final java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger(0);
         try {
-            TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-            recognizer.process(image)
-                    .addOnSuccessListener(text ->
-                            deliverProcess(k, null, text == null || text.getText() == null || text.getText().trim().isEmpty() ? "ERROR" : text.getText()))
-                    .addOnFailureListener(e -> deliverProcess(k, null, "ERROR"));
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(original)
+                    .addOnSuccessListener(t -> { texts[0] = mlKitText(t); checkDualOcrDone(k, texts, done); })
+                    .addOnFailureListener(e -> { texts[0] = null; checkDualOcrDone(k, texts, done); });
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(enhanced)
+                    .addOnSuccessListener(t -> { texts[1] = mlKitText(t); checkDualOcrDone(k, texts, done); })
+                    .addOnFailureListener(e -> { texts[1] = null; checkDualOcrDone(k, texts, done); });
         } catch (Throwable t) {
             deliverProcess(k, null, "ERROR");
         }
+    }
+
+    private void checkDualOcrDone(final String k, final String[] texts,
+                                  final java.util.concurrent.atomic.AtomicInteger done) {
+        if (done.incrementAndGet() != 2) return;
+        int s0 = ocrSignalScore(texts[0]), s1 = ocrSignalScore(texts[1]);
+        String best = s1 > s0 ? texts[1] : texts[0];
+        if (best == null || best.trim().isEmpty()) {
+            deliverProcess(k, null, "ERROR");
+        } else {
+            deliverProcess(k, null, best);
+        }
+    }
+
+    private static String mlKitText(com.google.mlkit.vision.text.Text text) {
+        if (text == null) return null;
+        String t = text.getText();
+        return (t == null || t.trim().isEmpty()) ? null : t;
+    }
+
+    private static int ocrSignalScore(String t) {
+        if (t == null) return -1;
+        int score = 0;
+        if (java.util.regex.Pattern.compile("[A-Za-z]{5}[0-9]{4}[A-Za-z]").matcher(t).find()) score += 6;
+        java.util.regex.Matcher dm = java.util.regex.Pattern.compile("\b\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}\b").matcher(t);
+        int d = 0;
+        while (dm.find() && d < 3) { d++; score += 3; }
+        java.util.regex.Matcher wm = java.util.regex.Pattern.compile("[A-Za-z]{3,}").matcher(t);
+        int w = 0;
+        while (wm.find() && w < 35) w++;
+        return score + w;
     }
 
     private void deliverProcess(final String kind, final String qr, final String text) {

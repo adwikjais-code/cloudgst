@@ -116,6 +116,37 @@
     return true;
   }
 
+  // PAN card anchors: 'नाम / Name', 'Father's Name', 'Date of Birth' — in marker lines ke AAS-PAAS ke 2-3 hi line hain asal values
+  function isCardholderMarker(l) {
+    var t = normSpaces(l).toUpperCase();
+    if (/FATHER|पिता|PITA\b/.test(t)) return false;
+    return /(^|[^A-Z])NAME\b/.test(t);
+  }
+  function isFatherMarker(l) {
+    var t = normSpaces(l).toUpperCase();
+    return /FATHER|पिता/.test(t);
+  }
+  function isDobMarker(l) {
+    var t = normSpaces(l).toUpperCase();
+    return /DATE\s*OF\s*BIRTH|DOB|जन्म|\bBIRTH\b/.test(t);
+  }
+  function idxOfFirstLine(lines, pred) {
+    for (var i = 0; i < lines.length; i++) { if (pred(lines[i])) return i; }
+    return -1;
+  }
+  // window me se SABSE LAMBA name-line chuno (signature junk jaise "ARE TRA" se bachao)
+  function pickAnchoredLine(lines, startIdx, endIdx) {
+    var best = null, bestScore = 0;
+    var hi = Math.min(lines.length, Math.max(startIdx, endIdx));
+    for (var i = startIdx; i < hi; i++) {
+      var l = lines[i];
+      if (!isLikelyPanNameLine(l)) continue;
+      var letters = (l.match(/[A-Za-z]/g) || []).length;
+      if (letters > bestScore) { bestScore = letters; best = l; }
+    }
+    return best;
+  }
+
   function parsePanText(raw) {
     var text = String(raw || '').replace(/ /g, ' ');
     var out = {
@@ -124,24 +155,65 @@
       fatherFirst: '', fatherMiddle: '', fatherLast: ''
     };
     out.panNo = findPan(text);
-    var dm = text.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/);
-    if (dm) {
-      var d = dm[1].padStart(2, '0'), m = dm[2].padStart(2, '0');
-      out.dob = d + '/' + m + '/' + dm[3];
-    }
     var lines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
+
+    var nameMark = idxOfFirstLine(lines, isCardholderMarker);
+    var fatherMark = idxOfFirstLine(lines, isFatherMarker);
+    var dobMark = idxOfFirstLine(lines, isDobMarker);
+
+    // DOB seedha marker window me dikhta hai (lines[dobMark..+2])
+    if (dobMark >= 0) {
+      var dobEnd = Math.min(lines.length - 1, dobMark + 2);
+      for (var di = dobMark; di <= dobEnd; di++) {
+        var dmatch = lines[di].match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/);
+        if (dmatch) {
+          out.dob = dmatch[1].padStart(2, '0') + '/' + dmatch[2].padStart(2, '0') + '/' + dmatch[3];
+          break;
+        }
+      }
+    }
+    if (!out.dob) {
+      var dmatch2 = text.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/);
+      if (dmatch2) out.dob = dmatch2[1].padStart(2, '0') + '/' + dmatch2[2].padStart(2, '0') + '/' + dmatch2[3];
+    }
+
+    var cardholderLine = null;
+    if (nameMark >= 0) {
+      var endName = (fatherMark > nameMark) ? fatherMark : (dobMark > nameMark ? dobMark : nameMark + 4);
+      cardholderLine = pickAnchoredLine(lines, nameMark + 1, endName);
+      if (cardholderLine) {
+        var s = splitName(cardholderLine);
+        out.panFirst = s.first; out.panMiddle = s.middle; out.panLast = s.last;
+      }
+    }
+    if (fatherMark >= 0) {
+      var endFather = (dobMark > fatherMark) ? dobMark : fatherMark + 4;
+      var fatherLine = pickAnchoredLine(lines, fatherMark + 1, endFather);
+      if (fatherLine && fatherLine !== cardholderLine) {
+        var s2 = splitName(fatherLine);
+        out.fatherFirst = s2.first; out.fatherMiddle = s2.middle; out.fatherLast = s2.last;
+      }
+    }
+
+    // Anchored parse na ho paya to generic fallback (multi-word priority)
     var candidates = lines.filter(isLikelyPanNameLine);
-    // 2+ words wali lines ko priority (OCR ka eklaafat token jaise "ERAS" junk hota hai)
     var multi = candidates.filter(function (l) { return l.split(/\s+/).filter(Boolean).length >= 2; });
     var singles = candidates.filter(function (l) { return l.split(/\s+/).filter(Boolean).length < 2; });
     var nameLines = multi.concat(singles);
-    if (nameLines.length >= 1) {
-      var s = splitName(nameLines[0]);
-      out.panFirst = s.first; out.panMiddle = s.middle; out.panLast = s.last;
+    if (!out.panFirst && nameLines.length) {
+      var s3 = splitName(nameLines[0]);
+      cardholderLine = nameLines[0];
+      out.panFirst = s3.first; out.panMiddle = s3.middle; out.panLast = s3.last;
     }
-    if (nameLines.length >= 2) {
-      var s2 = splitName(nameLines[1]);
-      out.fatherFirst = s2.first; out.fatherMiddle = s2.middle; out.fatherLast = s2.last;
+    if (!out.fatherFirst && nameLines.length) {
+      var fatherCand = null;
+      for (var i = 0; i < nameLines.length; i++) {
+        if (nameLines[i] !== cardholderLine) { fatherCand = nameLines[i]; break; }
+      }
+      if (fatherCand) {
+        var s4 = splitName(fatherCand);
+        out.fatherFirst = s4.first; out.fatherMiddle = s4.middle; out.fatherLast = s4.last;
+      }
     }
     return out;
   }
