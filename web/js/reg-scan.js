@@ -100,8 +100,8 @@
 
   function isLikelyPanNameLine(l) {
     var t = normSpaces(l).toUpperCase();
-    if (!/^[A-Z][A-Z .'&()-]{1,58}$/.test(t)) return false;
-    if (t.replace(/[^A-Z]/g, '').length < 2) return false;
+    if (!/^[A-Za-z][A-Za-z .'&()-]{1,58}$/.test(t)) return false;
+    if (t.replace(/[^A-Za-z]/g, '').length < 2) return false;
     if (/(INCOME|TAX|DEPARTMENT|GOVT|GOVERNMENT|INDIA|PERMANENT|ACCOUNT|NUMBER|DOB|FATHER|MOTHER|SIGNATURE|DATE|BIRTH|CARD|PANCARD|PAN\s*CARD|VALID|APPLIED|ISSUE)/.test(t)) return false;
     return true;
   }
@@ -282,10 +282,23 @@
     try { console.log('[RegScan]', msg); } catch (_) {}
   }
 
+  function isFocusableField(t) {
+    if (!t) return false;
+    var tag = String(t.tagName || '').toUpperCase();
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return true;
+    try {
+      var role = (t.getAttribute && t.getAttribute('role')) || '';
+      if (/^(textbox|combobox|searchbox|listbox|spinbutton|option)$/i.test(role)) return true;
+      if (t.isContentEditable) return true;
+      if (t.classList && t.classList.contains('mat-select-trigger')) return true;
+      if (t.closest && t.closest('mat-select')) return true;
+    } catch (_) {}
+    return false;
+  }
+
   function trackFocus() {
     document.addEventListener('focusin', function (e) {
-      var t = e.target;
-      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')) lastFocusEl = t;
+      if (isFocusableField(e.target)) lastFocusEl = e.target;
     }, true);
   }
 
@@ -303,6 +316,27 @@
       }
       try { window.localStorage.setItem('__cg_reg_scan', json); } catch (_) {}
     } catch (_) {}
+  }
+
+  var PAN_KEYS = ['panFirst', 'panMiddle', 'panLast', 'fatherFirst', 'fatherMiddle', 'fatherLast', 'panNo', 'dob'];
+  var AADHAAR_KEYS = ['aadhaarFirst', 'aadhaarMiddle', 'aadhaarLast', 'aadhaarNo', 'gender', 'dobAadhaar', 'address', 'pincode', 'state', 'district'];
+  var FIELD_LABELS = {
+    panFirst: 'Cardholder naam', panMiddle: 'Middle name', panLast: 'Last name',
+    fatherFirst: "Pita ka naam (first)", fatherMiddle: "Pita ka middle", fatherLast: "Pita ka last", panNo: 'PAN no', dob: 'DOB',
+    aadhaarFirst: 'Naam (first)', aadhaarMiddle: 'Middle name', aadhaarLast: 'Last name', aadhaarNo: 'Aadhaar no',
+    gender: 'Gender', dobAadhaar: 'DOB', address: 'Address', pincode: 'PIN', state: 'State', district: 'District'
+  };
+
+  function resetKindFields(kind) {
+    var keys = kind === 'pan' ? PAN_KEYS : AADHAAR_KEYS;
+    keys.forEach(function (k) { scanData[k] = ''; });
+  }
+
+  function kindFoundSummary(kind) {
+    var keys = kind === 'pan' ? PAN_KEYS : AADHAAR_KEYS;
+    var names = keys.filter(function (k) { return !!scanData[k]; }).map(function (k) { return FIELD_LABELS[k] || k; });
+    if (!names.length) return { count: 0, text: '' };
+    return { count: names.length, text: names.join(', ') };
   }
 
   function loadScanFromStorage() {
@@ -399,18 +433,33 @@
     }
     // Text input/textarea: insertText sabse pehle (React/Angular ke saath kaam karta hai)
     var inserted = false;
-    try { inserted = !!(document.execCommand && document.execCommand('insertText', false, v)); } catch (_) {}
-    if (!inserted) {
+    var isTextLike = /^(INPUT|TEXTAREA)$/.test(tag) || el.isContentEditable || /^(textbox|combobox|searchbox)$/i.test((el.getAttribute && el.getAttribute('role')) || '');
+    if (isTextLike) {
       try {
-        var proto = tag === 'TEXTAREA' ? window.HTMLTextAreaElement : window.HTMLInputElement;
-        var desc = Object.getOwnPropertyDescriptor(proto.prototype, 'value');
-        if (desc && desc.set) desc.set.call(el, v); else el.value = v;
-        fireAll(el);
-        inserted = true;
+        if (el.isContentEditable || !/^(INPUT|TEXTAREA)$/.test(tag)) {
+          try {
+            var sel = window.getSelection();
+            var range = document.createRange();
+            range.selectNodeContents(el);
+            range.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          } catch (_) {}
+        }
+        inserted = !!(document.execCommand && document.execCommand('insertText', false, v));
       } catch (_) {}
+      if (!inserted && /^(INPUT|TEXTAREA)$/.test(tag)) {
+        try {
+          var proto = tag === 'TEXTAREA' ? window.HTMLTextAreaElement : window.HTMLInputElement;
+          var desc = Object.getOwnPropertyDescriptor(proto.prototype, 'value');
+          if (desc && desc.set) desc.set.call(el, v); else el.value = v;
+          fireAll(el);
+          inserted = true;
+        } catch (_) {}
+      }
     }
     if (inserted) setStatus('Field me bhar diya ✓');
-    else if (copyText(v)) setStatus('Direct fill nahi ho paya — clipboard me copy ho gaya (Ctrl/Cmd+V).');
+    else if (copyText(v)) setStatus('Ye field direct fill nahi hua — value clipboard me copy ho gaya (Ctrl/Cmd+V).');
   }
 
   function fieldRow(group, f) {
@@ -602,29 +651,38 @@
   }
 
   function applyScanResult(kind, qr, text) {
+    setPanelCollapsed(false);
     if (qr) {
       var xmlParsed = parseAadhaarQrXml(qr);
       if (xmlParsed) {
+        resetKindFields('aadhaar');
         applyParsed('aadhaar', xmlParsed);
         renderFields(); saveScan();
-        setStatus('QR se Aadhaar data mil gaya ✓ (verify karke ⤵ se bharein)');
+        var xs = kindFoundSummary('aadhaar');
+        setStatus('QR se Aadhaar data mil gaya ✓ (' + xs.count + ' fields: ' + xs.text + ') — verify karke ⤵ se bharein.');
         return true;
       }
       var panQ = parsePanText(qr);
       if (panQ && (panQ.panNo || panQ.panFirst)) {
+        resetKindFields('pan');
         applyParsed('pan', panQ);
         renderFields(); saveScan();
-        setStatus('QR se PAN data mil gaya ✓ (verify karke ⤵ se bharein)');
+        var ps = kindFoundSummary('pan');
+        setStatus('QR se PAN data mil gaya ✓ (' + ps.count + ' fields: ' + ps.text + ') — verify karke ⤵ se bharein.');
         return true;
       }
     }
     if (text && text !== 'ERROR') {
+      resetKindFields(kind);
       var parsed = kind === 'pan' ? parsePanText(text) : parseAadhaarText(text);
       applyParsed(kind, parsed);
       renderFields(); saveScan();
-      var found = 0;
-      Object.keys(scanData).forEach(function (k) { if (scanData[k]) found++; });
-      setStatus('Scan se ' + found + ' field(s) bhare — verify karke ⤵ se bharein.');
+      var sum = kindFoundSummary(kind);
+      if (sum.count > 0) {
+        setStatus('Is scan se ' + sum.count + ' fields mile: ' + sum.text + ' — verify karke ⤵ se bharein.');
+      } else {
+        setStatus('Card padha gaya par details nahi mile — clear, seedhi, poori card-photo try karein.');
+      }
       return true;
     }
     setStatus('Card read nahi ho paya — clear, seedhi, poori photo try karein.');
@@ -653,6 +711,7 @@
     try { if (input) input.value = ''; } catch (_) {}
     if (!file) return;
     setStatus('Document padh raha hai (on-device)…');
+    setPanelCollapsed(false);
     readFileAsBase64(file).then(function (b64) {
       var nativeProcess = window.CloudGSTNative && typeof window.CloudGSTNative.regScanProcess === 'function'
         ? window.CloudGSTNative.regScanProcess
