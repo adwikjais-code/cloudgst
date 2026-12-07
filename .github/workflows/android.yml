@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.43
+  RELEASE_TAG: android-v6.3.44
 
 jobs:
   build:
@@ -111,15 +111,16 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.43 — New GST Reg PAN/Aadhaar Scanner)
+          ## CloudGST Android APK (v6.3.44 — New GST Reg PAN/Aadhaar Scanner)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.43.apk** download karein.
+          1. Neeche **CloudGST-v6.3.44.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.43 Update:
+          Naya v6.3.44 Update:
+          - 🔧 **Scan fix (v6.3.44):** Document upload/scan karne par ab image page me load hi nahi hoti — file bytes seedha device ke native scanner (QR + OCR) ko jate hain. Pehle portal ke security rules (CSP) ki wajah se image block ho jati thi, isliye values nahi aati thi — **ab ye theek hai**. QR: Android (ML Kit) • iOS (Vision) • Windows (jsQR + tesseract.js) — sab on-device. Clear, seedhi, poori card-photo lein.
           - 🆕 **New GST Registration — PAN/Aadhaar Scanner:** Registration window me upar-right **🪪 PAN/Aadhaar Scan** panel. **PAN card scan/upload** karne par — **Naam, Pita ka naam (first/middle/last alag), PAN number, DOB** auto-detect; **Aadhaar scan/upload** karne par — **Gender, Address, Aadhaar number, DOB, PIN** auto-detect. GST form me jis field me cursor rakhein, us row ke **⤵** button se value seedha bhar jayegi. **Sab processing on-device** — image kabhi kisi server pe upload nahi hoti, sirf extracted text device pe save hota hai (🗑️ **Clear Data** se har time mitaya ja sakta hai). QR (secure QR) se bhi seedha data mil jata hai. Verify karke hi bharayein — kisi bhi field ko haath se edit bhi kar sakte hain.
           - 🆕 **New GST Registration auto-fill:** In-app registration window khulte hi — **"I am a" = Taxpayer**, **State/UT = Uttar Pradesh**, **Email = pre-filled**. Change karna ho to fields clear karke apni values bhar sakte hain (script dobara overwrite nahi karti). Koi login nahi chahiye; document file upload isi window se ho sakta hai.
           - 🆕 **Carry over:** v6.3.41 New GST Reg tab, v6.3.40 portal back/forward buttons, v6.3.39 iOS Quick Look download view-mode, v6.3.38 portal WAF fix, E-Com/TCS month-wise fix — sab isme included hain.
@@ -129,13 +130,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.43.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_43.zip" app)
-          ls -lh "CloudGST-v6.3.43.apk" "CloudGST_web_v6_3_43.zip"
+          cp CloudGST.apk CloudGST-v6.3.44.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_44.zip" app)
+          ls -lh "CloudGST-v6.3.44.apk" "CloudGST_web_v6_3_44.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.43.apk" "CloudGST.apk" "CloudGST_web_v6_3_43.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.44.apk" "CloudGST.apk" "CloudGST_web_v6_3_44.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.43 (New GST Reg PAN/Aadhaar Scanner)" \
+            --title "CloudGST Android v6.3.44 (New GST Reg PAN/Aadhaar Scanner)" \
             --notes-file notes.md

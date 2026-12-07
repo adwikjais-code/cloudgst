@@ -45,7 +45,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             regScanSave: function (json) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'save', json: String(json || '') }); } catch (e) {} },
             regScanLoad: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'load' }); } catch (e) {} },
             regScanClear: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'clear' }); } catch (e) {} },
-            regScanOcr: function (kind, b64) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'ocr', kind: String(kind || ''), b64: String(b64 || '') }); } catch (e) {} }
+            regScanProcess: function (kind, b64) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'process', kind: String(kind || ''), b64: String(b64 || '') }); } catch (e) {} }
           };
         })();
         """
@@ -193,10 +193,10 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         case "load":
             let json = UserDefaults.standard.string(forKey: Self.scanStoreKey) ?? ""
             deliverToPage("window.__cgRegScanLoaded && window.__cgRegScanLoaded(" + Self.jsString(json) + ")")
-        case "ocr":
+        case "process":
             let kind = (body["kind"] as? String ?? "").isEmpty ? "pan" : (body["kind"] as? String ?? "pan")
             let b64 = body["b64"] as? String ?? ""
-            runOcr(kind: kind, base64: b64)
+            processImage(kind: kind, base64: b64)
         default:
             break
         }
@@ -224,14 +224,55 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             self?.webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
-    private func runOcr(kind: String, base64: String) {
+    private func deliverProcess(kind: String, qr: String?, text: String?) {
+        var obj: [String: Any] = [:]
+        if let qr = qr, !qr.isEmpty { obj["qr"] = qr }
+        if let text = text, !text.isEmpty { obj["text"] = text }
+        let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
+        let jsonString = String(data: data, encoding: .utf8) ?? "{}"
+        deliverToPage("window.__cgRegScanProcessed && window.__cgRegScanProcessed(" + Self.jsString(kind) + "," + Self.jsString(jsonString) + ")")
+    }
+
+    private func processImage(kind: String, base64: String) {
         // On-device only: Vision framework, image kabhi device se bahar nahi jati
         guard let data = Data(base64Encoded: base64, options: [.ignoreUnknownCharacters]),
               let image = UIImage(data: data),
               let cgImage = image.cgImage else {
-            deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + ",\"ERROR\")")
+            deliverProcess(kind: kind, qr: nil, text: "ERROR")
             return
         }
+        // Step 1: QR detect
+        let qrRequest = VNDetectBarcodesRequest { request, _ in
+            var qr: String? = nil
+            if let observations = request.results as? [VNBarcodeObservation] {
+                for obs in observations {
+                    if obs.symbology == .qr, let payload = obs.payloadStringValue, !payload.isEmpty {
+                        qr = payload
+                        break
+                    }
+                }
+                if qr == nil {
+                    qr = observations.compactMap { $0.payloadStringValue }.first { !$0.isEmpty }
+                }
+            }
+            if let qr = qr {
+                self.deliverProcess(kind: kind, qr: qr, text: nil)
+            } else {
+                self.runTextOcr(kind: kind, cgImage: cgImage)
+            }
+        }
+        qrRequest.symbologies = [.qr]
+        let qrHandler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try qrHandler.perform([qrRequest])
+            } catch {
+                self.runTextOcr(kind: kind, cgImage: cgImage)
+            }
+        }
+    }
+
+    private func runTextOcr(kind: String, cgImage: CGImage) {
         let completion: VNRequestCompletionHandler = { request, error in
             var text = "ERROR"
             if error == nil {
@@ -241,7 +282,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
                     text = joined
                 }
             }
-            self.deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + "," + Self.jsString(text) + ")")
+            self.deliverProcess(kind: kind, qr: nil, text: text)
         }
         let request = VNRecognizeTextRequest(completionHandler: completion)
         request.recognitionLevel = .accurate
@@ -251,7 +292,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             do {
                 try handler.perform([request])
             } catch {
-                self.deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + ",\"ERROR\")")
+                self.deliverProcess(kind: kind, qr: nil, text: "ERROR")
             }
         }
     }

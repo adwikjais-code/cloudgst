@@ -1,7 +1,7 @@
 {
   "name": "cloudgst-desktop",
   "productName": "CloudGST",
-  "version": "6.3.43",
+  "version": "6.3.44",
   "description": "CloudGST Windows Desktop App \u2014 5-Tab Parallel GST Portal Fetch, GSTR-1 Upload, Fee Tracker & Etsy Parser",
   "main": "main.js",
   "private": true,
@@ -73,6 +73,8 @@
   },
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",
+    "jpeg-js": "0.4.4",
+    "jsqr": "1.4.0",
     "tesseract.js": "7.0.0"
   }
 }

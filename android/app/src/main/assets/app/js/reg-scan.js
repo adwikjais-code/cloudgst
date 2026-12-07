@@ -573,19 +573,13 @@
 
   var __isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
   if (__isBrowser) {
-  window.__cgRegScanOcrDone = function (kind, payload) {
+  window.__cgRegScanProcessed = function (kind, payload) {
+    try { if (window.__cgRSWatchdog) { clearTimeout(window.__cgRSWatchdog); window.__cgRSWatchdog = null; } } catch (_) {}
     try {
-      if (payload === 'ERROR') { setStatus('OCR fail hua — clearer photo try karein.'); return; }
-      var text = String(payload || '');
-      var parsed = kind === 'pan' ? parsePanText(text) : parseAadhaarText(text);
-      applyParsed(kind, parsed);
-      renderFields();
-      saveScan();
-      var found = 0;
-      Object.keys(scanData).forEach(function (k) { if (scanData[k]) found++; });
-      setStatus('OCR se ' + found + ' field(s) bhare — verify karke ⤵ se bharein.');
+      var obj = payload && typeof payload === 'object' ? payload : JSON.parse(String(payload || '{}'));
+      applyScanResult(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null, obj && obj.text ? String(obj.text) : null);
     } catch (e) {
-      setStatus('OCR parse fail — clearer photo try karein.');
+      setStatus('Scan parse fail — clear photo try karein.');
     }
   };
 
@@ -594,19 +588,63 @@
   };
   }
 
-  function requestNativeOcr(kind, dataUrl) {
-    var b64 = String(dataUrl || '');
-    var comma = b64.indexOf(',');
-    b64 = comma >= 0 ? b64.slice(comma + 1) : b64;
-    try {
-      if (window.CloudGSTNative && window.CloudGSTNative.regScanOcr) {
-        window.CloudGSTNative.regScanOcr(kind, b64);
-        setStatus('On-device OCR chal raha hai…');
+  function readFileAsBase64(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('File read fail')); };
+      reader.onload = function () {
+        var s = String(reader.result || '');
+        var comma = s.indexOf(',');
+        resolve(comma >= 0 ? s.slice(comma + 1) : s);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function applyScanResult(kind, qr, text) {
+    if (qr) {
+      var xmlParsed = parseAadhaarQrXml(qr);
+      if (xmlParsed) {
+        applyParsed('aadhaar', xmlParsed);
+        renderFields(); saveScan();
+        setStatus('QR se Aadhaar data mil gaya ✓ (verify karke ⤵ se bharein)');
         return true;
       }
-    } catch (_) {}
-    setStatus('Is platform par OCR bridge nahi mila.');
+      var panQ = parsePanText(qr);
+      if (panQ && (panQ.panNo || panQ.panFirst)) {
+        applyParsed('pan', panQ);
+        renderFields(); saveScan();
+        setStatus('QR se PAN data mil gaya ✓ (verify karke ⤵ se bharein)');
+        return true;
+      }
+    }
+    if (text && text !== 'ERROR') {
+      var parsed = kind === 'pan' ? parsePanText(text) : parseAadhaarText(text);
+      applyParsed(kind, parsed);
+      renderFields(); saveScan();
+      var found = 0;
+      Object.keys(scanData).forEach(function (k) { if (scanData[k]) found++; });
+      setStatus('Scan se ' + found + ' field(s) bhare — verify karke ⤵ se bharein.');
+      return true;
+    }
+    setStatus('Card read nahi ho paya — clear, seedhi, poori photo try karein.');
     return false;
+  }
+
+  function browserFallback(file, kind) {
+    setStatus('QR scan try ho raha hai…');
+    fileToImage(file).then(function (img) {
+      var canvas = imageToCanvas(img, 1600);
+      var qr = tryQrDecode(canvas);
+      if (qr) {
+        if (applyScanResult(kind, qr, null)) return;
+        setStatus('QR mila par data samajh nahi aaya — app ke in-app window me try karein.');
+        return;
+      }
+      setStatus('QR nahi mila; is browser me OCR bridge nahi hai — app ke in-app registration window me try karein.');
+    }).catch(function () {
+      setStatus('Image load fail — clear photo try karein.');
+    });
   }
 
   function handleFile(ev, kind) {
@@ -614,34 +652,25 @@
     var file = input && input.files && input.files[0];
     try { if (input) input.value = ''; } catch (_) {}
     if (!file) return;
-    setStatus('Image load ho rahi hai…');
-    fileToImage(file).then(function (img) {
-      var canvas = imageToCanvas(img, 1600);
-      setStatus('QR scan try ho raha hai…');
-      var qr = tryQrDecode(canvas);
-      if (qr) {
-        var xmlParsed = parseAadhaarQrXml(qr);
-        var panParsed = xmlParsed ? null : parsePanText(qr);
-        if (xmlParsed) {
-          applyParsed('aadhaar', xmlParsed);
-          renderFields(); saveScan();
-          setStatus('QR se Aadhaar data mil gaya ✓ (verify karke ⤵ se bharein)');
+    setStatus('Document padh raha hai (on-device)…');
+    readFileAsBase64(file).then(function (b64) {
+      var nativeProcess = window.CloudGSTNative && typeof window.CloudGSTNative.regScanProcess === 'function'
+        ? window.CloudGSTNative.regScanProcess
+        : null;
+      if (nativeProcess) {
+        try {
+          nativeProcess.call(window.CloudGSTNative, kind, b64);
+          setStatus('On-device scan chal raha hai…');
+          try { if (window.__cgRSWatchdog) clearTimeout(window.__cgRSWatchdog); } catch (_) {}
+          window.__cgRSWatchdog = setTimeout(function () {
+            setStatus('Scan timeout — clear/seedhi photo ke saath dobara try karein.');
+          }, 45000);
           return;
-        }
-        if (panParsed && (panParsed.panNo || panParsed.panFirst)) {
-          applyParsed('pan', panParsed);
-          renderFields(); saveScan();
-          setStatus('QR se PAN data mil gaya ✓ (verify karke ⤵ se bharein)');
-          return;
-        }
-        setStatus('QR mila par readable data nahi — OCR try ho raha hai…');
-      } else {
-        setStatus('QR nahi mila — OCR try ho raha hai…');
+        } catch (_) { /* fall through to browser fallback */ }
       }
-      // Native OCR bridge (on-device)
-      requestNativeOcr(kind, canvas.toDataURL('image/jpeg', 0.92));
-    }).catch(function (err) {
-      setStatus('Image load fail: ' + (err && err.message ? err.message : 'unknown'));
+      browserFallback(file, kind);
+    }).catch(function () {
+      setStatus('File read fail — dobara try karein.');
     });
   }
 
