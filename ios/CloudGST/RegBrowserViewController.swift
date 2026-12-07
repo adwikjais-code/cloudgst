@@ -349,9 +349,14 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         let controls = CIFilter(name: "CIColorControls")
         controls?.setValue(scaled, forKey: kCIInputImageKey)
         controls?.setValue(NSNumber(value: 0.0), forKey: kCIInputSaturationKey)
-        controls?.setValue(NSNumber(value: 1.4), forKey: kCIInputContrastKey)
-        controls?.setValue(NSNumber(value: 0.02), forKey: kCIInputBrightnessKey)
-        let out = controls?.outputImage ?? scaled
+        controls?.setValue(NSNumber(value: 1.65), forKey: kCIInputContrastKey)
+        controls?.setValue(NSNumber(value: 0.03), forKey: kCIInputBrightnessKey)
+        var out = controls?.outputImage ?? scaled
+        if let sharpen = CIFilter(name: "CISharpenLuminance") {
+            sharpen.setValue(out, forKey: kCIInputImageKey)
+            sharpen.setValue(NSNumber(value: 0.5), forKey: kCIInputSharpnessKey)
+            out = sharpen.outputImage ?? out
+        }
         let ctx = CIContext(options: nil)
         return ctx.createCGImage(out, from: out.extent)
     }

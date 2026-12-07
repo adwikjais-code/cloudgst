@@ -289,7 +289,7 @@
     if (markerDob) {
       out.dob = markerDob[1].padStart(2, '0') + '/' + markerDob[2].padStart(2, '0') + '/' + markerDob[3];
     } else {
-      var noIssue = text.split(/\r?\n/).filter(function (l) { return !/issue|issued|\u091c\u093e\u0930\u0940/i.test(l); }).join('\n');
+      var noIssue = text.split(/\r?\n/).filter(function (l) { return !/issue|issued|print\s*date|generated|downloaded|\u091c\u093e\u0930\u0940|\u092a\u094d\u0930\u093f\u0902\u091f/i.test(l); }).join('\n');
       var dm = noIssue.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/);
       if (dm) out.dob = dm[1].padStart(2, '0') + '/' + dm[2].padStart(2, '0') + '/' + dm[3];
     }
@@ -592,6 +592,12 @@
     } catch (_) {}
     try { window.localStorage.removeItem('__cg_reg_scan'); } catch (_) {}
     renderFields();
+    try {
+      var rawWrap = panelEl && panelEl.querySelector('#__cgRSRawWrap');
+      var rawView = panelEl && panelEl.querySelector('#__cgRSRawText');
+      if (rawWrap) rawWrap.style.display = 'none';
+      if (rawView) rawView.textContent = '';
+    } catch (_) {}
     setStatus('Scanned data clear ho gaya.');
   }
 
@@ -807,6 +813,7 @@
           '<input type="file" accept="image/*" id="__cgRSAadFrontFile" style="display:none" />' +
           '<input type="file" accept="image/*" id="__cgRSAadBackFile" style="display:none" />' +
           '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
+          '<details id="__cgRSRawWrap" style="display:none;margin:0 2px 6px;"><summary style="font-size:9.5px;color:#475569;cursor:pointer;font-weight:700;">🔎 Raw OCR text (support ke liye — copy karke bhejo)</summary><pre id="__cgRSRawText" style="white-space:pre-wrap;word-break:break-word;font-size:9px;max-height:110px;overflow:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:4px;margin:4px 0 0;color:#334155;"></pre></details>' +
           '<div class="__cgRSGroup">🪪 PAN <button type="button" class="__cgRSClear" id="__cgRSClearBtn">🗑️ Clear Data</button></div>' +
           '<div id="__cgRSPanFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
           '<div class="__cgRSGroup">🪪 Aadhaar <span style="font-weight:600;color:#64748b;font-size:9px;">— Front + Back dono scan karein, fields merge ho jayengi</span></div>' +
@@ -926,6 +933,15 @@
     try {
       var obj = payload && typeof payload === 'object' ? payload : JSON.parse(String(payload || '{}'));
       var side = pendingAadhaarSides.length ? pendingAadhaarSides.shift() : null;
+      try {
+        var rawView = panelEl && panelEl.querySelector('#__cgRSRawText');
+        var rawWrap = panelEl && panelEl.querySelector('#__cgRSRawWrap');
+        if (rawView && rawWrap) {
+          var rawTxt = obj && obj.text ? String(obj.text) : '';
+          rawView.textContent = rawTxt && rawTxt !== 'ERROR' ? rawTxt.slice(0, 4000) : '(OCR text nahi mila' + (obj && obj.qr ? ' — sirf QR mila' : '') + ')';
+          rawWrap.style.display = 'block';
+        }
+      } catch (_) {}
       applyScanResult(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null, obj && obj.text ? String(obj.text) : null, side);
     } catch (e) {
       setStatus('Scan parse fail — clear photo try karein.');
