@@ -289,14 +289,55 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             return
         }
         let enhanced = Self.enhanceForOCR(cgImage) ?? cgImage
-        detectQR(in: cgImage) { qr in
-            if let qr = qr {
-                self.runDualOcr(kind: kind, original: cgImage, enhanced: enhanced, qr: qr)
-                return
+        // Card ka rectangle detect karke OCR ko card-filled frame bhi do (hand-held busy-background photos)
+        detectCardCGImage(in: cgImage) { card in
+            var images: [CGImage] = [cgImage, enhanced]
+            if let card = card {
+                images.append(card)
+                if let cardEnhanced = Self.enhanceForOCR(card) { images.append(cardEnhanced) }
             }
-            self.detectQR(in: enhanced) { qr2 in
-                self.runDualOcr(kind: kind, original: cgImage, enhanced: enhanced, qr: qr2)
+            self.detectQR(in: cgImage) { qr in
+                if let qr = qr { self.runOcrBatch(kind: kind, images: images, qr: qr); return }
+                self.detectQR(in: enhanced) { qr2 in
+                    if let qr2 = qr2 { self.runOcrBatch(kind: kind, images: images, qr: qr2); return }
+                    if let card = card {
+                        self.detectQR(in: card) { qr3 in
+                            self.runOcrBatch(kind: kind, images: images, qr: qr3)
+                        }
+                        return
+                    }
+                    self.runOcrBatch(kind: kind, images: images, qr: nil)
+                }
             }
+        }
+    }
+
+    // Card rectangle detect — fail hone pe nil (caller full-image pe gir jata hai)
+    private func detectCardCGImage(in cgImage: CGImage, completion: @escaping (CGImage?) -> Void) {
+        let request = VNDetectRectanglesRequest { request, _ in
+            guard let rect = (request.results as? [VNRectangleObservation])?.first else {
+                completion(nil); return
+            }
+            let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
+            let box = rect.boundingBox
+            var x = box.origin.x * w
+            var y = (1.0 - box.origin.y - box.size.height) * h
+            var rw = box.size.width * w
+            var rh = box.size.height * h
+            let pad = 0.05 * max(rw, rh)
+            x = max(0, x - pad); y = max(0, y - pad)
+            rw = min(w - x, rw + 2 * pad); rh = min(h - y, rh + 2 * pad)
+            guard rw >= 120 && rh >= 80 else { completion(nil); return }
+            completion(cgImage.cropping(to: CGRect(x: x, y: y, width: rw, height: rh)))
+        }
+        request.maximumObservations = 1
+        request.minimumConfidence = 0.5
+        request.minimumSize = 0.25
+        request.minimumAspectRatio = 0.4
+        request.maximumAspectRatio = 2.6
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        DispatchQueue.global(qos: .userInitiated).async {
+            do { try handler.perform([request]) } catch { completion(nil) }
         }
     }
 
@@ -361,11 +402,13 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         return ctx.createCGImage(out, from: out.extent)
     }
 
-    // Original + enhanced dono pe OCR — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo.
+    // Multiple OCR passes (original/enhanced/card-crop) — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo.
     // qr bhi diya ho to {qr, bestText} dono deliver karo (page merge karta hai)
-    private func runDualOcr(kind: String, original: CGImage, enhanced: CGImage, qr: String? = nil) {
+    private func runOcrBatch(kind: String, images: [CGImage], qr: String? = nil) {
+        let total = images.count
+        guard total > 0 else { deliverProcess(kind: kind, qr: qr, text: nil); return }
         let lock = NSLock()
-        var results: [String?] = [nil, nil]
+        var results = [String?](repeating: nil, count: total)
         var doneCount = 0
         let finish = {
             lock.lock()
@@ -373,25 +416,24 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             let count = doneCount
             let snapshot = results
             lock.unlock()
-            guard count == 2 else { return }
-            let t0 = snapshot[0] ?? "ERROR"
-            let t1 = snapshot[1] ?? "ERROR"
-            let best: String? = {
-                let s0 = Self.ocrSignalScore(t0), s1 = Self.ocrSignalScore(t1)
-                let b = s1 > s0 ? t1 : t0
-                return (b == "ERROR") ? nil : b
-            }()
+            guard count == total else { return }
+            var bestScore = Int.min
+            var best: String? = nil
+            for t in snapshot {
+                let tt = t ?? "ERROR"
+                let sc = Self.ocrSignalScore(tt)
+                if sc > bestScore { bestScore = sc; best = (tt == "ERROR") ? nil : tt }
+            }
             if let qr = qr {
                 self.deliverProcess(kind: kind, qr: qr, text: best)
                 return
             }
             self.deliverProcess(kind: kind, qr: nil, text: best ?? "ERROR")
         }
-        recognizeText(cgImage: original) { text in
-            lock.lock(); results[0] = text; lock.unlock(); finish()
-        }
-        recognizeText(cgImage: enhanced) { text in
-            lock.lock(); results[1] = text; lock.unlock(); finish()
+        for (i, img) in images.enumerated() {
+            recognizeText(cgImage: img) { text in
+                lock.lock(); results[i] = text; lock.unlock(); finish()
+            }
         }
     }
 
