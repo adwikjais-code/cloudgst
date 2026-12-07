@@ -82,6 +82,7 @@ jobs:
       - name: Build unsigned Release iphoneos app
         run: |
           cd ios
+          set -o pipefail
           xcodebuild \
             -project CloudGST.xcodeproj \
             -scheme CloudGST \
@@ -91,7 +92,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee build.log || { echo '===== xcodebuild FAILED — last 150 lines ====='; tail -n 150 build.log; exit 65; }
 
       - name: Package CloudGST.ipa & verify
         run: |
