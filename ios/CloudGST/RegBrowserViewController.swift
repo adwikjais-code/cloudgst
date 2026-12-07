@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import Vision
 
 /// Lightweight in-app browser for reg.gst.gov.in (naya GST registration).
 /// KHUD-KI DEFAULTS: "I am a" -> Taxpayer, State -> Uttar Pradesh, Email -> pre-filled
@@ -195,8 +196,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         case "ocr":
             let kind = (body["kind"] as? String ?? "").isEmpty ? "pan" : (body["kind"] as? String ?? "pan")
             let b64 = body["b64"] as? String ?? ""
-            _ = b64
-            deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + ",\"ERROR\")")
+            runOcr(kind: kind, base64: b64)
         default:
             break
         }
@@ -224,5 +224,37 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             self?.webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
-
+    private func runOcr(kind: String, base64: String) {
+        // On-device only: Vision framework, image kabhi device se bahar nahi jati
+        guard let data = Data(base64Encoded: base64, options: [.ignoreUnknownCharacters]),
+              let image = UIImage(data: data),
+              let cgImage = image.cgImage else {
+            deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + ",\"ERROR\")")
+            return
+        }
+        let completion: VNRequestCompletionHandler = { request, error in
+            let text: String
+            if error != nil {
+                text = "ERROR"
+            } else {
+                let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
+                text = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    text = "ERROR"
+                }
+            }
+            self.deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + "," + Self.jsString(text) + ")")
+        }
+        let request = VNRecognizeTextRequest(completionHandler: completion)
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try handler.perform([request])
+            } catch {
+                self.deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + ",\"ERROR\")")
+            }
+        }
+    }
 }
