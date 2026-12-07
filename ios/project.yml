@@ -43,6 +43,7 @@ targets:
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
     dependencies:
       - sdk: WebKit.framework
+      - sdk: Vision.framework
       - sdk: Network.framework
       - sdk: LocalAuthentication.framework
       - sdk: UniformTypeIdentifiers.framework
