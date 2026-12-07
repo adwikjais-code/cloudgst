@@ -284,8 +284,15 @@
     var am = text.match(AADHAAR_RE);
     if (am) out.aadhaarNo = am[1] + ' ' + am[2] + ' ' + am[3];
 
-    var dm = text.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/);
-    if (dm) out.dob = dm[1].padStart(2, '0') + '/' + dm[2].padStart(2, '0') + '/' + dm[3];
+    // DOB: "DOB / जन्म तिथि" marker wali line ka date pehle; warna Issue/जारी lines hata kar baaki text se
+    var markerDob = text.match(/(?:DOB|\u091c\u0928\u094d\u092e\s*\u0924\u093f\u0925\u093f|Year\s*of\s*Birth|Birth)\D{0,25}(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/i);
+    if (markerDob) {
+      out.dob = markerDob[1].padStart(2, '0') + '/' + markerDob[2].padStart(2, '0') + '/' + markerDob[3];
+    } else {
+      var noIssue = text.split(/\r?\n/).filter(function (l) { return !/issue|issued|\u091c\u093e\u0930\u0940/i.test(l); }).join('\n');
+      var dm = noIssue.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\b/);
+      if (dm) out.dob = dm[1].padStart(2, '0') + '/' + dm[2].padStart(2, '0') + '/' + dm[3];
+    }
     if (!out.dob) {
       var ym = text.match(/(?:DOB|YOB|Year\s*of\s*Birth|Birth)\D{0,20}(\d{4})/i);
       if (ym) out.dob = '01/01/' + ym[1];
@@ -304,11 +311,26 @@
 
     var lines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
 
-    for (var n = 0; n < lines.length; n++) {
-      if (isLikelyAadhaarNameLine(lines[n])) {
-        var sn = splitName(lines[n].toUpperCase());
-        out.aadhaarFirst = sn.first; out.aadhaarMiddle = sn.middle; out.aadhaarLast = sn.last;
-        break;
+    // Devanagari naam line ke turant baad wali English line = guaranteed name line (iOS OCR bhi)
+    var nameLineIdx = -1;
+    for (var d = 0; d < lines.length; d++) {
+      if (/[\u0900-\u097F]/.test(lines[d])) {
+        for (var j = d + 1; j < Math.min(lines.length, d + 3); j++) {
+          if (isLikelyAadhaarNameLine(lines[j])) { nameLineIdx = j; break; }
+        }
+        if (nameLineIdx >= 0) break;
+      }
+    }
+    if (nameLineIdx >= 0) {
+      var sn0 = splitName(lines[nameLineIdx].toUpperCase());
+      out.aadhaarFirst = sn0.first; out.aadhaarMiddle = sn0.middle; out.aadhaarLast = sn0.last;
+    } else {
+      for (var n = 0; n < lines.length; n++) {
+        if (isLikelyAadhaarNameLine(lines[n])) {
+          var sn = splitName(lines[n].toUpperCase());
+          out.aadhaarFirst = sn.first; out.aadhaarMiddle = sn.middle; out.aadhaarLast = sn.last;
+          break;
+        }
       }
     }
 
@@ -337,6 +359,67 @@
     return out;
   }
 
+  // Aadhaar BACK side (address) — PIN/State/District/address lines. Front identity fields ise chhua nahi jata.
+  var AADHAAR_JUNK_RE = /unique\s+identification|uidai|toll\s*free|\b1947\b|adhar\.uidai|uidai\.gov|\.gov\.in|me\s*adhikar|mer[iye]?\s*adhikar|help\s*line|visit|download|secure|\bwww\b|customer/i;
+  var AADHAAR_STATE_RE = /\b(UTTAR\s+PRADESH|DELHI|MAHARASHTRA|BIHAR|JHARKHAND|GUJARAT|RAJASTHAN|HARYANA|PUNJAB|MADHYA\s+PRADESH|WEST\s+BENGAL|KARNATAKA|TAMIL\s+NADU|TELANGANA|KERALA|ODISHA|CHHATTISGARH|HIMACHAL\s+PRADESH|UTTARAKHAND|ASSAM|GOA|TRIPURA|MANIPUR|MEGHALAYA|NAGALAND|ARUNACHAL\s+PRADESH|MIZORAM|SIKKIM|ANDHRA\s+PRADESH)\b/i;
+  function titleState(st) {
+    return normSpaces(st).replace(/\s+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }
+  function parseAadhaarBackText(raw) {
+    var text = String(raw || '').replace(/\u00a0/g, ' ');
+    var out = { address: '', pincode: '', state: '', district: '' };
+    var lines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
+
+    // Aadhaar number jaisa 12-digit PIN ka candidate nahi banega
+    var pins = text.match(/(^|[^\d])[1-9]\d{5}(?=[^\d]|$)/g);
+    if (pins && pins.length) {
+      for (var i = pins.length - 1; i >= 0; i--) {
+        var p = pins[i].replace(/\D/g, '');
+        if (p.length === 6) { out.pincode = p; break; }
+      }
+    }
+
+    var st = text.match(AADHAAR_STATE_RE);
+    if (st) out.state = titleState(st[1]);
+
+    // District = state wali line me state se JUST PEHLE wala comma-part, ya state line ke pehli line
+    if (st) {
+      var stIdx = -1;
+      for (var k = 0; k < lines.length; k++) {
+        if (AADHAAR_STATE_RE.test(lines[k]) || lines[k].toUpperCase().indexOf(out.state.toUpperCase()) >= 0) { stIdx = k; break; }
+      }
+      if (stIdx >= 0) {
+        var sameLine = lines[stIdx];
+        var lineMatch = sameLine.toUpperCase().match(AADHAAR_STATE_RE);
+        var before = (lineMatch ? sameLine.slice(0, lineMatch.index) : '').replace(/[-–,]+\s*$/, '').trim();
+        var bits = before.split(',').map(normSpaces).filter(Boolean);
+        if (bits.length) out.district = bits[bits.length - 1].replace(/^distt?\.?\s*/i, '');
+        else if (stIdx > 0) {
+          var prev = normSpaces(lines[stIdx - 1].replace(/[,\-–]+\s*$/, ''));
+          var pb = prev.split(',').map(normSpaces).filter(Boolean);
+          out.district = (pb.length ? pb[pb.length - 1] : prev).replace(/^distt?\.?\s*/i, '');
+        }
+      }
+    }
+
+    // Address lines = marker line ka remainder + baaki meaningful lines (junk/footer/PIN/DOB lines hatao)
+    var addrLines = [];
+    for (var i2 = 0; i2 < lines.length; i2++) {
+      var l = lines[i2];
+      if (AADHAAR_JUNK_RE.test(l)) continue;
+      var m = l.match(/^(?:Address|पता|Pata|ADDRESS)\s*[:\-–]?\s*(.*)$/i);
+      if (m) { if (normSpaces(m[1])) addrLines.push(normSpaces(m[1])); continue; }
+      if (/^\d{4}[- ]?\d{4}[- ]?\d{4}$/.test(l)) continue;                      // aadhaar number alone
+      if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(l)) continue;          // date alone
+      if (/^(DOB|YOB|Issue|Issued|जारी)\b/i.test(l)) continue;
+      if (/^[1-9]\d{5}$/.test(l.replace(/[^0-9]/g, '')) && l.replace(/[^0-9]/g, '').length === 6 && /^\D*[1-9]\d{5}\D*$/.test(l)) { addrLines.push(l); continue; }
+      addrLines.push(l);
+    }
+    out.address = addrLines.join(', ').replace(/\s*,\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/,\s*$/, '').trim();
+
+    return out;
+  }
+
   // ---------- browser-only: panel UI + native OCR bridge ----------
 
   function emptyScanData() {
@@ -350,6 +433,15 @@
   }
 
   var scanData = emptyScanData();
+
+  // Aadhaar two-side scan: FRONT = identity (naam/DOB/Aadhaar no/gender), BACK = address (address/PIN/state/district)
+  var AADHAAR_FRONT_KEYS = ['aadhaarNo', 'aadhaarFirst', 'aadhaarMiddle', 'aadhaarLast', 'gender', 'dobAadhaar'];
+  var AADHAAR_BACK_KEYS = ['address', 'pincode', 'state', 'district'];
+  var pendingAadhaarSides = [];
+  function setPendingAadhaarSide(side) {
+    pendingAadhaarSides.length = 0;
+    if (side === 'front' || side === 'back') pendingAadhaarSides.push(side);
+  }
 
   var PAN_FIELDS = [
     { key: 'panFirst', label: 'First Name (Cardholder)' },
@@ -649,6 +741,7 @@
         '.__cgRSClear{background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;font-size:10.5px;padding:3px 8px;cursor:pointer;font-weight:800;margin-left:auto;}' +
         '#__cgRSFab{display:none;align-items:center;justify-content:center;width:46px;height:46px;border-radius:23px;border:none;background:#12265C;color:#fff;font-size:22px;cursor:pointer;box-shadow:0 6px 18px rgba(18,38,92,.45);}' +
         '.__cgRSLinkBtn{background:none;border:none;color:#475569;font-size:9.5px;text-decoration:underline;cursor:pointer;padding:2px 2px;font-weight:600;}' +
+        '.__cgRSSideBtn{flex:1 1 auto;border:1.5px solid #7c3aed;color:#4c1d95;background:#f5f3ff;border-radius:10px;padding:6px 4px;font-size:11px;font-weight:800;cursor:pointer;line-height:1.3;}' +
       '</style>' +
       '<button id="__cgRSFab" title="PAN / Aadhaar Scan">🪪</button>' +
       '<div id="__cgRSCard">' +
@@ -662,16 +755,26 @@
             '<button type="button" id="__cgRSPanBtn" class="__cgRSScanBtn">📷 PAN Scan</button>' +
             '<button type="button" id="__cgRSAadBtn" class="__cgRSScanBtn">📷 Aadhaar Scan</button>' +
           '</div>' +
-          '<div style="display:flex;gap:6px;margin:-2px 2px 4px;">' +
+          '<div style="display:flex;gap:6px;margin:-2px 2px 2px;">' +
             '<button type="button" id="__cgRSPanGal" class="__cgRSLinkBtn">📁 PAN — gallery/photos</button>' +
             '<button type="button" id="__cgRSAadGal" class="__cgRSLinkBtn">📁 Aadhaar — gallery/photos</button>' +
           '</div>' +
+          '<div style="display:flex;gap:6px;margin:0 2px 2px;">' +
+            '<button type="button" id="__cgRSAadFrontBtn" class="__cgRSSideBtn">📷 Aadhaar — Front<span style="display:block;font-size:8.5px;font-weight:600;color:#6d28d9;">naam • DOB • Aadhaar no • gender</span></button>' +
+            '<button type="button" id="__cgRSAadBackBtn" class="__cgRSSideBtn">📷 Aadhaar — Back<span style="display:block;font-size:8.5px;font-weight:600;color:#6d28d9;">address • PIN • state • district</span></button>' +
+          '</div>' +
+          '<div style="display:flex;gap:6px;margin:0 2px 4px;">' +
+            '<button type="button" id="__cgRSAadFrontGal" class="__cgRSLinkBtn">📁 Front — gallery</button>' +
+            '<button type="button" id="__cgRSAadBackGal" class="__cgRSLinkBtn">📁 Back — gallery</button>' +
+          '</div>' +
           '<input type="file" accept="image/*" id="__cgRSPanFile" style="display:none" />' +
           '<input type="file" accept="image/*" id="__cgRSAadFile" style="display:none" />' +
+          '<input type="file" accept="image/*" id="__cgRSAadFrontFile" style="display:none" />' +
+          '<input type="file" accept="image/*" id="__cgRSAadBackFile" style="display:none" />' +
           '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
           '<div class="__cgRSGroup">🪪 PAN <button type="button" class="__cgRSClear" id="__cgRSClearBtn">🗑️ Clear Data</button></div>' +
           '<div id="__cgRSPanFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
-          '<div class="__cgRSGroup">🪪 Aadhaar</div>' +
+          '<div class="__cgRSGroup">🪪 Aadhaar <span style="font-weight:600;color:#64748b;font-size:9px;">— Front + Back dono scan karein, fields merge ho jayengi</span></div>' +
           '<div id="__cgRSAadhaarFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
         '</div>' +
       '</div>';
@@ -682,21 +785,27 @@
     host.querySelector('#__cgRSClose').addEventListener('click', function () { setPanelCollapsed(true); });
     host.querySelector('#__cgRSFab').addEventListener('click', function () { setPanelCollapsed(false); });
     host.querySelector('#__cgRSClearBtn').addEventListener('click', function () { clearScan(); });
-    function openScan(kind) {
+    function openScan(kind, side) {
+      setPendingAadhaarSide(kind === 'aadhaar' ? side || null : null);
       var nativeCam = window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function';
+      var label = side === 'front' ? 'Aadhaar FRONT' : side === 'back' ? 'Aadhaar BACK' : 'card';
       if (nativeCam) {
-        setStatus('Camera khul raha hai — card ko frame karke photo lein…');
+        setStatus('Camera khul raha hai — ' + label + ' ko frame karke photo lein…');
         try { window.CloudGSTNative.regScanCamera(kind); return; } catch (_) { /* gallery pe gir jayein */ }
       }
-      var input = host.querySelector(kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadFile');
+      var sel = kind === 'pan' ? '#__cgRSPanFile' : (side === 'front' ? '#__cgRSAadFrontFile' : side === 'back' ? '#__cgRSAadBackFile' : '#__cgRSAadFile');
+      var input = host.querySelector(sel);
       if (input) input.click();
     }
     window.__cgRegScanCameraFallback = function (kind) {
       setStatus('Camera available nahi — gallery/photos se chunein.');
-      var input = host.querySelector(kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadFile');
+      var side = pendingAadhaarSides.length ? pendingAadhaarSides[0] : null;
+      var sel = kind === 'pan' ? '#__cgRSPanFile' : (side === 'front' ? '#__cgRSAadFrontFile' : side === 'back' ? '#__cgRSAadBackFile' : '#__cgRSAadFile');
+      var input = host.querySelector(sel);
       if (input) input.click();
     };
     window.__cgRegScanCameraCancelled = function () {
+      setPendingAadhaarSide(null);
       setStatus('Camera band ho gaya — dobara 📷 dabayein.');
     };
     host.querySelector('#__cgRSPanBtn').addEventListener('click', function () { openScan('pan'); });
@@ -705,6 +814,12 @@
     host.querySelector('#__cgRSAadGal').addEventListener('click', function () { host.querySelector('#__cgRSAadFile').click(); });
     host.querySelector('#__cgRSPanFile').addEventListener('change', function (ev) { handleFile(ev, 'pan'); });
     host.querySelector('#__cgRSAadFile').addEventListener('change', function (ev) { handleFile(ev, 'aadhaar'); });
+    host.querySelector('#__cgRSAadFrontBtn').addEventListener('click', function () { openScan('aadhaar', 'front'); });
+    host.querySelector('#__cgRSAadBackBtn').addEventListener('click', function () { openScan('aadhaar', 'back'); });
+    host.querySelector('#__cgRSAadFrontGal').addEventListener('click', function () { host.querySelector('#__cgRSAadFrontFile').click(); });
+    host.querySelector('#__cgRSAadBackGal').addEventListener('click', function () { host.querySelector('#__cgRSAadBackFile').click(); });
+    host.querySelector('#__cgRSAadFrontFile').addEventListener('change', function (ev) { handleFile(ev, 'aadhaar', 'front'); });
+    host.querySelector('#__cgRSAadBackFile').addEventListener('change', function (ev) { handleFile(ev, 'aadhaar', 'back'); });
 
     renderFields();
     loadScanFromStorage();
@@ -775,7 +890,8 @@
     try { if (window.__cgRSWatchdog) { clearTimeout(window.__cgRSWatchdog); window.__cgRSWatchdog = null; } } catch (_) {}
     try {
       var obj = payload && typeof payload === 'object' ? payload : JSON.parse(String(payload || '{}'));
-      applyScanResult(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null, obj && obj.text ? String(obj.text) : null);
+      var side = pendingAadhaarSides.length ? pendingAadhaarSides.shift() : null;
+      applyScanResult(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null, obj && obj.text ? String(obj.text) : null, side);
     } catch (e) {
       setStatus('Scan parse fail — clear photo try karein.');
     }
@@ -799,8 +915,11 @@
     });
   }
 
-  function applyScanResult(kind, qr, text) {
+  function applyScanResult(kind, qr, text, side) {
     setPanelCollapsed(false);
+    if (kind === 'aadhaar' && (side === 'front' || side === 'back')) {
+      return applyAadhaarSideResult(side, qr, text);
+    }
 
     // 1) QR structured parse try karo (Aadhaar XML ya PAN markers)
     var qrXml = null, qrPan = null;
@@ -856,6 +975,55 @@
     return false;
   }
 
+  // Sirf ek side scan: uske key-group ke fields overwrite karo (dobara scan = refresh), doosri side chhu nahi jata.
+  // QR (Aadhaar XML) side ke fields me strongest; OCR se khali rehne wale fill.
+  var SIDE_LABEL = { front: 'Aadhaar FRONT (naam/DOB)', back: 'Aadhaar BACK (address)' };
+  var SIDE_KEY_LABEL = {
+    aadhaarNo: 'Aadhaar no', gender: 'Gender', dobAadhaar: 'DOB',
+    aadhaarFirst: 'Naam', aadhaarMiddle: 'Naam', aadhaarLast: 'Naam',
+    address: 'Address', pincode: 'PIN', state: 'State', district: 'District'
+  };
+  function sideGroupValue(side, parsed, qrXml, key) {
+    var q = qrXml, t = parsed;
+    var v = '';
+    if (q) {
+      if (key === 'dobAadhaar') v = q.dob || '';
+      else v = q[key] || '';
+    }
+    if (!v && t) {
+      if (key === 'dobAadhaar') v = t.dob || '';
+      else v = t[key] || '';
+    }
+    return v || '';
+  }
+  function applyAadhaarSideResult(side, qr, text) {
+    var keys = side === 'front' ? AADHAAR_FRONT_KEYS : AADHAAR_BACK_KEYS;
+    var qrXml = qr ? parseAadhaarQrXml(qr) : null;
+    var textParsed = (text && text !== 'ERROR') ? (side === 'back' ? parseAadhaarBackText(text) : parseAadhaarText(text)) : null;
+    var got = [];
+    keys.forEach(function (k) {
+      var v = sideGroupValue(side, textParsed, qrXml, k);
+      if (v) {
+        scanData[k] = v;
+        var lab = SIDE_KEY_LABEL[k] || k;
+        if (got.indexOf(lab) < 0) got.push(lab);
+      }
+    });
+    renderFields(); saveScan();
+    var tag = side === 'front' ? 'FRONT' : 'BACK';
+    var via = (qr && text) ? 'QR + OCR se' : (qr ? 'QR se' : (text ? 'OCR se' : ''));
+    if (got.length) {
+      setStatus(tag + ' side scan ✓ ' + via + ': ' + got.join(', ') + ' mile' + (side === 'front' ? ' — ab 📷 Back scan karein (address ke liye).' : '.'));
+      return true;
+    }
+    if (text === 'ERROR' || (!qr && !text)) {
+      setStatus('Scan read nahi ho paya — clear, seedhi, poori ' + tag + ' photo try karein.');
+      return false;
+    }
+    setStatus(tag + ' side padha gaya par is side ke fields nahi mile — sahi side ki photo hai? Clear, poori photo try karein.');
+    return false;
+  }
+
   // QR-pan (structured) wins per-field; OCR fills baaki; weak QR panNo sirf tab jab OCR me panNo na ho
   function mergePanParsed(qrPan, ocr) {
     if (!qrPan && !ocr) return null;
@@ -902,12 +1070,13 @@
     });
   }
 
-  function handleFile(ev, kind) {
+  function handleFile(ev, kind, side) {
     var input = ev && ev.target;
     var file = input && input.files && input.files[0];
     try { if (input) input.value = ''; } catch (_) {}
     if (!file) return;
-    setStatus('Document padh raha hai (on-device)…');
+    setPendingAadhaarSide(kind === 'aadhaar' ? side || null : null);
+    setStatus((side === 'front' ? 'Aadhaar FRONT' : side === 'back' ? 'Aadhaar BACK' : 'Document') + ' padh raha hai (on-device)…');
     setPanelCollapsed(false);
     readFileAsBase64(file).then(function (b64) {
       var nativeProcess = window.CloudGSTNative && typeof window.CloudGSTNative.regScanProcess === 'function'
@@ -954,6 +1123,7 @@
     parsePanQrPayload: parsePanQrPayload,
     parseAadhaarQrXml: parseAadhaarQrXml,
     parseAadhaarText: parseAadhaarText,
+    parseAadhaarBackText: parseAadhaarBackText,
     emptyScanData: emptyScanData,
     installUI: installUI
   };
