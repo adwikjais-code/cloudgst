@@ -3,7 +3,7 @@
     // (pehle har tab ke liye alag 1MB HTML copy thi; ab ek hi file + chhote redirect stubs)
     let currentAppPage = window.DEFAULT_START_PAGE || (function () {
       try {
-        const valid = ["tracker", "fees", "json", "master", "portal"];
+        const valid = ["tracker", "fees", "json", "master", "portal", "newreg"];
         const qp = String((new URLSearchParams(location.search || "")).get("page") || "").toLowerCase();
         const hp = String(location.hash || "").replace(/^#\/?/, "").toLowerCase();
         const pick = valid.includes(qp) ? qp : (valid.includes(hp) ? hp : "");
@@ -567,8 +567,29 @@
       c.activeM = prof.activeDueMon > 0 ? String(prof.activeDueMon) : "";
     }
 
+    const GST_NEW_REG_URL = "https://reg.gst.gov.in/registration/";
+
+    // GST naye registration page ko in-app browser me kholta hai:
+    // Android/iOS/Windows desktop pe native in-app browser (JS bridge), web browser me naya tab.
+    function openNewRegistration() {
+      try {
+        if (window.CloudGSTNative && typeof window.CloudGSTNative.openReg === "function") {
+          window.CloudGSTNative.openReg();
+          return true;
+        }
+      } catch (_) {}
+      // Web browser: naya tab. Native apps me bridge na mile to target=_blank
+      // (iOS: createWebViewWith -> Safari, Desktop: setWindowOpenHandler -> external browser).
+      let w = null;
+      try { w = window.open(GST_NEW_REG_URL, "_blank", "noopener,noreferrer"); } catch (_) {}
+      if (w) return true;
+      try { window.location.assign(GST_NEW_REG_URL); } catch (_) {}
+      return false;
+    }
+    window.openNewRegistration = openNewRegistration;
+
     function switchAppPage(pageName) {
-      if (!["tracker", "fees", "json", "master", "portal"].includes(pageName)) pageName = "tracker";
+      if (!["tracker", "fees", "json", "master", "portal", "newreg"].includes(pageName)) pageName = "tracker";
       // Android back/swipe ke liye page history
       if (!window.__gpBackNav && currentAppPage && currentAppPage !== pageName) {
         window.__gpPageStack = window.__gpPageStack || [];
@@ -584,12 +605,14 @@
       const pJson = document.getElementById("pageJsonMain");
       const pMaster = document.getElementById("pageMasterMain");
       const pPortal = document.getElementById("pagePortalMain");
+      const pNewReg = document.getElementById("pageNewRegMain");
 
       if (pTracker) pTracker.classList.toggle("hidden", pageName !== "tracker");
       if (pFees) pFees.classList.toggle("hidden", pageName !== "fees");
       if (pJson) pJson.classList.toggle("hidden", pageName !== "json");
       if (pMaster) pMaster.classList.toggle("hidden", pageName !== "master");
       if (pPortal) pPortal.classList.toggle("hidden", pageName !== "portal");
+      if (pNewReg) pNewReg.classList.toggle("hidden", pageName !== "newreg");
 
       document.querySelectorAll(".app-page-tab-btn").forEach(btn => {
         const active = btn.getAttribute("data-app-page") === pageName;
@@ -607,6 +630,10 @@
       }
       if (pageName === "portal" && typeof renderPortalPage === "function") {
         renderPortalPage();
+      }
+      // Sidha reg.gst.gov.in in-app browser me khule; page ke andar fallback card/button bhi hai.
+      if (pageName === "newreg") {
+        openNewRegistration();
       }
     }
 
