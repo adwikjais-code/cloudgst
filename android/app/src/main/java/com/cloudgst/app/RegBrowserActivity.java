@@ -540,7 +540,7 @@ public class RegBrowserActivity extends Activity {
             newQrScanner().process(originalImage)
                     .addOnSuccessListener(barcodes -> {
                         String qr = firstQrValue(barcodes);
-                        if (qr != null) { deliverProcess(k, qr, null); return; }
+                        if (qr != null) { runDualOcr(k, originalImage, InputImage.fromBitmap(enhanced, rotation), qr); return; }
                         scanEnhancedQrThenOcr(k, original, enhanced, rotation);
                     })
                     .addOnFailureListener(e -> scanEnhancedQrThenOcr(k, original, enhanced, rotation));
@@ -554,7 +554,7 @@ public class RegBrowserActivity extends Activity {
             newQrScanner().process(InputImage.fromBitmap(enhanced, rotation))
                     .addOnSuccessListener(barcodes -> {
                         String qr = firstQrValue(barcodes);
-                        if (qr != null) { deliverProcess(k, qr, null); return; }
+                        if (qr != null) { runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation), qr); return; }
                         runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation));
                     })
                     .addOnFailureListener(e -> runDualOcr(k, InputImage.fromBitmap(original, rotation), InputImage.fromBitmap(enhanced, rotation)));
@@ -575,30 +575,38 @@ public class RegBrowserActivity extends Activity {
 
     // Original + enhanced dono pe OCR — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo
     private void runDualOcr(final String k, final InputImage original, final InputImage enhanced) {
+        runDualOcr(k, original, enhanced, null);
+    }
+
+    // qr diya ho to {qr, bestOcr} dono deliver karo (page merge karega); nahi to sirf bestText
+    private void runDualOcr(final String k, final InputImage original, final InputImage enhanced, final String qr) {
         final String[] texts = new String[2];
         final java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger(0);
         try {
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(original)
-                    .addOnSuccessListener(t -> { texts[0] = mlKitText(t); checkDualOcrDone(k, texts, done); })
-                    .addOnFailureListener(e -> { texts[0] = null; checkDualOcrDone(k, texts, done); });
+                    .addOnSuccessListener(t -> { texts[0] = mlKitText(t); checkDualOcrDone(k, texts, done, qr); })
+                    .addOnFailureListener(e -> { texts[0] = null; checkDualOcrDone(k, texts, done, qr); });
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(enhanced)
-                    .addOnSuccessListener(t -> { texts[1] = mlKitText(t); checkDualOcrDone(k, texts, done); })
-                    .addOnFailureListener(e -> { texts[1] = null; checkDualOcrDone(k, texts, done); });
+                    .addOnSuccessListener(t -> { texts[1] = mlKitText(t); checkDualOcrDone(k, texts, done, qr); })
+                    .addOnFailureListener(e -> { texts[1] = null; checkDualOcrDone(k, texts, done, qr); });
         } catch (Throwable t) {
-            deliverProcess(k, null, "ERROR");
+            if (qr != null) deliverProcess(k, qr, null);
+            else deliverProcess(k, null, "ERROR");
         }
     }
 
     private void checkDualOcrDone(final String k, final String[] texts,
-                                  final java.util.concurrent.atomic.AtomicInteger done) {
+                                  final java.util.concurrent.atomic.AtomicInteger done,
+                                  final String qr) {
         if (done.incrementAndGet() != 2) return;
         int s0 = ocrSignalScore(texts[0]), s1 = ocrSignalScore(texts[1]);
         String best = s1 > s0 ? texts[1] : texts[0];
-        if (best == null || best.trim().isEmpty()) {
-            deliverProcess(k, null, "ERROR");
-        } else {
-            deliverProcess(k, null, best);
+        boolean hasBest = best != null && !best.trim().isEmpty();
+        if (qr != null) {
+            deliverProcess(k, qr, hasBest ? best : null);
+            return;
         }
+        deliverProcess(k, null, hasBest ? best : "ERROR");
     }
 
     private static String mlKitText(com.google.mlkit.vision.text.Text text) {

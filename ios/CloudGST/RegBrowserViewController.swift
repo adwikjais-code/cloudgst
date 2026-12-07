@@ -291,15 +291,11 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         let enhanced = Self.enhanceForOCR(cgImage) ?? cgImage
         detectQR(in: cgImage) { qr in
             if let qr = qr {
-                self.deliverProcess(kind: kind, qr: qr, text: nil)
+                self.runDualOcr(kind: kind, original: cgImage, enhanced: enhanced, qr: qr)
                 return
             }
             self.detectQR(in: enhanced) { qr2 in
-                if let qr2 = qr2 {
-                    self.deliverProcess(kind: kind, qr: qr2, text: nil)
-                } else {
-                    self.runDualOcr(kind: kind, original: cgImage, enhanced: enhanced)
-                }
+                self.runDualOcr(kind: kind, original: cgImage, enhanced: enhanced, qr: qr2)
             }
         }
     }
@@ -360,8 +356,9 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         return ctx.createCGImage(out, from: out.extent)
     }
 
-    // Original + enhanced dono pe OCR — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo
-    private func runDualOcr(kind: String, original: CGImage, enhanced: CGImage) {
+    // Original + enhanced dono pe OCR — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo.
+    // qr bhi diya ho to {qr, bestText} dono deliver karo (page merge karta hai)
+    private func runDualOcr(kind: String, original: CGImage, enhanced: CGImage, qr: String? = nil) {
         let lock = NSLock()
         var results: [String?] = [nil, nil]
         var doneCount = 0
@@ -374,12 +371,16 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             guard count == 2 else { return }
             let t0 = snapshot[0] ?? "ERROR"
             let t1 = snapshot[1] ?? "ERROR"
-            if t0 == "ERROR" && t1 == "ERROR" {
-                self.deliverProcess(kind: kind, qr: nil, text: "ERROR")
+            let best: String? = {
+                let s0 = Self.ocrSignalScore(t0), s1 = Self.ocrSignalScore(t1)
+                let b = s1 > s0 ? t1 : t0
+                return (b == "ERROR") ? nil : b
+            }()
+            if let qr = qr {
+                self.deliverProcess(kind: kind, qr: qr, text: best)
                 return
             }
-            let best = Self.ocrSignalScore(t1) > Self.ocrSignalScore(t0) ? t1 : t0
-            self.deliverProcess(kind: kind, qr: nil, text: best)
+            self.deliverProcess(kind: kind, qr: nil, text: best ?? "ERROR")
         }
         recognizeText(cgImage: original) { text in
             lock.lock(); results[0] = text; lock.unlock(); finish()

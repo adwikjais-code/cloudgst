@@ -147,6 +147,36 @@
     return best;
   }
 
+  // PAN 2.0 QR payload parser: structured markers (pan/dob/name) dhoondho.
+  // Signed blob (>60 chars) me bina marker ke PAN-pattern stray hota hai (signature ke andar) — use weak maano.
+  function parsePanQrPayload(qr) {
+    var q = String(qr || '');
+    if (!q.trim()) return null;
+    var out = {};
+    var panByMarker = q.match(/(?:pan(?:\s*(?:number|no|card|id|number_number))?|pan_nbr|panNumber)["'\s:=]{0,15}([A-Za-z]{5}[0-9]{4}[A-Za-z])/i);
+    var panAll = q.match(/[A-Za-z]{5}[0-9]{4}[A-Za-z]/g) || [];
+    var panNo = panByMarker ? panByMarker[1].toUpperCase()
+      : (panAll.length === 1 ? panAll[0].toUpperCase() : '');
+    if (panNo) { out.panNo = panNo; out.panByMarker = !!panByMarker; out.panAmbiguous = !panByMarker && (panAll.length > 1 || q.length > 60); }
+    var dobM = q.match(/(?:dob|dateOfBirth|birth(?:Date)?|dtBirth)["'\s:=]{0,15}(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4})/i);
+    if (dobM) {
+      var dm = dobM[1].match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+      out.dob = dm[1].padStart(2, '0') + '/' + dm[2].padStart(2, '0') + '/' + dm[3];
+    }
+    var nameM = q.match(/(?:^|[^a-z])name["'\s:=]{0,12}([A-Za-z][A-Za-z .'-]{2,58})/i);
+    if (nameM) {
+      var sn = splitName(nameM[1].toUpperCase());
+      out.panFirst = sn.first; out.panMiddle = sn.middle; out.panLast = sn.last;
+    }
+    var fatherM = q.match(/father(?:'|\s*\w{0,6}\s*)?name["'\s:=]{0,12}([A-Za-z][A-Za-z .'-]{2,58})/i)
+      || q.match(/fatherName["'\s:=]{0,12}([A-Za-z][A-Za-z .'-]{2,58})/i);
+    if (fatherM) {
+      var s2 = splitName(fatherM[1].toUpperCase());
+      out.fatherFirst = s2.first; out.fatherMiddle = s2.middle; out.fatherLast = s2.last;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
   function parsePanText(raw) {
     var text = String(raw || '').replace(/ /g, ' ');
     var out = {
@@ -771,34 +801,52 @@
 
   function applyScanResult(kind, qr, text) {
     setPanelCollapsed(false);
+
+    // 1) QR structured parse try karo (Aadhaar XML ya PAN markers)
+    var qrXml = null, qrPan = null;
     if (qr) {
-      var xmlParsed = parseAadhaarQrXml(qr);
-      if (xmlParsed) {
-        resetKindFields('aadhaar');
-        applyParsed('aadhaar', xmlParsed);
-        renderFields(); saveScan();
-        var xs = kindFoundSummary('aadhaar');
-        setStatus('QR se Aadhaar data mil gaya ✓ (' + xs.count + ' fields: ' + xs.text + ') — verify karke ⤵ se bharein.');
-        return true;
-      }
-      var panQ = parsePanText(qr);
-      if (panQ && (panQ.panNo || panQ.panFirst)) {
-        resetKindFields('pan');
-        applyParsed('pan', panQ);
-        renderFields(); saveScan();
-        var ps = kindFoundSummary('pan');
-        setStatus('QR se PAN data mil gaya ✓ (' + ps.count + ' fields: ' + ps.text + ') — verify karke ⤵ se bharein.');
-        return true;
+      qrXml = parseAadhaarQrXml(qr);
+      if (!qrXml) {
+        var qp = parsePanQrPayload(qr);
+        if (qp && (qp.panNo || qp.panFirst || qp.dob)) {
+          // Signed-blob me bina marker wala stray pan OCR ke against trust nahi hoga
+          if (qp.panAmbiguous && !qp.panByMarker && !qp.panFirst && !qp.dob) delete qp.panNo;
+          if (qp.panNo || qp.panFirst || qp.dob) qrPan = qp;
+        }
       }
     }
-    if (text && text !== 'ERROR') {
-      resetKindFields(kind);
-      var parsed = kind === 'pan' ? parsePanText(text) : parseAadhaarText(text);
-      applyParsed(kind, parsed);
+
+    // 2) OCR text parse (agar native ne diya)
+    var textParsed = (text && text !== 'ERROR')
+      ? (kind === 'pan' ? parsePanText(text) : parseAadhaarText(text))
+      : null;
+
+    // 3) Merge: Aadhaar XML (structured) strongest; phir OCR; phir QR-pan
+    if (qrXml) {
+      resetKindFields('aadhaar');
+      applyParsed('aadhaar', qrXml);
+      if (textParsed) applyParsedFillEmpty('aadhaar', textParsed);
       renderFields(); saveScan();
-      var sum = kindFoundSummary(kind);
+      var xs = kindFoundSummary('aadhaar');
+      setStatus('QR se Aadhaar data mil gaya ✓ (' + xs.count + ' fields: ' + xs.text + ') — verify karke ⤵ se bharein.');
+      return true;
+    }
+
+    var effKind = kind === 'pan' ? 'pan' : 'aadhaar';
+    var merged = null;
+    if (effKind === 'pan') {
+      merged = mergePanParsed(qrPan, textParsed);
+    } else if (textParsed) {
+      merged = textParsed;
+    }
+    if (merged) {
+      resetKindFields(effKind);
+      applyParsed(effKind, merged);
+      renderFields(); saveScan();
+      var sum = kindFoundSummary(effKind);
+      var via = (qr && !text) ? 'QR se' : (qr && text ? 'QR + OCR se' : 'Is scan se');
       if (sum.count > 0) {
-        setStatus('Is scan se ' + sum.count + ' fields mile: ' + sum.text + ' — verify karke ⤵ se bharein.');
+        setStatus(via + ' ' + sum.count + ' fields mile: ' + sum.text + ' — verify karke ⤵ se bharein.');
       } else {
         setStatus('Card padha gaya par details nahi mile — clear, seedhi, poori card-photo try karein.');
       }
@@ -806,6 +854,36 @@
     }
     setStatus('Card read nahi ho paya — clear, seedhi, poori photo try karein.');
     return false;
+  }
+
+  // QR-pan (structured) wins per-field; OCR fills baaki; weak QR panNo sirf tab jab OCR me panNo na ho
+  function mergePanParsed(qrPan, ocr) {
+    if (!qrPan && !ocr) return null;
+    var base = ocr ? Object.assign({}, ocr) : {
+      panNo: '', dob: '', panFirst: '', panMiddle: '', panLast: '', fatherFirst: '', fatherMiddle: '', fatherLast: ''
+    };
+    if (qrPan) {
+      var strongPan = qrPan.panNo && !qrPan.panAmbiguous;
+      if (strongPan || !base.panNo) base.panNo = qrPan.panNo || base.panNo;
+      if (qrPan.dob && !base.dob) base.dob = qrPan.dob;
+      if (qrPan.panFirst) { base.panFirst = qrPan.panFirst; base.panMiddle = qrPan.panMiddle; base.panLast = qrPan.panLast; }
+      if (qrPan.fatherFirst) { base.fatherFirst = qrPan.fatherFirst; base.fatherMiddle = qrPan.fatherMiddle; base.fatherLast = qrPan.fatherLast; }
+    }
+    return base;
+  }
+
+  // QR ke saath OCR bhi use — sirf khali fields bharo
+  function applyParsedFillEmpty(kind, parsed) {
+    if (kind !== 'aadhaar' || !parsed) return;
+    ['aadhaarNo', 'gender', 'address', 'pincode', 'state', 'district'].forEach(function (k) {
+      if (parsed[k] && !scanData[k]) scanData[k] = parsed[k];
+    });
+    if (parsed.dob && !scanData.dobAadhaar) scanData.dobAadhaar = parsed.dob;
+    if (parsed.aadhaarFirst && !scanData.aadhaarFirst) {
+      scanData.aadhaarFirst = parsed.aadhaarFirst;
+      scanData.aadhaarMiddle = parsed.aadhaarMiddle;
+      scanData.aadhaarLast = parsed.aadhaarLast;
+    }
   }
 
   function browserFallback(file, kind) {
@@ -873,6 +951,7 @@
     normGender: normGender,
     findPan: findPan,
     parsePanText: parsePanText,
+    parsePanQrPayload: parsePanQrPayload,
     parseAadhaarQrXml: parseAadhaarQrXml,
     parseAadhaarText: parseAadhaarText,
     emptyScanData: emptyScanData,

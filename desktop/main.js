@@ -503,27 +503,7 @@ function registerIpc() {
         raw = jpeg.decode(buf, { maxMemoryUsageInMB: 512, formatAsRGBA: true });
       } catch (_) { raw = null; }
       const processed = raw ? preprocessRgba(raw, raw.width, raw.height) : null;
-      // Step 1a: QR decode on original (on-device, pure JS)
-      if (raw) {
-        try {
-          const code = jsQR(new Uint8ClampedArray(raw.data), raw.width, raw.height, { inversionAttempts: "attemptBoth" });
-          if (code && code.data) {
-            deliver({ qr: String(code.data) });
-            return;
-          }
-        } catch (_) { /* 1b try */ }
-        // Step 1b: QR decode on enhanced image
-        if (processed) {
-          try {
-            const code = jsQR(new Uint8ClampedArray(processed.data), processed.width, processed.height, { inversionAttempts: "attemptBoth" });
-            if (code && code.data) {
-              deliver({ qr: String(code.data) });
-              return;
-            }
-          } catch (_) { /* OCR try karo */ }
-        }
-      }
-      // Step 2: OCR (on-device tesseract.js) — enhanced pe pehle; signal kam ho to original pe bhi try karke behtar chuno
+      // OCR helper — QR path bhi ise use karta hai, isliye yahin declare
       const langPath = path.join(__dirname, "node_modules", "@tesseract.js-data", "eng", "4.0.0");
       const cachePath = path.join(app.getPath("userData"), "tess-cache");
       const recognizeOn = async (imageBuf) => {
@@ -536,6 +516,42 @@ function registerIpc() {
           try { await worker.terminate(); } catch (_) {}
         }
       };
+      // Step 1a: QR decode on original (on-device, pure JS)
+      if (raw) {
+        try {
+          const code = jsQR(new Uint8ClampedArray(raw.data), raw.width, raw.height, { inversionAttempts: "attemptBoth" });
+          if (code && code.data) {
+            // QR mila to bhi OCR chala kar dono deliver karo (page merge karta hai)
+            let ocrText = "";
+            try {
+              const ocrBuf2 = processed ? rgbaToPngBuffer(processed.data, processed.width, processed.height) : buf;
+              ocrText = await recognizeOn(ocrBuf2);
+              if (scoreSignal(ocrText) < 8) {
+                const alt = await recognizeOn(buf);
+                if (scoreSignal(alt) > scoreSignal(ocrText)) ocrText = alt;
+              }
+            } catch (_) { /* qr-only fallback */ }
+            deliver(ocrText && ocrText.trim() ? { qr: String(code.data), text: ocrText } : { qr: String(code.data) });
+            return;
+          }
+        } catch (_) { /* 1b try */ }
+        // Step 1b: QR decode on enhanced image
+        if (processed) {
+          try {
+            const code = jsQR(new Uint8ClampedArray(processed.data), processed.width, processed.height, { inversionAttempts: "attemptBoth" });
+            if (code && code.data) {
+              let ocrText = "";
+              try {
+                const ocrBuf2 = rgbaToPngBuffer(processed.data, processed.width, processed.height);
+                ocrText = await recognizeOn(ocrBuf2);
+              } catch (_) { /* qr-only fallback */ }
+              deliver(ocrText && ocrText.trim() ? { qr: String(code.data), text: ocrText } : { qr: String(code.data) });
+              return;
+            }
+          } catch (_) { /* OCR try karo */ }
+        }
+      }
+      // Step 2: OCR (on-device tesseract.js) — enhanced pe pehle; signal kam ho to original pe bhi try karke behtar chuno
       try {
         const ocrBuf = processed ? rgbaToPngBuffer(processed.data, processed.width, processed.height) : buf;
         let text = await recognizeOn(ocrBuf);
