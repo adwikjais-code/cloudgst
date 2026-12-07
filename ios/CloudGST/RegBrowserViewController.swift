@@ -233,14 +233,12 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             return
         }
         let completion: VNRequestCompletionHandler = { request, error in
-            let text: String
-            if error != nil {
-                text = "ERROR"
-            } else {
+            var text = "ERROR"
+            if error == nil {
                 let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
-                text = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    text = "ERROR"
+                let joined = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                if !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    text = joined
                 }
             }
             self.deliverToPage("window.__cgRegScanOcrDone && window.__cgRegScanOcrDone(" + Self.jsString(kind) + "," + Self.jsString(text) + ")")
