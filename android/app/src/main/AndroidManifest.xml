@@ -49,6 +49,13 @@
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".RegBrowserActivity"
+            android:exported="false"
+            android:label="New GST Registration"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".GstOtpService"
             android:exported="false"

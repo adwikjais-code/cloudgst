@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("CloudGSTNative", {
   shareBase64: (name, b64, text) =>
     ipcRenderer.send("cg:shareBase64", { name: String(name || "file"), b64: String(b64 || ""), text: String(text || "") }),
   shareText: (text, title) => ipcRenderer.send("cg:shareText", { text: String(text || ""), title: String(title || "Share") }),
+  openReg: () => ipcRenderer.send("cg:openReg"),
   openPortal: (u, p, g, fp, per) =>
     ipcRenderer.send("cg:openPortal", {
       u: String(u || ""),

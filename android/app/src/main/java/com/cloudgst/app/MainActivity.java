@@ -1383,6 +1383,27 @@ public class MainActivity extends FragmentActivity {
         }
 
         /**
+         * GST naya registration page (reg.gst.gov.in) in-app browser me kholta hai —
+         * alag lightweight window, koi login nahi chahiye.
+         */
+        @JavascriptInterface
+        public void openReg() {
+            act.runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(act, RegBrowserActivity.class);
+                    act.startActivity(i);
+                } catch (Throwable t) {
+                    try {
+                        act.startActivity(new Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://reg.gst.gov.in/registration/")));
+                    } catch (Exception ignored) {
+                        Toast.makeText(act, "Registration page nahi khul paya", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        }
+
+        /**
          * Portal app ke andar khulta hai (ID/password bhare hue, captcha aap dalte hain).
          * fp = "102026" (MMYYYY), per = "October (2026-27)" -> PORTAL screen ka
          * "📄 GSTR-1" button us month ka Prepare Online page kholta hai.

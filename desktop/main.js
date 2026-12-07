@@ -287,6 +287,39 @@ function registerIpc() {
     });
   });
 
+  // 🆕 New GST Registration — in-app (same machine) browser window, koi login nahi
+  ipcMain.on("cg:openReg", () => {
+    try {
+      const regWin = new BrowserWindow({
+        width: 1150,
+        height: 800,
+        minWidth: 720,
+        minHeight: 540,
+        parent: mainWin || undefined,
+        title: "New GST Registration",
+        icon: resolveIconPath(),
+        autoHideMenuBar: true,
+        webPreferences: {
+          partition: "reg_" + Date.now(),
+          contextIsolation: true,
+          nodeIntegration: false
+        }
+      });
+      regWin.webContents.setWindowOpenHandler(({ url }) => {
+        try {
+          const host = String((new URL(url)).hostname || "").toLowerCase();
+          if (host === "gst.gov.in" || host.endsWith(".gst.gov.in")) return { action: "allow" };
+        } catch (_) {}
+        if (url && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
+        return { action: "deny" };
+      });
+      regWin.loadURL("https://reg.gst.gov.in/registration/").catch(() => {});
+    } catch (e) {
+      // Last resort: system browser me khol do
+      try { shell.openExternal("https://reg.gst.gov.in/registration/"); } catch (_) {}
+    }
+  });
+
   ipcMain.on("cg:saveBase64", (_ev, arg) => {
     try {
       const saved = saveToDownloads(arg && arg.name, arg && arg.b64);

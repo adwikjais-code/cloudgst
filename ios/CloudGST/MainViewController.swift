@@ -2,6 +2,7 @@ import UIKit
 import WebKit
 import LocalAuthentication
 import UniformTypeIdentifiers
+import SafariServices
 
 private final class MainScriptWeakProxy: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
@@ -264,6 +265,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             openPortal: function(u, p, g, fp, per) {
               post({ cmd: 'openPortal', u: String(u || ''), p: String(p || ''), g: String(g || ''), fp: String(fp || ''), per: String(per || '') });
             },
+            openReg: function() { post({ cmd: 'openReg' }); },
             phoneMaxParallel: function() { return \(Self.maxSlots); },
             phoneLoginAvailable: function() { return true; },
             phoneFetchAvailable: function() { return true; },
@@ -551,6 +553,14 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             )
             let host = PortalHostViewController(portalVC: vc)
             topMostPresenter().present(host, animated: true)
+
+        case "openReg":
+            // In-app browser (SFSafariViewController): user app ke andar hi reg.gst.gov.in khulta dekhega
+            if let url = URL(string: "https://reg.gst.gov.in/registration/") {
+                let safari = SFSafariViewController(url: url)
+                safari.preferredControlTintColor = UIColor(red: 0x16 / 255.0, green: 0xA3 / 255.0, blue: 0x4A / 255.0, alpha: 1.0)
+                topMostPresenter().present(safari, animated: true)
+            }
 
         case "saveBase64":
             presentShareFile(name: body["name"] as? String ?? "CloudGST_file", b64: body["b64"] as? String ?? "", text: nil)
