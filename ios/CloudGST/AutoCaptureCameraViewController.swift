@@ -240,9 +240,13 @@ final class AutoCaptureCameraViewController: UIViewController, AVCapturePhotoCap
         try? handler.perform([barcodes, rectangles])
 
         var hit = false
-        if let results = barcodes.results as? [VNBarcodeObservation] {
-            for obs in results where obs.symbology == VNBarcodeSymbologyQR {
-                if let payload = obs.payloadStringValue, !payload.isEmpty { hit = true; break }
+        if let barcodeResults = barcodes.results {
+            // results ka element type iOS SDK ke hisaab se VNBarcodeObservation ya VNObservation hota hai —
+            // dono cases me upcast valid hai
+            for obs in barcodeResults.map({ $0 as VNObservation }) {
+                guard let barcode = obs as? VNBarcodeObservation else { continue }
+                if barcode.symbology == VNBarcodeSymbology.qr,
+                   let payload = barcode.payloadStringValue, !payload.isEmpty { hit = true; break }
             }
         }
         if !hit, let rects = rectangles.results, !rects.isEmpty {

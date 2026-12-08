@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import CoreImage
+import AVFoundation
 import Vision
 
 /// Lightweight in-app browser for reg.gst.gov.in (naya GST registration).
