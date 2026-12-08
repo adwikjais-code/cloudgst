@@ -1,7 +1,6 @@
 import UIKit
 import WebKit
 import CoreImage
-import AVFoundation
 import Vision
 
 /// Lightweight in-app browser for reg.gst.gov.in (naya GST registration).
@@ -47,8 +46,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             regScanSave: function (json) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'save', json: String(json || '') }); } catch (e) {} },
             regScanLoad: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'load' }); } catch (e) {} },
             regScanClear: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'clear' }); } catch (e) {} },
-            regScanProcess: function (kind, b64) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'process', kind: String(kind || ''), b64: String(b64 || '') }); } catch (e) {} },
-            regScanCamera: function (kind) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'camera', kind: String(kind || '') }); } catch (e) {} }
+            regScanProcess: function (kind, b64) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'process', kind: String(kind || ''), b64: String(b64 || '') }); } catch (e) {} }
           };
         })();
         """
@@ -216,60 +214,13 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     private var dualFrontImage: UIImage? = nil
 
     private func presentCamera(kind: String, attempt: Int = 0) {
-        let normalized = (kind == "pan") ? "pan" : kind     // "aadhaar" ya "aadhaar_dual"
-        // Koi aur screen (toast alert / dismissing picker) abhi upar ho to present silently fail hota hai — thodi der ruk ke retry
-        if let presented = presentedViewController {
-            if attempt == 0 && (presented is UIImagePickerController || presented is AutoCaptureCameraViewController) { return }   // double-tap: camera pehle se khula hai
-            if attempt < 8 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                    self?.presentCamera(kind: kind, attempt: attempt + 1)
-                }
-                return
-            }
-            // Retry khatam — page ko atka mat chodo
-            if normalized == "aadhaar_dual" { handleDualCancel() }
-            else { deliverToPage("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()") }
-            return
+        // Camera scan sirf Android APK me hai — iOS par sirf file/gallery upload vikalp hai (user instruction)
+        let normalized = (kind == "pan") ? "pan" : "aadhaar"
+        if normalized == "aadhaar" {
+            dualCameraStage = 0
+            dualFrontImage = nil
         }
-        guard AVCaptureDevice.default(for: .video) != nil else {
-            if normalized == "aadhaar_dual" {
-                dualCameraStage = 0
-                dualFrontImage = nil
-            }
-            deliverToPage("window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + Self.jsString(normalized == "pan" ? "pan" : "aadhaar") + ")")
-            return
-        }
-        pendingCameraKind = normalized
-        let deliverFallback: () -> Void = { [weak self] in
-            guard let self = self else { return }
-            if normalized == "aadhaar_dual" {
-                self.dualCameraStage = 0
-                self.dualFrontImage = nil
-            }
-            self.deliverToPage("window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + Self.jsString(normalized == "pan" ? "pan" : "aadhaar") + ")")
-        }
-        let launch: (Bool) -> Void = { [weak self] granted in
-            guard let self = self else { return }
-            if !granted { deliverFallback(); return }
-            let auto = AutoCaptureCameraViewController(kind: normalized) { [weak self] image in
-                // ATM-jaisa: card frame me aate hi photo khud le leti hai aur camera khud band ho jata hai
-                self?.processCapturedImage(kind: normalized, image: image)
-            } onClose: { [weak self] in
-                self?.handleDualCancel()
-            }
-            auto.modalPresentationStyle = .fullScreen
-            self.present(auto, animated: true)
-        }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized:
-            launch(true)
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { granted in
-                DispatchQueue.main.async { launch(granted) }
-            }
-        default:
-            deliverFallback()
-        }
+        deliverToPage("window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + Self.jsString(normalized) + ")")
     }
 
     private func processCapturedImage(kind: String, image: UIImage?) {
@@ -390,26 +341,78 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             return
         }
         let enhanced = Self.enhanceForOCR(cgImage) ?? cgImage
-        // Card ka rectangle detect karke OCR ko card-filled frame bhi do (hand-held busy-background photos)
-        detectCardCGImage(in: cgImage) { card in
-            var images: [CGImage] = [cgImage, enhanced]
-            if let card = card {
-                images.append(card)
-                if let cardEnhanced = Self.enhanceForOCR(card) { images.append(cardEnhanced) }
-            }
-            self.detectQR(in: cgImage) { qr in
-                if let qr = qr { self.runOcrBatch(kind: kind, images: images, qr: qr, side: side, completion: completion); return }
-                self.detectQR(in: enhanced) { qr2 in
-                    if let qr2 = qr2 { self.runOcrBatch(kind: kind, images: images, qr: qr2, side: side, completion: completion); return }
-                    if let card = card {
-                        self.detectQR(in: card) { qr3 in
-                            self.runOcrBatch(kind: kind, images: images, qr: qr3, side: side, completion: completion)
+        // Card ka rectangle detect karke OCR/QR ko card-filled frame bhi do (busy-background photos);
+        // perspective-corrected card (de-skew) priority hai, axis-crop fallback.
+        detectCardCGImage(in: cgImage) { axisCard in
+            self.perspectiveCardCGImage(in: cgImage) { corrected in
+                let card = corrected ?? axisCard
+                var images: [CGImage] = [cgImage, enhanced]
+                if let card = card {
+                    images.append(card)
+                    if let cardEnhanced = Self.enhanceForOCR(card) { images.append(cardEnhanced) }
+                }
+                self.detectQR(in: cgImage) { qr in
+                    if let qr = qr { self.runOcrBatch(kind: kind, images: images, qr: qr, side: side, completion: completion); return }
+                    self.detectQR(in: enhanced) { qr2 in
+                        if let qr2 = qr2 { self.runOcrBatch(kind: kind, images: images, qr: qr2, side: side, completion: completion); return }
+                        if let card = card {
+                            self.detectQR(in: card) { qr3 in
+                                if let qr3 = qr3 { self.runOcrBatch(kind: kind, images: images, qr: qr3, side: side, completion: completion); return }
+                                if let cardEnhanced = Self.enhanceForOCR(card) {
+                                    self.detectQR(in: cardEnhanced) { qr4 in
+                                        self.runOcrBatch(kind: kind, images: images, qr: qr4, side: side, completion: completion)
+                                    }
+                                    return
+                                }
+                                self.runOcrBatch(kind: kind, images: images, qr: nil, side: side, completion: completion)
+                            }
+                            return
                         }
-                        return
+                        self.runOcrBatch(kind: kind, images: images, qr: nil, side: side, completion: completion)
                     }
-                    self.runOcrBatch(kind: kind, images: images, qr: nil, side: side, completion: completion)
                 }
             }
+        }
+    }
+
+    // Card rectangle -> TRUE perspective correction (de-skew). Angled photos me QR/OCR dono behtar hote hain.
+    // Fail/absurd result pe nil (caller axis-crop ya full image pe gir jata hai).
+    private func perspectiveCardCGImage(in cgImage: CGImage, completion: @escaping (CGImage?) -> Void) {
+        let request = VNDetectRectanglesRequest { request, _ in
+            guard let rect = (request.results as? [VNRectangleObservation])?.first else { completion(nil); return }
+            let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
+            guard w > 0, h > 0 else { completion(nil); return }
+            let tl = CGPoint(x: rect.topLeft.x * w, y: rect.topLeft.y * h)
+            let tr = CGPoint(x: rect.topRight.x * w, y: rect.topRight.y * h)
+            let br = CGPoint(x: rect.bottomRight.x * w, y: rect.bottomRight.y * h)
+            let bl = CGPoint(x: rect.bottomLeft.x * w, y: rect.bottomLeft.y * h)
+            guard let filter = CIFilter(name: "CIPerspectiveCorrection") else { completion(nil); return }
+            filter.setValue(CIImage(cgImage: cgImage), forKey: kCIInputImageKey)
+            filter.setValue(CIVector(cgPoint: tl), forKey: "inputTopLeft")
+            filter.setValue(CIVector(cgPoint: tr), forKey: "inputTopRight")
+            filter.setValue(CIVector(cgPoint: br), forKey: "inputBottomRight")
+            filter.setValue(CIVector(cgPoint: bl), forKey: "inputBottomLeft")
+            guard let out = filter.outputImage else { completion(nil); return }
+            let ext = out.extent
+            let ratio = max(ext.width, ext.height) / max(1, min(ext.width, ext.height))
+            guard ratio.isFinite, ratio >= 1.1, ratio <= 2.6,
+                  ext.width * ext.height > CGFloat(cgImage.width * cgImage.height) * 0.12 else { completion(nil); return }
+            var scaled = out
+            let maxDim = max(ext.width, ext.height)
+            if maxDim < 1600 {
+                let f = min(3, 1600 / maxDim)
+                scaled = out.transformed(by: CGAffineTransform(scaleX: f, y: f))
+            }
+            completion(Self.sharedCIContext.createCGImage(scaled, from: scaled.extent))
+        }
+        request.maximumObservations = 1
+        request.minimumConfidence = 0.5
+        request.minimumSize = 0.2
+        request.minimumAspectRatio = 0.4
+        request.maximumAspectRatio = 2.6
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        DispatchQueue.global(qos: .userInitiated).async {
+            do { try handler.perform([request]) } catch { completion(nil) }
         }
     }
 

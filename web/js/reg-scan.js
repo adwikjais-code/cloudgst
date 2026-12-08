@@ -252,6 +252,59 @@
     return out;
   }
 
+  function looksLikeSecureQr(qr) {
+    var t = String(qr || '').trim().replace(/\s+/g, '');
+    return /^[A-Za-z0-9+/_-]{80,}={0,3}$/.test(t);
+  }
+
+  function decodeSecureAadhaarQr(qr) {
+    // Secure QR = base64(gzip|deflate(XML)) — DecompressionStream se wahi XML nikaalte hain (on-device)
+    return new Promise(function (resolve) {
+      try {
+        if (typeof atob !== 'function') return resolve(null);
+        var b64 = String(qr || '').trim().replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        var bin = atob(b64);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i) & 0xff;
+        if (typeof DecompressionStream === 'undefined' || typeof Blob === 'undefined') return resolve(null);
+        var formats = ['gzip', 'deflate', 'deflate-raw'];
+        var idx = 0;
+        function tryNext() {
+          if (idx >= formats.length) return resolve(null);
+          var fmt = formats[idx++];
+          try {
+            var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(fmt));
+            new Response(stream).arrayBuffer().then(function (buf) {
+              try {
+                var txt = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+                var parsed = parseAadhaarQrXml(txt);
+                if (parsed) return resolve(parsed);
+                tryNext();
+              } catch (_) { tryNext(); }
+            }, function () { tryNext(); });
+          } catch (_) { tryNext(); }
+        }
+        tryNext();
+      } catch (_) { resolve(null); }
+    });
+  }
+
+  // Scan process hone ke baad async secure-QR decode — mili to structured fields seedha fill
+  function enhanceAadhaarSecureQr(kind, qr) {
+    try {
+      if (kind !== 'aadhaar') return;
+      if (!qr || parseAadhaarQrXml(qr) || !looksLikeSecureQr(qr)) return;
+      decodeSecureAadhaarQr(qr).then(function (parsed) {
+        if (!parsed) return;
+        applyParsed('aadhaar', parsed);
+        renderFields();
+        saveScan();
+        setStatus('Secure QR decode ✓ — Aadhaar fields fill ho gaye (naam/DOB/gender/address/UID/PIN) — verify karke ⤵ se bharein.');
+      });
+    } catch (_) {}
+  }
+
   function parseAadhaarQrXml(xmlText) {
     var s = String(xmlText || '');
     if (!/PrintLetterBarcodeData/i.test(s)) return null;
@@ -262,13 +315,14 @@
     var uid = attr('uid');
     var name = attr('name');
     if (!uid && !name) return null;
+    var aadhaarNo = /[x*]/i.test(uid) ? uid.replace(/\s+/g, ' ').trim().toUpperCase() : formatAadhaar(uid);
     var co = attr('co'), house = attr('house'), street = attr('street'), lm = attr('lm'), loc = attr('loc'), vtc = attr('vtc'), dist = attr('dist'), state = attr('state');
     var addr = [co, house, street, lm, loc, vtc, dist, state].filter(Boolean).join(', ');
     var dobA = attr('dob'), yob = attr('yob');
     var dob = dobA || (yob ? '01/01/' + yob : '');
     var sn = splitName((name || '').toUpperCase());
     return {
-      aadhaarNo: formatAadhaar(uid),
+      aadhaarNo: aadhaarNo,
       aadhaarFirst: sn.first, aadhaarMiddle: sn.middle, aadhaarLast: sn.last,
       gender: normGender(attr('gender')),
       dob: dob,
@@ -287,6 +341,10 @@
     };
     var am = text.match(AADHAAR_RE);
     if (am) out.aadhaarNo = am[1] + ' ' + am[2] + ' ' + am[3];
+    if (!out.aadhaarNo) {
+      var masked = text.match(/\b(?:X{2,4}[\s\-.]?){2,3}\d{4}\b/i) || text.match(/\bX{4,8}[\s\-.]?\d{4}\b/i);
+      if (masked) out.aadhaarNo = masked[0].toUpperCase().replace(/[\s\-.]+/g, ' ').trim();
+    }
 
     // DOB: "DOB / जन्म तिथि" marker wali line ka date pehle; warna Issue/जारी lines hata kar baaki text se
     var markerDob = text.match(/(?:DOB|\u091c\u0928\u094d\u092e\s*\u0924\u093f\u0925\u093f|Year\s*of\s*Birth|Birth)\D{0,25}(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/i);
@@ -462,7 +520,7 @@
   // Ek image front hai ya back — text/QR content se detect (multi-photo dual scan ke liye)
   function classifyAadhaarSide(text, qr) {
     var t = String(text || '');
-    if (qr && parseAadhaarQrXml(qr)) return 'both';   // Aadhaar QR XML me poora data hota hai — dono slots me kaam aata hai
+    if (qr && (parseAadhaarQrXml(qr) || looksLikeSecureQr(qr))) return 'both';   // Aadhaar QR (plain ya secure) — dono slots me kaam aata hai
     var backScore = 0, frontScore = 0;
     if (/\u092a\u0924\u093e/.test(t)) backScore += 2;                                   // पता
     if (/address/i.test(t)) backScore += 2;
@@ -1047,6 +1105,7 @@
       if (dualScan.mode) {
         if (pendingAadhaarSides.length) pendingAadhaarSides.shift();
         dualScan.results.push({ qr: qr0, text: text0, side: sideHint });
+        try { enhanceAadhaarSecureQr('aadhaar', qr0); } catch (_) {}
         try { updateRawView(text0, qr0); } catch (_) {}
         if (dualScan.nativeSequence) {          // aadhaar_dual: native back-to-back capture — camera JS se dubara nahi kholna
           if (dualScan.results.length < 2) {
@@ -1072,6 +1131,7 @@
         return;
       }
       var side = pendingAadhaarSides.length ? pendingAadhaarSides.shift() : null;
+      try { enhanceAadhaarSecureQr(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null); } catch (_) {}
       try { updateRawView(obj && obj.text ? String(obj.text) : '', obj && obj.qr ? String(obj.qr) : null); } catch (_) {}
       applyScanResult(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null, obj && obj.text ? String(obj.text) : null, side);
     } catch (e) {
@@ -1400,6 +1460,8 @@
     parsePanText: parsePanText,
     parsePanQrPayload: parsePanQrPayload,
     parseAadhaarQrXml: parseAadhaarQrXml,
+    looksLikeSecureQr: looksLikeSecureQr,
+    decodeSecureAadhaarQr: decodeSecureAadhaarQr,
     parseAadhaarText: parseAadhaarText,
     parseAadhaarBackText: parseAadhaarBackText,
     classifyAadhaarSide: classifyAadhaarSide,
