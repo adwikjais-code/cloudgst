@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.67
+  RELEASE_TAG: ios-v6.3.68
 
 jobs:
   build:
@@ -123,12 +123,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.67 — 🪪 PAN/Aadhaar Saved Records)
+          ## CloudGST iPad / iPhone IPA (v6.3.68 — 🪪 Aadhaar front/back overwrite fix)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🔧 Fix (v6.3.68 — Aadhaar FRONT+BACK ek saath select: "front par back overwrite"):
+          - **Bug:** dono photos ek saath select karne par back photo ka data (address wali lines) naam/DOB/gender fields me aa jata tha — kyunki photo ka slot gallery picker ke **order** se decide hota tha jab classification unclear hoti thi.
+          - **Fix:** slot ab content scoring se — sabse "front-like" photo front slot, sabse "back-like" back slot; letter-ka-front (`uidai.gov.in/1947` footer) ab galat 'back' nahi banta. Plus **overwrite guard**: back text kabhi front fields nahi bharta (QR truth par gate nahi).
+          - 🧰 13 naye regression tests (kul 259 pass).
 
           ### ✨ Naya (v6.3.67 — 🪪 PAN/Aadhaar Saved Records):
           - 📁 **Saved Records:** 🪪 PAN/Aadhaar Scan box ka poora data ab PAN-cardholder **NAAM ke saath save** (💾 Save). Saved record par tap se **pura data wapas**; **🆕 New Form** se nayi entry; record row ka 🗑️ (do-tap confirm) se delete; 🗑️ Clear Data sirf current data mitata hai (saved records safe).
@@ -204,5 +209,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.67 (Saved Records — PAN/Aadhaar panel)" \
+            --title "CloudGST iPad / iPhone v6.3.68 (Aadhaar front/back overwrite fix)" \
             --notes-file notes_ios.md
