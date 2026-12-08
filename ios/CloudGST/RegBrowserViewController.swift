@@ -214,8 +214,22 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     private var dualCameraStage: Int = 0        // 0 = normal, 1 = front intezaar, 2 = back intezaar
     private var dualFrontImage: UIImage? = nil
 
-    private func presentCamera(kind: String) {
+    private func presentCamera(kind: String, attempt: Int = 0) {
         let normalized = (kind == "pan") ? "pan" : kind     // "aadhaar" ya "aadhaar_dual"
+        // Koi aur screen (toast alert / dismissing picker) abhi upar ho to present silently fail hota hai — thodi der ruk ke retry
+        if let presented = presentedViewController {
+            if attempt == 0 && presented is UIImagePickerController { return }   // double-tap: camera pehle se khula hai
+            if attempt < 8 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    self?.presentCamera(kind: kind, attempt: attempt + 1)
+                }
+                return
+            }
+            // Retry khatam — page ko atka mat chodo
+            if normalized == "aadhaar_dual" { handleDualCancel() }
+            else { deliverToPage("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()") }
+            return
+        }
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
             if normalized == "aadhaar_dual" {
                 dualCameraStage = 0
@@ -229,6 +243,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         picker.sourceType = .camera
         picker.cameraCaptureMode = .photo
         picker.allowsEditing = false
+        picker.modalPresentationStyle = .fullScreen
         picker.delegate = self
         present(picker, animated: true)
     }
@@ -428,15 +443,22 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     /// Gallery photos me aksar orientation metadata hota hai jo Vision use nahi karta — pixels rotate karke seedha karo
+    /// Orientation seedha + bahut bade (12MP+) photo ko 3000px tak chhota (memory/OCR load kam; do shots back-to-back me crash/slow na ho)
     private static func normalizeOrientation(_ image: UIImage) -> UIImage {
-        if image.imageOrientation == .up { return image }
+        let maxDim = max(image.size.width, image.size.height)
+        let cap: CGFloat = 3000
+        let scale: CGFloat = maxDim > cap ? cap / maxDim : 1
+        if image.imageOrientation == .up && scale == 1 { return image }
+        let target = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
         return renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: image.size))
+            image.draw(in: CGRect(origin: .zero, size: target))
         }
     }
+
+    private static let sharedCIContext = CIContext(options: nil)
 
     /// QR/OCR ke liye enhance: grayscale + contrast + upscale (chhoti/blur photos fail hoti thin)
     private static func enhanceForOCR(_ cgImage: CGImage) -> CGImage? {
@@ -452,8 +474,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         controls?.setValue(NSNumber(value: 1.4), forKey: kCIInputContrastKey)
         controls?.setValue(NSNumber(value: 0.02), forKey: kCIInputBrightnessKey)
         let out = controls?.outputImage ?? scaled
-        let ctx = CIContext(options: nil)
-        return ctx.createCGImage(out, from: out.extent)
+        return sharedCIContext.createCGImage(out, from: out.extent)
     }
 
     // Multiple OCR passes (original/enhanced/card-crop) — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo.
@@ -475,7 +496,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             var best: String? = nil
             for t in snapshot {
                 let tt = t ?? "ERROR"
-                let sc = Self.ocrSignalScore(tt)
+                let sc = Self.ocrSignalScore(tt, kind: kind)
                 if sc > bestScore { bestScore = sc; best = (tt == "ERROR") ? nil : tt }
             }
             if let qr = qr {
@@ -506,7 +527,13 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         let request = VNRecognizeTextRequest(completionHandler: completionHandler)
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false   // ID-card text (naam/PAN/dates) dictionary-correction se garble hota hai
-        request.recognitionLanguages = ["en-US", "hi-IN"]  // Hindi + English dono scripts padhne ke liye
+        // Hindi + English; lekin sirf wahi languages jo is iOS version par supported hain (unsupported hone par poora OCR ERROR ho sakta tha)
+        var langs = ["en-US", "hi-IN"]
+        if #available(iOS 15.0, *), let supported = try? request.supportedRecognitionLanguages() {
+            let filtered = langs.filter { supported.contains($0) }
+            langs = filtered.isEmpty ? ["en-US"] : filtered
+        }
+        request.recognitionLanguages = langs
         request.minimumTextHeight = 0.008        // chhoti Aadhaar card text bhi pakdo (default 1/32 se kaafi chhota)
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         DispatchQueue.global(qos: .userInitiated).async {
@@ -519,17 +546,26 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     /// PAN/DOB/naam signal — kaunsa OCR pass behtar hai decide karne ke liye
-    private static func ocrSignalScore(_ t: String) -> Int {
+    private static func ocrSignalScore(_ t: String, kind: String) -> Int {
         if t == "ERROR" { return -1 }
         let range = NSRange(t.startIndex..., in: t)
         var score = 0
         if let re = try? NSRegularExpression(pattern: "[A-Za-z]{5}[0-9]{4}[A-Za-z]"),
-           re.firstMatch(in: t, range: range) != nil { score += 6 }
+           re.firstMatch(in: t, range: range) != nil { score += (kind == "pan" ? 20 : 6) }   // PAN scan me sahi PAN wala pass hamesha jeete
         if let re = try? NSRegularExpression(pattern: "\\b\\d{1,2}[/\\-.]\\d{1,2}[/\\-.]\\d{4}\\b") {
             score += min(re.numberOfMatches(in: t, range: range) * 3, 9)
         }
         if let re = try? NSRegularExpression(pattern: "[A-Za-z]{3,}") {
             score += min(re.numberOfMatches(in: t, range: range), 35)
+        }
+        if kind == "pan" { return score }    // PAN scoring pehle jaisi — neeche ke Aadhaar signals sirf Aadhaar ke liye
+        // Aadhaar signals: 12-digit number (XXXX XXXX XXXX), Devanagari text, front/back keywords
+        if let re = try? NSRegularExpression(pattern: "(?<!\\d)\\d{4}\\s?\\d{4}\\s?\\d{4}(?!\\d)"),
+           re.firstMatch(in: t, range: range) != nil { score += 10 }
+        if let re = try? NSRegularExpression(pattern: "[\\u0900-\\u097F]"),
+           re.firstMatch(in: t, range: range) != nil { score += 3 }
+        if let re = try? NSRegularExpression(pattern: "(?i)\\b(DOB|MALE|FEMALE|ADDRESS|UIDAI|AADHAAR|GOVERNMENT\\s+OF\\s+INDIA)\\b") {
+            score += min(re.numberOfMatches(in: t, range: range) * 2, 8)
         }
         return score
     }
