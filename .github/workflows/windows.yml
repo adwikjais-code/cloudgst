@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.61
+  RELEASE_TAG: windows-v6.3.62
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,13 +105,17 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.61 — New GST Reg PAN/Aadhaar Scanner)
+          ## CloudGST Windows PC App (v6.3.62)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
              *(Agar Windows SmartScreen "Windows protected your PC" dikhaye to **More info** → **Run anyway** par click karein — yeh app aapke khud ke repo se bana hai).*
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
+
+          ### v6.3.62 — version sync
+          - Windows app ke code me is round me koi bug-fix nahi tha (saare fixes iOS native + Android native side par the). Ye build sirf version sync ke liye hai taaki teeno platforms ek hi version (6.3.62) par rahein.
+          - Web assets me bhi koi functional change nahi — v6.3.61 wale saare features isme included hain.
 
           ### Naye Features (v6.3.61):
           - 🎨 **Scan buttons me Camera/Gallery dono (v6.3.61):** PAN Scan aur Aadhaar — Dono sides wale bade buttons ab tap karne par **📷 Camera / 📁 Gallery** ka chhota menu kholte hain — neeche ke 2 alag gallery/photo link buttons hata diye, sab kuch bade button ke andar.
@@ -153,5 +157,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.61 (New GST Reg PAN/Aadhaar Scanner)" \
+            --title "CloudGST Windows PC v6.3.62" \
             --notes-file notes_win.md

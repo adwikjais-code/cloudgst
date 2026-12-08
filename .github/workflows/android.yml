@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.61
+  RELEASE_TAG: android-v6.3.62
 
 jobs:
   build:
@@ -120,13 +120,19 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.61 — New GST Reg PAN/Aadhaar Scanner)
+          ## CloudGST Android APK (v6.3.62 — Bug Fix Release)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.61.apk** download karein.
+          1. Neeche **CloudGST-v6.3.62.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
+
+          Naya v6.3.62 Update (bug fixes):
+          - 🔄 **GSTR-2B / E-Com (TCS) download ke beech page reload:** hidden portal tab me page reload hone par download ka captured data ab reset nahi hota (pehle kabhi kabhi "portal blob download data padh nahi paye" aata tha).
+          - 📎 **Share-in files:** naye page load par pending shared file purane DOM me push nahi hoti — page ready hone par hi jati hai (WhatsApp/Files se bheji file gum nahi hoti).
+          - ℹ️ Portal webview ke JS `alert()`/`confirm()` Android par pehle se theek the (system dialog dikhta hai) — is round me iOS ke liye fix hua, Android me change ki zaroorat nahi thi.
+          - ✅ 8 naye automated regression tests (`test/ios_android_v6362_fixes.test.js`) — APK build inke pass hone par hi banta hai.
 
           Naya v6.3.61 Update:
           - 🎨 **Scan buttons me Camera/Gallery dono (v6.3.61):** PAN Scan aur Aadhaar — Dono sides wale bade buttons ab tap karne par **📷 Camera / 📁 Gallery** ka chhota menu kholte hain — neeche ke 2 alag gallery/photo link buttons hata diye, sab kuch bade button ke andar.
@@ -156,13 +162,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.61.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_61.zip" app)
-          ls -lh "CloudGST-v6.3.61.apk" "CloudGST_web_v6_3_61.zip"
+          cp CloudGST.apk CloudGST-v6.3.62.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_62.zip" app)
+          ls -lh "CloudGST-v6.3.62.apk" "CloudGST_web_v6_3_62.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.61.apk" "CloudGST.apk" "CloudGST_web_v6_3_61.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.62.apk" "CloudGST.apk" "CloudGST_web_v6_3_62.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.61 (New GST Reg PAN/Aadhaar Scanner)" \
+            --title "CloudGST Android v6.3.62 (Bug Fix Release)" \
             --notes-file notes.md

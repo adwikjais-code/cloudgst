@@ -274,12 +274,22 @@ final class GstOtpNotificationCenter: NSObject, UNUserNotificationCenterDelegate
                 return
             }
             self.scheduleBackgroundRefresh()
+            // `setTaskCompleted` sirf EK baar chalna chahiye. Pehle kaam-khatam aur expiration
+            // dono ise call kar sakte the — iOS ise programmer error maanta hai
+            // ("task already completed") aur misuse par app terminate kar deta hai.
+            let lock = NSLock()
+            var alreadyCompleted = false
+            let complete: (Bool) -> Void = { success in
+                lock.lock()
+                let isFirst = !alreadyCompleted
+                alreadyCompleted = true
+                lock.unlock()
+                if isFirst { refreshTask.setTaskCompleted(success: success) }
+            }
+            refreshTask.expirationHandler = { complete(false) }
             DispatchQueue.global(qos: .utility).async {
                 _ = GstOtpImapMonitor.shared.oneShotCheck(manual: false)
-                refreshTask.setTaskCompleted(success: true)
-            }
-            refreshTask.expirationHandler = {
-                refreshTask.setTaskCompleted(success: false)
+                complete(true)
             }
         }
     }
@@ -295,9 +305,13 @@ final class GstOtpNotificationCenter: NSObject, UNUserNotificationCenterDelegate
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    func dispatchOtpArrival(_ entry: GstOtpEntry) {
+    /// - Parameter autoActions: `false` = sirf notification/sound dikhao, clipboard copy aur
+    ///   `.cloudGstOtpArrived` (jo GST Portal me OTP auto-fill karta hai) skip karo.
+    ///   "Test OTP" ke liye zaroori hai — warna nakli OTP clipboard/portal ke asli OTP box me
+    ///   chala jata tha aur user galti se usse verify karne ki koshish kar sakta tha.
+    func dispatchOtpArrival(_ entry: GstOtpEntry, autoActions: Bool = true) {
         let store = GstOtpStore.shared
-        let autoCopy = store.isAutoCopyEnabled
+        let autoCopy = store.isAutoCopyEnabled && autoActions
         if autoCopy {
             DispatchQueue.main.async {
                 UIPasteboard.general.string = entry.otp
@@ -305,8 +319,10 @@ final class GstOtpNotificationCenter: NSObject, UNUserNotificationCenterDelegate
         }
         AudioServicesPlaySystemSound(1007)
 
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .cloudGstOtpArrived, object: entry)
+        if autoActions {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .cloudGstOtpArrived, object: entry)
+            }
         }
 
         let content = UNMutableNotificationContent()

@@ -1774,13 +1774,22 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         let ql = QLPreviewController()
         ql.dataSource = self
         ql.title = url.lastPathComponent
-        present(ql, animated: true)
+        // Pehla preview / alert already khula ho to seedha `present` fail ho jata tha — doosra
+        // download "✅ ready" dikhta tha par Quick Look khulta hi nahi tha. Pehle hata ke phir kholo.
+        if let presented = presentedViewController, !presented.isBeingDismissed {
+            presented.dismiss(animated: false) { [weak self] in
+                self?.present(ql, animated: true)
+            }
+        } else {
+            present(ql, animated: true)
+        }
     }
 
-    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { previewURL == nil ? 0 : 1 }
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-        (previewURL! as NSURL) as QLPreviewItem
+        // Force unwrap hata diya — nil hone par crash ke bajaye temp folder preview hota hai
+        (previewURL ?? FileManager.default.temporaryDirectory) as NSURL
     }
 
     private func sanitizeFileName(_ name: String) -> String {
@@ -1810,6 +1819,58 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         if webView !== self.webView {
             cleanupPopup(webView)
         }
+    }
+
+    // MARK: - WKUIDelegate JS dialogs (portal ke alert / confirm / prompt)
+
+    // WebKit ka default: agar ye methods implement nahi hon to `alert()` bina dikhaye dismiss ho jata hai
+    // aur `confirm()` HAMESHA false return karta hai. Us se portal ke "Are you sure…?" wale
+    // buttons dabane par kuch nahi hota tha (app atki hui lagti thi). Ab asli native dialog aata hai.
+
+    private func dialogTopPresenter() -> UIViewController {
+        var top: UIViewController = self
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        return top
+    }
+
+    /// Dialog present karo; agar koi doosra system dialog pehle se khula hai (ya present fail ho jaye)
+    /// to JS ko turant resolve kar do — warna portal page hamesha ke liye "pending" reh jata hai.
+    private func presentPortalDialog(_ ac: UIAlertController, onFailure: @escaping () -> Void) {
+        let top = dialogTopPresenter()
+        if top is UIAlertController {
+            onFailure()
+            return
+        }
+        top.present(ac, animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak ac] in
+            guard let ac = ac else { return }
+            if ac.presentingViewController == nil && ac.view.window == nil {
+                onFailure()
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let ac = UIAlertController(title: "GST Portal", message: message, preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        presentPortalDialog(ac) { completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let ac = UIAlertController(title: "GST Portal", message: message, preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+        ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        presentPortalDialog(ac) { completionHandler(false) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let ac = UIAlertController(title: "GST Portal", message: prompt, preferredStyle: .alert)
+        ac.addTextField { $0.text = defaultText }
+        ac.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
+        ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(ac.textFields?.first?.text) })
+        presentPortalDialog(ac) { completionHandler(nil) }
     }
 
     private func jsQuote(_ s: String) -> String {
@@ -1959,7 +2020,11 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
         let js = buildOtpAutoFillJS(otp: entry.otp)
 
         // Evaluate in main portal webView first; if not found and a visible popup exists, check popups too
-        let targets: [WKWebView] = [webView] + popupWebViews.filter { !$0.isHidden }
+        // Popups hamesha hidden rehte hain (child WKWebView ko dikhane ki zaroorat nahi hoti),
+        // isliye `isHidden` se filter karne par ye list hamesha khaali reh jati thi aur EVC OTP box
+        // popup me ho to auto-fill kabhi wahan nahi pahunchta tha. Ab har popup me try karte hain
+        // (field na mile to script turant 'not_found' return karti hai).
+        let targets: [WKWebView] = [webView] + popupWebViews.filter { $0 !== webView }
         evaluateOtpFill(js: js, targets: targets, idx: 0) { [weak self] status in
             guard let self = self else { return }
             if status == "filled" || status == "filled_split" {

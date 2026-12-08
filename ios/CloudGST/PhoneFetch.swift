@@ -282,8 +282,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private func injectBlobShim(_ view: WKWebView) {
         let shim = #"""
         (function(){try{
-          window.__cgBlobB64='';
           if(window.__cgBlobShim)return;window.__cgBlobShim=1;
+          if(typeof window.__cgBlobB64!=='string')window.__cgBlobB64='';
           var map={};var origCreate=URL.createObjectURL;
           URL.createObjectURL=function(b){var u=origCreate.call(URL,b);
           try{if(b&&b.size){map[u]=b;var fr=new FileReader();

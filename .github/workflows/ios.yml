@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.61
+  RELEASE_TAG: ios-v6.3.62
 
 jobs:
   build:
@@ -123,12 +123,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.61 — New GST Reg PAN/Aadhaar Scanner)
+          ## CloudGST iPad / iPhone IPA (v6.3.62 — Bug Fix Release)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🐞 Bug Fixes (v6.3.62 — pehle v6.3.61 me the):
+          - 🛑 **Portal / Registration ke JS dialogs (sabse bada fix):** GST Portal aur New-Registration webview me `alert()` / `confirm()` ab asli native dialog dikhate hain. Pehle alert bina dikhaye dismiss ho jata tha aur `confirm()` **hamesha `false`** return karta tha — isliye portal ke "Are you sure…?" wale buttons (file/EVC/submit) dabane par kuch nahi hota tha aur app atki hui lagti thi.
+          - 🔑 **OTP auto-fill popup windows me bhi:** EVC OTP box agar naye popup window me khule to auto-fill ab wahan bhi pahunchta hai (pehle ek hidden-check ki wajah se popup kabhi scan hi nahi hota tha).
+          - 🛡️ **Background OTP refresh crash-safety:** BG refresh task ka completion ab sirf **ek baar** call hota hai — double completion par iOS app ko terminate kar sakta tha.
+          - ⚡ **Page load flicker fix:** built-in local server ab adhoori TCP packet par bhi poora request padhta hai. Pehle kabhi kabhi page bina CSS ke khulta tha aur khud reload karta tha.
+          - 🧪 **"Test" OTP safe:** Test button ka demo OTP (F94EDF) ab clipboard/portal ke asli OTP box me nahi jata — sirf notification + sound test hota hai.
+          - 📄 **Doosra download ab khulta hai:** pehla PDF preview ya koi alert khula ho to bhi naya download Quick Look me aa jata hai (pehle chupchaap fail hota tha).
+          - 📎 **Share-in files:** naye navigation ke waqt pending shared file purane page me push nahi hoti — page ready hone par hi jati hai.
+          - 🔄 **Scan/download ke beech reload:** GSTR-2B blob capture ab page reload par reset nahi hota.
+          - 🧰 8 naye automated regression tests (`test/ios_android_v6362_fixes.test.js`) — koi fix dobara hata to build fail.
 
           ### Naye Features & Fixes (v6.3.61):
           - 🎨 **Scan buttons me Camera/Gallery dono (v6.3.61):** PAN Scan aur Aadhaar — Dono sides wale bade buttons ab tap karne par **📷 Camera / 📁 Gallery** ka chhota menu kholte hain — neeche ke 2 alag gallery/photo link buttons hata diye, sab kuch bade button ke andar.
@@ -164,5 +175,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.61 (New GST Reg PAN/Aadhaar Scanner)" \
+            --title "CloudGST iPad / iPhone v6.3.62 (Bug Fix Release)" \
             --notes-file notes_ios.md
