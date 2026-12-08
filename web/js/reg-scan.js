@@ -808,6 +808,74 @@
 
   var scanData = emptyScanData();
 
+  // ── Saved Records (v6.3.67) ── PAN/Aadhaar naam ke saath pura data save, ek tap
+  // me wapas load. Records bhi usi opaque store me rehte hain (envelope v2), isliye
+  // Android SharedPreferences / desktop userData / iOS WKWebView store me bina
+  // native changes ke teeno shells me persist hote hain.
+  var savedRecords = [];       // [{id, label, savedAt, data:{...scanData}}]
+  var recordsLocalWrites = 0;  // native load callback ke stale wipe se bachav
+  var pendingDeleteId = null;
+  var pendingDeleteTimer = null;
+
+  function buildScanEnvelope(current, records) {
+    return { v: 2, current: current, records: records || [] };
+  }
+
+  function parseScanEnvelope(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    if (obj.v === 2 || (obj.current && typeof obj.current === 'object')) {
+      return {
+        legacy: false,
+        current: (obj.current && typeof obj.current === 'object') ? obj.current : {},
+        records: Array.isArray(obj.records) ? obj.records : []
+      };
+    }
+    // legacy flat v1 payload (sirf scanData)
+    return { legacy: true, current: obj, records: [] };
+  }
+
+  function recordLabelFromData(d) {
+    d = d || {};
+    var name = [d.panFirst || d.aadhaarFirst, d.panMiddle || d.aadhaarMiddle, d.panLast || d.aadhaarLast]
+      .filter(Boolean).join(' ').trim();
+    var pan = String(d.panNo || '').trim().toUpperCase();
+    if (name && pan) return name + ' (' + pan + ')';
+    if (name) return name;
+    if (pan) return 'PAN ' + pan;
+    var ad = String(d.aadhaarNo || '').trim();
+    if (ad) return 'Aadhaar ' + ad.slice(-4);
+    return 'Record';
+  }
+
+  function normalizeSavedRecords(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(function (r) {
+      return r && typeof r === 'object' && r.data && typeof r.data === 'object';
+    }).map(function (r) {
+      return {
+        id: String(r.id || ('r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7))),
+        label: String(r.label || recordLabelFromData(r.data)),
+        savedAt: String(r.savedAt || ''),
+        data: r.data
+      };
+    });
+  }
+
+  // Record kholne par FULL replace (merge nahi) — record ka pura data hi form me aaye.
+  function recordToScanData(data) {
+    var out = emptyScanData();
+    Object.keys(out).forEach(function (k) {
+      if (data && typeof data[k] === 'string') out[k] = data[k];
+    });
+    return out;
+  }
+
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
   // Aadhaar two-side scan: FRONT = identity (naam/DOB/Aadhaar no/gender), BACK = address (address/PIN/state/district)
   var AADHAAR_FRONT_KEYS = ['aadhaarNo', 'aadhaarFirst', 'aadhaarMiddle', 'aadhaarLast', 'gender', 'dobAadhaar'];
   var AADHAAR_BACK_KEYS = ['address', 'pincode', 'state', 'district'];
@@ -886,7 +954,8 @@
 
   function saveScan() {
     try {
-      var json = JSON.stringify(scanData);
+      // Envelope v2: {v:2, current, records} — legacy flat payload se back-compat.
+      var json = JSON.stringify(buildScanEnvelope(scanData, savedRecords));
       if (window.CloudGSTNative && window.CloudGSTNative.regScanSave) {
         window.CloudGSTNative.regScanSave(json);
         return;
@@ -895,8 +964,144 @@
     } catch (_) {}
   }
 
+  // Load response (native ya localStorage) — legacy flat ho ya naya envelope,
+  // dono se current scanData aur saved records nikalte hain.
+  function absorbLoadedPayload(obj) {
+    var parsed = parseScanEnvelope(obj);
+    if (!parsed) return;
+    // Native load callback der se aata hai — agar uske baad user ne record save/
+    // delete kiya tha, to stale records se current list ko kabhi mat mitao.
+    if (!recordsLocalWrites && Array.isArray(parsed.records)) {
+      savedRecords = normalizeSavedRecords(parsed.records);
+      renderRecordsList();
+    }
+    applyScanData(parsed.current);
+  }
+
   var PAN_KEYS = ['panFirst', 'panMiddle', 'panLast', 'fatherFirst', 'fatherMiddle', 'fatherLast', 'panNo', 'dob'];
   var AADHAAR_KEYS = ['aadhaarFirst', 'aadhaarMiddle', 'aadhaarLast', 'aadhaarNo', 'gender', 'dobAadhaar', 'address', 'pincode', 'state', 'district'];
+
+  // ── Saved Records: actions ─────────────────────────────────────────────
+
+  function saveRecord() {
+    var hasAny = PAN_KEYS.concat(AADHAAR_KEYS).some(function (k) { return !!scanData[k]; });
+    if (!hasAny) {
+      setStatus('Pehle PAN/Aadhaar scan karein ya data bharein — phir 💾 Save dabayein.');
+      return;
+    }
+    var inp = panelEl && panelEl.querySelector('#__cgRSRecName');
+    var label = String((inp && inp.value) || '').trim() || recordLabelFromData(scanData);
+    // Same naam ka record ho to update (dobara save = naya version), warna naya record.
+    var existingId = null;
+    savedRecords.forEach(function (r) {
+      if (r.label.toLowerCase() === label.toLowerCase()) existingId = r.id;
+    });
+    var rec = {
+      id: existingId || ('r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
+      label: label,
+      savedAt: new Date().toISOString(),
+      data: JSON.parse(JSON.stringify(scanData))
+    };
+    if (existingId) {
+      savedRecords = savedRecords.map(function (r) { return r.id === existingId ? rec : r; });
+    } else {
+      savedRecords.unshift(rec);
+    }
+    recordsLocalWrites++;
+    saveScan();
+    renderRecordsList();
+    if (inp) inp.value = '';
+    setStatus('💾 "' + label + '" ' + (existingId ? 'update' : 'save') + ' ho gaya (' + savedRecords.length + ' records).');
+  }
+
+  function openRecord(id) {
+    var rec = null;
+    savedRecords.forEach(function (r) { if (r.id === id) rec = r; });
+    if (!rec) { setStatus('Record nahi mila.'); return; }
+    // Full replace — record kholne par pura data hi aana chahiye (merge nahi).
+    scanData = recordToScanData(rec.data);
+    renderFields();
+    saveScan();
+    setStatus('📂 "' + rec.label + '" ka pura data form me aa gaya — ab ⤵ se fields me bhar sakte hain.');
+  }
+
+  function requestDeleteRecord(id) {
+    if (pendingDeleteId !== id) {
+      // Do-tap confirm (window.confirm Electron/iOS par unreliable hai).
+      pendingDeleteId = id;
+      if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
+      pendingDeleteTimer = setTimeout(function () {
+        pendingDeleteId = null;
+        renderRecordsList();
+      }, 5000);
+      renderRecordsList();
+      setStatus('⚠️ Confirm: record mitane ke liye 🗑️ par 5 second me DOBARA tap karein.');
+      return;
+    }
+    if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
+    pendingDeleteId = null;
+    var label = '';
+    savedRecords = savedRecords.filter(function (r) {
+      if (r.id === id) { label = r.label; return false; }
+      return true;
+    });
+    recordsLocalWrites++;
+    saveScan();
+    renderRecordsList();
+    setStatus('🗑️ "' + label + '" delete ho gaya. 🆕 New Form se fresh entry kar sakte hain.');
+  }
+
+  function newForm() {
+    // Naya form — current khali, saved records jaise ke taise (dubara mil jayenge).
+    scanData = emptyScanData();
+    renderFields();
+    saveScan();
+    try {
+      var rawWrap = panelEl && panelEl.querySelector('#__cgRSRawWrap');
+      var rawView = panelEl && panelEl.querySelector('#__cgRSRawText');
+      if (rawWrap) rawWrap.style.display = 'none';
+      if (rawView) rawView.textContent = '';
+    } catch (_) {}
+    setStatus('🆕 Naya form tayyar hai — PAN/Aadhaar scan karke naya data bharein.');
+  }
+
+  function renderRecordsList() {
+    var box = panelEl && panelEl.querySelector && panelEl.querySelector('#__cgRSRecList');
+    if (!box) return;
+    if (!savedRecords.length) {
+      box.innerHTML = '<div style="font-size:9.5px;color:#64748b;padding:3px 2px;line-height:1.4;">Koi saved record nahi — naam likhkar 💾 Save dabayein. Saved record me pura data ek tap me wapas aata hai.</div>';
+      return;
+    }
+    box.innerHTML = savedRecords.map(function (r) {
+      var d = r.savedAt ? new Date(r.savedAt) : null;
+      var when = (d && !isNaN(d.getTime()))
+        ? (String(d.getDate()).padStart(2, '0') + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()] + ' ' + d.getFullYear())
+        : '';
+      var armed = pendingDeleteId === r.id;
+      return (
+        '<div class="__cgRSRecRow" style="display:flex;align-items:center;gap:4px;padding:4px 6px;border:1px solid ' + (armed ? '#fca5a5' : '#e2e8f0') + ';border-radius:8px;background:' + (armed ? '#fef2f2' : '#f8fafc') + ';">' +
+          '<div style="flex:1 1 auto;min-width:0;">' +
+            '<div style="font-size:10.5px;font-weight:800;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + escHtml(r.label) + '">' + escHtml(r.label) + '</div>' +
+            (when ? '<div style="font-size:8.5px;color:#94a3b8;">' + when + '</div>' : '') +
+          '</div>' +
+          '<button type="button" class="__cgRSRecOpen" data-recid="' + escHtml(r.id) + '" title="Pura data kholein" style="border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;border-radius:8px;font-size:10px;font-weight:800;padding:3px 7px;cursor:pointer;flex:0 0 auto;">📂 Kholein</button>' +
+          '<button type="button" class="__cgRSRecDel" data-recid="' + escHtml(r.id) + '" title="Record delete" style="border:1px solid ' + (armed ? '#ef4444' : '#fecaca') + ';background:' + (armed ? '#ef4444' : '#fff') + ';color:' + (armed ? '#fff' : '#dc2626') + ';border-radius:8px;font-size:10px;font-weight:800;padding:3px 7px;cursor:pointer;flex:0 0 auto;">' + (armed ? 'Sure? 🗑️' : '🗑️') + '</button>' +
+        '</div>'
+      );
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.__cgRSRecOpen'), function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.preventDefault(); ev.stopPropagation();
+        openRecord(b.getAttribute('data-recid'));
+      });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('.__cgRSRecDel'), function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.preventDefault(); ev.stopPropagation();
+        requestDeleteRecord(b.getAttribute('data-recid'));
+      });
+    });
+  }
   var FIELD_LABELS = {
     panFirst: 'Cardholder naam', panMiddle: 'Middle name', panLast: 'Last name',
     fatherFirst: "Pita ka naam (first)", fatherMiddle: "Pita ka middle", fatherLast: "Pita ka last", panNo: 'PAN no', dob: 'DOB',
@@ -924,16 +1129,16 @@
       }
       var raw = null;
       try { raw = window.localStorage.getItem('__cg_reg_scan'); } catch (_) {}
-      if (raw) applyScanData(JSON.parse(raw));
+      if (raw) absorbLoadedPayload(JSON.parse(raw));
     } catch (_) {}
   }
 
   function clearScan() {
+    // Sirf CURRENT data delete — saved records surakshit (v6.3.67). Records
+    // mitane ke liye unki row ka 🗑️ hai. Native regScanClear poori store mita
+    // deta tha (records bhi), isliye ab envelope overwrite se current khali karte hain.
     scanData = emptyScanData();
-    try {
-      if (window.CloudGSTNative && window.CloudGSTNative.regScanClear) window.CloudGSTNative.regScanClear();
-    } catch (_) {}
-    try { window.localStorage.removeItem('__cg_reg_scan'); } catch (_) {}
+    saveScan();
     renderFields();
     try {
       var rawWrap = panelEl && panelEl.querySelector('#__cgRSRawWrap');
@@ -941,7 +1146,7 @@
       if (rawWrap) rawWrap.style.display = 'none';
       if (rawView) rawView.textContent = '';
     } catch (_) {}
-    setStatus('Scanned data clear ho gaya.');
+    setStatus('Current data delete ho gaya (saved records safe hain).');
   }
 
   function applyScanData(data) {
@@ -1158,6 +1363,15 @@
           '<input type="file" accept="image/*" id="__cgRSPanFile" style="display:none" />' +
           '<input type="file" accept="image/*" id="__cgRSAadDualFile" multiple style="display:none" />' +
           '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
+          '<div class="__cgRSGroup">📁 Saved Records <span style="font-weight:600;color:#64748b;font-size:9px;">— PAN naam se save, tap se pura data wapas</span></div>' +
+          '<div style="display:flex;gap:4px;margin:0 2px 5px;">' +
+            '<input id="__cgRSRecName" type="text" autocomplete="off" spellcheck="false" placeholder="Record ka naam (jaise: ADWIK JAISWAL)" style="flex:1 1 auto;min-width:0;border:1px solid #cbd5e1;border-radius:8px;padding:5px 8px;font-size:11px;font-weight:600;" />' +
+            '<button type="button" id="__cgRSRecSave" style="flex:0 0 auto;border:none;border-radius:8px;background:#16a34a;color:#fff;font-size:11px;font-weight:800;padding:5px 11px;cursor:pointer;">💾 Save</button>' +
+          '</div>' +
+          '<div id="__cgRSRecList" style="display:flex;flex-direction:column;gap:4px;max-height:152px;overflow:auto;margin:0 2px 6px;"></div>' +
+          '<div style="display:flex;gap:4px;margin:0 2px 6px;">' +
+            '<button type="button" id="__cgRSNewBtn" style="flex:1 1 auto;border:1.5px solid #16a34a;color:#15803d;background:#f0fdf4;border-radius:8px;font-size:11.5px;font-weight:800;padding:7px 4px;cursor:pointer;">🆕 New Form (fresh data)</button>' +
+          '</div>' +
           '<details id="__cgRSRawWrap" style="display:none;margin:0 2px 6px;"><summary style="font-size:9.5px;color:#475569;cursor:pointer;font-weight:700;">🔎 Raw OCR text (support ke liye — copy karke bhejo)</summary><pre id="__cgRSRawText" style="white-space:pre-wrap;word-break:break-word;font-size:9px;max-height:110px;overflow:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:4px;margin:4px 0 0;color:#334155;"></pre></details>' +
           '<div class="__cgRSGroup">🪪 PAN <button type="button" class="__cgRSClear" id="__cgRSClearBtn">🗑️ Clear Data</button></div>' +
           '<div id="__cgRSPanFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
@@ -1239,8 +1453,14 @@
       toggleChoiceMenu('__cgRSAadDualMenu');
     });
     host.querySelector('#__cgRSAadDualFile').addEventListener('change', function (ev) { handleDualFiles(ev); });
+    host.querySelector('#__cgRSRecSave').addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); saveRecord(); });
+    host.querySelector('#__cgRSRecName').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); saveRecord(); }
+    });
+    host.querySelector('#__cgRSNewBtn').addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); newForm(); });
 
     renderFields();
+    renderRecordsList();
     loadScanFromStorage();
     return host;
   }
@@ -1360,7 +1580,7 @@
   };
 
   window.__cgRegScanLoaded = function (json) {
-    try { applyScanData(JSON.parse(String(json || 'null'))); } catch (_) {}
+    try { absorbLoadedPayload(JSON.parse(String(json || 'null'))); } catch (_) {}
   };
   }
 
@@ -1692,6 +1912,11 @@
     classifyAadhaarSide: classifyAadhaarSide,
     assignDualSides: assignDualSides,
     emptyScanData: emptyScanData,
+    buildScanEnvelope: buildScanEnvelope,
+    parseScanEnvelope: parseScanEnvelope,
+    recordLabelFromData: recordLabelFromData,
+    normalizeSavedRecords: normalizeSavedRecords,
+    recordToScanData: recordToScanData,
     installUI: installUI
   };
 });

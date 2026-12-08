@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.66
+  RELEASE_TAG: windows-v6.3.67
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,13 +105,17 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.66)
+          ## CloudGST Windows PC App (v6.3.67)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
              *(Agar Windows SmartScreen "Windows protected your PC" dikhaye to **More info** → **Run anyway** par click karein — yeh app aapke khud ke repo se bana hai).*
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
+
+          ### v6.3.67 — 🪪 PAN/Aadhaar Saved Records (web layer, Windows me bhi)
+          - 📁 PAN/Aadhaar Scan box ka poora data PAN-cardholder NAAM ke saath save (💾 Save); saved record tap se pura data wapas; 🆕 New Form se nayi entry; 🗑️ do-tap confirm se delete; Clear Data sirf current data (saved records safe).
+          - 🔁 Records app band karke bhi safe — purane saved data automatically migrate.
 
           ### v6.3.66 — Bug-check fixes (web layer)
           - GSTR-1: multi-rate notes ka duplicate error fix, CDNUR normalize/merge, B2CL POS field, itms serial 1,2,3.
@@ -173,5 +177,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.66" \
+            --title "CloudGST Windows PC v6.3.67" \
             --notes-file notes_win.md
