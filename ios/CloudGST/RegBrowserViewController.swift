@@ -428,9 +428,32 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
 
     // Card rectangle -> TRUE perspective correction (de-skew). Angled photos me QR/OCR dono behtar hote hain.
     // Fail/absurd result pe nil (caller axis-crop ya full image pe gir jata hai).
+    /// Card ka asli rectangle chuno — sabse bada + Aadhaar card ke aspect ratio (1.586) ke sabse kareeb.
+    /// PEHLE `.first` observation li jati thi; camera frame me card ke PHOTO / QR / hologram ke bhi rectangle
+    /// milte hain — agar photo ka crop utha liya jaye to us par OCR junk deta hai (naam "ARERA FAFERSZ YEGIA"
+    /// jaisa, aur DOB/gender kuch nahi). Android me ye crop step hi nahi hai, isliye wahan ye bug nahi aata.
+    private static func bestCardRect(_ obs: [VNRectangleObservation]) -> VNRectangleObservation? {
+        guard !obs.isEmpty else { return nil }
+        var best: VNRectangleObservation? = nil
+        var bestScore = -Double.greatestFiniteMagnitude
+        for o in obs {
+            let bw = Double(o.boundingBox.width), bh = Double(o.boundingBox.height)
+            let area = bw * bh
+            if area < 0.15 { continue }                       // chhota crop (photo / QR / hologram) chhod do
+            let longSide = max(bw, bh), shortSide = max(0.0001, min(bw, bh))
+            let aspect = longSide / shortSide
+            if aspect < 1.2 || aspect > 2.4 { continue }       // card jaisa hi shape
+            let aspectPenalty = abs(aspect - 1.586)            // Aadhaar card ka asli ratio
+            let score = area - aspectPenalty * 0.15
+            if score > bestScore { bestScore = score; best = o }
+        }
+        return best
+    }
+
     private func perspectiveCardCGImage(in cgImage: CGImage, completion: @escaping (CGImage?) -> Void) {
         let request = VNDetectRectanglesRequest { request, _ in
-            guard let rect = (request.results as? [VNRectangleObservation])?.first else { completion(nil); return }
+            let obs = (request.results as? [VNRectangleObservation]) ?? []
+            guard let rect = Self.bestCardRect(obs) else { completion(nil); return }
             let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
             guard w > 0, h > 0 else { completion(nil); return }
             let tl = CGPoint(x: rect.topLeft.x * w, y: rect.topLeft.y * h)
@@ -456,7 +479,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             }
             completion(Self.sharedCIContext.createCGImage(scaled, from: scaled.extent))
         }
-        request.maximumObservations = 1
+        request.maximumObservations = 4          // card + photo + QR/hologram sab detect hote hain — best chunna zaroori
         request.minimumConfidence = 0.5
         request.minimumSize = 0.2
         request.minimumAspectRatio = 0.4
@@ -470,7 +493,8 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     // Card rectangle detect — fail hone pe nil (caller full-image pe gir jata hai)
     private func detectCardCGImage(in cgImage: CGImage, completion: @escaping (CGImage?) -> Void) {
         let request = VNDetectRectanglesRequest { request, _ in
-            guard let rect = (request.results as? [VNRectangleObservation])?.first else {
+            let obs = (request.results as? [VNRectangleObservation]) ?? []
+            guard let rect = Self.bestCardRect(obs) else {
                 completion(nil); return
             }
             let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
@@ -485,7 +509,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             guard rw >= 120 && rh >= 80 else { completion(nil); return }
             completion(cgImage.cropping(to: CGRect(x: x, y: y, width: rw, height: rh)))
         }
-        request.maximumObservations = 1
+        request.maximumObservations = 4
         request.minimumConfidence = 0.5
         request.minimumSize = 0.25
         request.minimumAspectRatio = 0.4
@@ -603,7 +627,14 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             var text = "ERROR"
             if error == nil {
                 let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
-                let joined = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                // Reading order pakka karo (Vision ka array order guaranteed nahi hota): upar se neeche,
+                // phir left se right. Isse "DOB line ke turant upar" wala naam rule bhi bharosemand rehta hai.
+                let ordered = observations.sorted { a, b in
+                    let ay = a.boundingBox.midY, by = b.boundingBox.midY
+                    if abs(ay - by) > 0.012 { return ay > by }      // Vision origin bottom-left -> bada y = upar
+                    return a.boundingBox.minX < b.boundingBox.minX
+                }
+                let joined = ordered.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
                 if !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     text = joined
                 }

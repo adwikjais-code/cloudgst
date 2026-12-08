@@ -520,17 +520,26 @@
         }
       }
     }
-    // 2) DOB/date line se PEHLE wali PEHLI valid Latin naam line (reading order — "sabse lambi" nahi,
-    //    warna OCR gibberish jeet jata hai)
     var dobIdx = idxOfFirstLine(lines, function (l) {
       return /DOB|\u091c\u0928\u094d\u092e|\bYOB\b|Year\s*of\s*Birth/i.test(l) || /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(l);
     });
+    // 2) DOB line ke TURANT UPAR wali line — Aadhaar front ka printed layout yahi hai
+    //    (Hindi naam -> English naam -> DOB). Script se independent: Hindi gibberish me padi ho
+    //    ya Vision Devanagari padh hi na paye, tab bhi English naam DOB ke upar hi hota hai.
+    if (dobIdx > 0) {
+      for (var up = dobIdx - 1; up >= Math.max(0, dobIdx - 3); up--) {
+        var cu = aadhaarNameCandidate(lines[up]);
+        if (cu) return cu;
+      }
+    }
+    // 3) DOB/date line se PEHLE wali PEHLI valid Latin naam line (reading order — "sabse lambi" nahi,
+    //    warna OCR gibberish jeet jata hai)
     var limit = dobIdx > 0 ? dobIdx : lines.length;
     for (i = 0; i < limit; i++) {
       var ck = aadhaarNameCandidate(lines[i]);
       if (ck) return ck;
     }
-    // 3) Poori text me pehla valid naam line (English-only card / back scans)
+    // 4) Poori text me pehla valid naam line (English-only card / back scans)
     for (i = 0; i < lines.length; i++) {
       var cl = aadhaarNameCandidate(lines[i]);
       if (cl) return cl;
