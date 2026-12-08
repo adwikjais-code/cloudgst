@@ -28,6 +28,7 @@ import androidx.camera.core.ImageCapture;
 import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
+import androidx.camera.core.SurfaceRequest;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -273,7 +274,7 @@ public class AutoCaptureActivity extends Activity {
         }, ContextCompat.getMainExecutor(this));
     }
 
-    private void provideSurface(Preview.SurfaceRequest request) {
+    private void provideSurface(SurfaceRequest request) {
         final Size size = request.getResolution();
         SurfaceTexture texture = textureView.getSurfaceTexture();
         if (texture == null) {
@@ -299,7 +300,7 @@ public class AutoCaptureActivity extends Activity {
         provideSurfaceWith(texture, request, size);
     }
 
-    private void provideSurfaceWith(SurfaceTexture texture, Preview.SurfaceRequest request, Size size) {
+    private void provideSurfaceWith(SurfaceTexture texture, SurfaceRequest request, Size size) {
         texture.setDefaultBufferSize(size.getWidth(), size.getHeight());
         final Surface surface = new Surface(texture);
         request.provideSurface(surface, ContextCompat.getMainExecutor(this), result -> surface.release());
