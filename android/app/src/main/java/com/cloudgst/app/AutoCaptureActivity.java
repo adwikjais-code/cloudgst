@@ -1,23 +1,27 @@
 package com.cloudgst.app;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.media.Image;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.util.Size;
 import android.widget.FrameLayout;
 import android.widget.Button;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageCapture;
@@ -25,9 +29,11 @@ import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
 import androidx.camera.lifecycle.ProcessCameraProvider;
-import androidx.camera.view.PreviewView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.lifecycle.LifecycleRegistry;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.mlkit.vision.barcode.BarcodeScanning;
@@ -39,19 +45,21 @@ import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import java.io.File;
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 /**
- * ATM-jaisa auto-capture: card frame me aate hi (QR ya card-jaisa text detect hote hi 2 frames)
- * photo khud le jaata hai, phir existing pipeline chalti hai (QR -> OCR -> autofill) aur camera band ho jaata hai.
+ * ATM-jaisa auto-capture: card frame me aate hi (QR ya card-jaisa text detect hote hi) photo khud le jaata hai,
+ * phir existing pipeline chalti hai (QR -> OCR -> autofill) aur camera band ho jaata hai.
  * Neeche safed shutter button hamesha manual capture ke liye maujood hai.
- * Result: RESULT_OK (output_path par JPEG likha) ya RESULT_CANCELED (band) ya RESULT_FIRST_USER + extra camera_fallback (legacy ACTION_IMAGE_CAPTURE par wapas jaao).
+ * Result: RESULT_OK (output_path par JPEG likha) ya RESULT_CANCELED (band) ya RESULT_FIRST_USER + extra camera_fallback.
+ *
+ * Note: yeh activity plain framework Activity hai (baaki app jaisi) — app ka theme framework
+ * Theme.DeviceDefault hai; AppCompatActivity crash deta isliye TextureView + manual SurfaceProvider use kiya.
  */
-public class AutoCaptureActivity extends AppCompatActivity {
+public class AutoCaptureActivity extends Activity {
 
     static final String EXTRA_KIND = "kind";
     static final String EXTRA_OUTPUT_PATH = "output_path";
@@ -64,7 +72,7 @@ public class AutoCaptureActivity extends AppCompatActivity {
     private String kind = "pan";
     private File outputFile;
 
-    private PreviewView previewView;
+    private TextureView textureView;
     private TextView statusText;
 
     private ImageCapture imageCapture;
@@ -77,9 +85,26 @@ public class AutoCaptureActivity extends AppCompatActivity {
     private volatile long lastAnalysisMs = 0L;
     private volatile boolean capturing = false;
 
+    /** CameraX ke liye LifecycleOwner — plain Activity androidx LifecycleOwner nahi hoti. */
+    private static final class SimpleOwner implements LifecycleOwner {
+        private final LifecycleRegistry registry = new LifecycleRegistry(this);
+
+        @Override
+        public Lifecycle getLifecycle() {
+            return registry;
+        }
+
+        void event(Lifecycle.Event e) {
+            registry.handleLifecycleEvent(e);
+        }
+    }
+
+    private final SimpleOwner lifecycleOwner = new SimpleOwner();
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        lifecycleOwner.event(Lifecycle.Event.ON_CREATE);
         try { getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN); } catch (Throwable ignored) { }
 
         kind = getIntent().getStringExtra(EXTRA_KIND);
@@ -101,6 +126,27 @@ public class AutoCaptureActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        lifecycleOwner.event(Lifecycle.Event.ON_START);
+    }
+
+    @Override
+    protected void onStop() {
+        lifecycleOwner.event(Lifecycle.Event.ON_STOP);
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        lifecycleOwner.event(Lifecycle.Event.ON_DESTROY);
+        super.onDestroy();
+        try { if (barcodeScanner != null) barcodeScanner.close(); } catch (Throwable ignored) { }
+        try { if (textRecognizer != null) textRecognizer.close(); } catch (Throwable ignored) { }
+        try { if (analysisExecutor != null) analysisExecutor.shutdown(); } catch (Throwable ignored) { }
+    }
+
+    @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_CAMERA) {
@@ -119,10 +165,9 @@ public class AutoCaptureActivity extends AppCompatActivity {
         root.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.setBackgroundColor(Color.BLACK);
 
-        previewView = new PreviewView(this);
-        previewView.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER);
-        root.addView(previewView);
+        textureView = new TextureView(this);
+        textureView.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(textureView);
 
         boolean isPan = "pan".equals(kind);
         String hintText = isPan
@@ -209,7 +254,7 @@ public class AutoCaptureActivity extends AppCompatActivity {
             try {
                 ProcessCameraProvider provider = future.get();
                 Preview preview = new Preview.Builder().build();
-                preview.setSurfaceProvider(previewView.getSurfaceProvider());
+                preview.setSurfaceProvider(this::provideSurface);
 
                 imageCapture = new ImageCapture.Builder()
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
@@ -221,11 +266,43 @@ public class AutoCaptureActivity extends AppCompatActivity {
                 analysis.setAnalyzer(analysisExecutor, this::analyzeFrame);
 
                 provider.unbindAll();
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, analysis);
+                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, analysis);
             } catch (Throwable t) {
                 cameraFallback();
             }
         }, ContextCompat.getMainExecutor(this));
+    }
+
+    private void provideSurface(Preview.SurfaceRequest request) {
+        final Size size = request.getResolution();
+        SurfaceTexture texture = textureView.getSurfaceTexture();
+        if (texture == null) {
+            // TextureView abhi ready nahi — ready hote hi provide karenge
+            textureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                @Override
+                public void onSurfaceTextureAvailable(SurfaceTexture t, int w, int h) {
+                    textureView.setSurfaceTextureListener(null);
+                    provideSurfaceWith(t, request, size);
+                }
+
+                @Override
+                public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) { }
+
+                @Override
+                public boolean onSurfaceTextureDestroyed(SurfaceTexture t) { return false; }
+
+                @Override
+                public void onSurfaceTextureUpdated(SurfaceTexture t) { }
+            });
+            return;
+        }
+        provideSurfaceWith(texture, request, size);
+    }
+
+    private void provideSurfaceWith(SurfaceTexture texture, Preview.SurfaceRequest request, Size size) {
+        texture.setDefaultBufferSize(size.getWidth(), size.getHeight());
+        final Surface surface = new Surface(texture);
+        request.provideSurface(surface, ContextCompat.getMainExecutor(this), result -> surface.release());
     }
 
     private void analyzeFrame(ImageProxy imageProxy) {
@@ -301,7 +378,8 @@ public class AutoCaptureActivity extends AppCompatActivity {
         runOnUiThread(() -> { if (statusText != null) statusText.setText("Scan ho raha hai…"); });
 
         ImageCapture.OutputFileOptions options = new ImageCapture.OutputFileOptions.Builder(outputFile).build();
-        capture.takePicture(options, analysisExecutor != null ? analysisExecutor : Executors.newSingleThreadExecutor(),
+        ExecutorService executor = analysisExecutor != null ? analysisExecutor : Executors.newSingleThreadExecutor();
+        capture.takePicture(options, executor,
                 new ImageCapture.OnImageSavedCallback() {
                     @Override
                     public void onImageSaved(@NonNull ImageCapture.OutputFileResults outputFileResults) {
@@ -331,13 +409,5 @@ public class AutoCaptureActivity extends AppCompatActivity {
         data.putExtra(EXTRA_CAMERA_FALLBACK, true);
         setResult(RESULT_FIRST_USER, data);
         finish();
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        try { if (barcodeScanner != null) barcodeScanner.close(); } catch (Throwable ignored) { }
-        try { if (textRecognizer != null) textRecognizer.close(); } catch (Throwable ignored) { }
-        try { if (analysisExecutor != null) analysisExecutor.shutdown(); } catch (Throwable ignored) { }
     }
 }
