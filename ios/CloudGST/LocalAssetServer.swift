@@ -143,7 +143,7 @@ final class LocalAssetServer {
                             self.startOnPort(targetPort, retriesLeft: retriesLeft - 1, fallbackAllowed: fallbackAllowed)
                         }
                     } else if fallbackAllowed {
-                        self.startOnPort(targetPort + 1, retriesLeft: 2, fallbackAllowed: false)
+                        self.startOnPort(Self.nextPort(after: targetPort), retriesLeft: 2, fallbackAllowed: false)
                     } else {
                         self.flushCompletions()
                     }
@@ -167,58 +167,86 @@ final class LocalAssetServer {
                     self.startOnPort(targetPort, retriesLeft: retriesLeft - 1, fallbackAllowed: fallbackAllowed)
                 }
             } else if fallbackAllowed && !isPaused {
-                startOnPort(targetPort + 1, retriesLeft: 2, fallbackAllowed: false)
+                startOnPort(Self.nextPort(after: targetPort), retriesLeft: 2, fallbackAllowed: false)
             } else {
                 flushCompletions()
             }
         }
     }
 
+    private static let maxRequestBytes = 64 * 1024
+    private static let maxRequestPackets = 40
+
     private func handleConnection(_ conn: NWConnection) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] data, _, _, _ in
+        receiveRequest(conn, accumulated: Data(), packets: 0)
+    }
+
+    /// Ek TCP read par bharosa nahi kiya ja sakta: request kabhi 2 packets me aati hai, aur tab
+    /// adhoori first line se galat path nikal kar 404 milta tha (page bina CSS ke -> reload flicker).
+    /// Isliye jab tak header ka aakhir (\r\n\r\n) na mile, tab tak padhte rehte hain.
+    private func receiveRequest(_ conn: NWConnection, accumulated: Data, packets: Int) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
             guard let self = self else { conn.cancel(); return }
-            guard let data = data, !data.isEmpty, let reqStr = String(data: data, encoding: .utf8) else {
-                conn.cancel()
-                return
+            var buffer = accumulated
+            if let data = data, !data.isEmpty { buffer.append(data) }
+            let headerComplete = buffer.range(of: Data("\r\n\r\n".utf8)) != nil
+            if headerComplete || buffer.count > Self.maxRequestBytes
+                || isComplete || error != nil || packets >= Self.maxRequestPackets {
+                self.respond(conn, requestData: buffer)
+            } else {
+                self.receiveRequest(conn, accumulated: buffer, packets: packets + 1)
             }
-            let firstLine = reqStr.split(separator: "\r\n", maxSplits: 1).first ?? ""
-            let parts = firstLine.split(separator: " ")
-            let method = parts.count > 0 ? String(parts[0]) : "GET"
-            var rawPath = parts.count > 1 ? String(parts[1]) : "/index.html"
-            if let qIdx = rawPath.firstIndex(of: "?") {
-                rawPath = String(rawPath[..<qIdx])
-            }
-            rawPath = rawPath.removingPercentEncoding ?? rawPath
-            if rawPath == "/" || rawPath.isEmpty { rawPath = "/index.html" }
-            while rawPath.hasPrefix("/") { rawPath.removeFirst() }
-
-            let fileURL = self.rootURL.appendingPathComponent(rawPath).standardizedFileURL
-            // Guard against path traversal outside bundle app/
-            guard (fileURL.path == self.rootURL.path || fileURL.path.hasPrefix(self.rootURL.path + "/")),
-                  FileManager.default.fileExists(atPath: fileURL.path),
-                  let body = try? Data(contentsOf: fileURL) else {
-                let notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found"
-                conn.send(content: notFound.data(using: .utf8), completion: .contentProcessed { _ in conn.cancel() })
-                return
-            }
-
-            let ext = fileURL.pathExtension.lowercased()
-            let mime = Self.mimeType(for: ext)
-            let cacheControl = "no-store, no-cache, must-revalidate"
-            let header = "HTTP/1.1 200 OK\r\n"
-                + "Content-Type: \(mime)\r\n"
-                + "Content-Length: \(body.count)\r\n"
-                + "Cache-Control: \(cacheControl)\r\n"
-                + "Connection: close\r\n\r\n"
-            var response = Data(header.utf8)
-            if method.uppercased() != "HEAD" {
-                response.append(body)
-            }
-            conn.send(content: response, completion: .contentProcessed { _ in
-                conn.cancel()
-            })
         }
+    }
+
+    private func respond(_ conn: NWConnection, requestData: Data) {
+        let reqStr = String(data: requestData, encoding: .utf8) ?? ""
+        guard !reqStr.isEmpty else {
+            conn.cancel()
+            return
+        }
+        let firstLine = reqStr.split(separator: "\r\n", maxSplits: 1).first ?? ""
+        let parts = firstLine.split(separator: " ")
+        let method = parts.count > 0 ? String(parts[0]) : "GET"
+        var rawPath = parts.count > 1 ? String(parts[1]) : "/index.html"
+        if let qIdx = rawPath.firstIndex(of: "?") {
+            rawPath = String(rawPath[..<qIdx])
+        }
+        rawPath = rawPath.removingPercentEncoding ?? rawPath
+        if rawPath == "/" || rawPath.isEmpty { rawPath = "/index.html" }
+        while rawPath.hasPrefix("/") { rawPath.removeFirst() }
+
+        let fileURL = rootURL.appendingPathComponent(rawPath).standardizedFileURL
+        // Guard against path traversal outside bundle app/
+        guard (fileURL.path == rootURL.path || fileURL.path.hasPrefix(self.rootURL.path + "/")),
+              FileManager.default.fileExists(atPath: fileURL.path),
+              let body = try? Data(contentsOf: fileURL) else {
+            let notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found"
+            conn.send(content: notFound.data(using: .utf8), completion: .contentProcessed { _ in conn.cancel() })
+            return
+        }
+
+        let ext = fileURL.pathExtension.lowercased()
+        let mime = Self.mimeType(for: ext)
+        let cacheControl = "no-store, no-cache, must-revalidate"
+        let header = "HTTP/1.1 200 OK\r\n"
+            + "Content-Type: \(mime)\r\n"
+            + "Content-Length: \(body.count)\r\n"
+            + "Cache-Control: \(cacheControl)\r\n"
+            + "Connection: close\r\n\r\n"
+        var response = Data(header.utf8)
+        if method.uppercased() != "HEAD" {
+            response.append(body)
+        }
+        conn.send(content: response, completion: .contentProcessed { _ in
+            conn.cancel()
+        })
+    }
+
+    /// UInt16 overflow (65535 + 1) crash se bachne ke liye safe increment
+    private static func nextPort(after port: UInt16) -> UInt16 {
+        port < UInt16.max ? port + 1 : 1024
     }
 
     private static func mimeType(for ext: String) -> String {

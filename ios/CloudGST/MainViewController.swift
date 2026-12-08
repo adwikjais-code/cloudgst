@@ -387,6 +387,12 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     // MARK: - WKNavigationDelegate & WKUIDelegate
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // Naya document load ho raha hai: purana DOM ab valid nahi — share-in files
+        // sirf naye page ke ready hone par hi push honi chahiye (warna wo gum ho jati hain)
+        pageFinished = false
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageFinished = true
         navRetryCount = 0

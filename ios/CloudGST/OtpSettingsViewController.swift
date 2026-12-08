@@ -454,8 +454,11 @@ final class OtpSettingsViewController: UIViewController {
             timestampMs: Date().timeIntervalSince1970 * 1000.0,
             emailUid: 0
         )
-        GstOtpNotificationCenter.shared.dispatchOtpArrival(demo)
-        showToast("Test OTP triggered!")
+        // Test ke liye fake OTP kabhi clipboard/portal ke asli OTP box me na jaye
+        // (auto-copy + auto-fill dono default ON hote hain, isliye Test dabate hi galat OTP
+        //  validate hone chala jata tha) — sirf notification + sound test hota hai.
+        GstOtpNotificationCenter.shared.dispatchOtpArrival(demo, autoActions: false)
+        showToast("Test notification bheja (clipboard/auto-fill skip)")
     }
 
     @objc private func toggleCredsTapped() {

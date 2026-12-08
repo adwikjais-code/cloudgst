@@ -9,7 +9,7 @@ import Vision
 /// hi bharati hai, dobara overwrite nahi karti).
 /// Koi login nahi chahiye; gst.gov.in host hi allow hai andar, baaki links system browser me.
 /// PAN/Aadhaar scanner: data sirf device pe (UserDefaults), OCR iOS Vision se on-device.
-final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
 
     static let regURL = URL(string: "https://reg.gst.gov.in/registration/")!
     private static let scanStoreKey = "cgRegScanData"
@@ -61,6 +61,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         webView.configuration.userContentController.add(self, name: "regScanBridge")
         modalPresentationStyle = .fullScreen
         webView.navigationDelegate = self
+        webView.uiDelegate = self
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -177,6 +178,56 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         if let scan = Self.loadAppAsset("reg-scan", subdirectory: "app/js") {
             webView.evaluateJavaScript(scan, completionHandler: nil)
         }
+    }
+
+    // MARK: - WKUIDelegate JS dialogs (reg.gst.gov.in ke alert / confirm / prompt)
+
+    // Pehle `uiDelegate` set hi nahi tha, isliye registration form ke validation alerts
+    // (galat PAN/OTP/mobile etc.) bina dikhaye dismiss ho jate the aur `confirm()` hamesha
+    // false return karta tha — user ko lagega button kaam nahi kar raha.
+
+    private func dialogTopPresenter() -> UIViewController {
+        var top: UIViewController = self
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        return top
+    }
+
+    private func presentRegDialog(_ ac: UIAlertController, onFailure: @escaping () -> Void) {
+        let top = dialogTopPresenter()
+        if top is UIAlertController {
+            onFailure()
+            return
+        }
+        top.present(ac, animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak ac] in
+            guard let ac = ac else { return }
+            if ac.presentingViewController == nil && ac.view.window == nil {
+                onFailure()
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let ac = UIAlertController(title: "GST Registration", message: message, preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        presentRegDialog(ac) { completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let ac = UIAlertController(title: "GST Registration", message: message, preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+        ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        presentRegDialog(ac) { completionHandler(false) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let ac = UIAlertController(title: "GST Registration", message: prompt, preferredStyle: .alert)
+        ac.addTextField { $0.text = defaultText }
+        ac.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
+        ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(ac.textFields?.first?.text) })
+        presentRegDialog(ac) { completionHandler(nil) }
     }
 
     // MARK: - WKScriptMessageHandler (PAN/Aadhaar scanner bridge)

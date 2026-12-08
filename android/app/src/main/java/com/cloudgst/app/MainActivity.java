@@ -225,6 +225,13 @@ public class MainActivity extends FragmentActivity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                // Naya document load ho raha hai — purana DOM ab valid nahi. Pending share files
+                // sirf naye page ke ready hone par hi push honi chahiye (warna wo gum ho jati thin).
+                pageFinished = false;
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 pageFinished = true;
                 view.evaluateJavascript(
