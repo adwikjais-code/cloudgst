@@ -2,7 +2,7 @@
     // All 22 Official GSTR-1 Portal Tables Catalog (13 Main "Add Record" + 9 "Amend Record" Tables)
     const GSTR1_PORTAL_TABLES = [
       { id: "b2b", code: "4A, 4B, 6B, 6C", title: "B2B, SEZ, DE Invoices", sub: "Taxable supplies to registered persons", cat: "ADD", sec: "b2b", icon: "🏢" },
-      { id: "b2cl", code: "5A", title: "B2C (Large) Invoices", sub: "Inter-state supplies > ₹2.5 Lakh to unregistered", cat: "ADD", sec: "b2cl", icon: "💎" },
+      { id: "b2cl", code: "5A", title: "B2C (Large) Invoices", sub: "Inter-state supplies > ₹1 Lakh to unregistered (Aug-2024 se)", cat: "ADD", sec: "b2cl", icon: "💎" },
       { id: "exp", code: "6A", title: "Exports Invoices (WPAY / WOPAY)", sub: "Exports with/without payment of tax (LUT)", cat: "ADD", sec: "exp", icon: "🌍" },
       { id: "b2cs", code: "7", title: "B2C (Others / Small)", sub: "Supplies to unregistered persons (Other than 5A)", cat: "ADD", sec: "b2cs", icon: "🛒" },
       { id: "nil", code: "8A, 8B, 8C, 8D", title: "Nil Rated, Exempted & Non-GST", sub: "Nil rated, exempted & non-GST outward supplies", cat: "ADD", sec: "nil", icon: "⭕" },
@@ -855,7 +855,8 @@
 
     const GST_VALID_STATE_CODES = new Set([
       "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
-      "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "97"
+      "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38",
+      "96", "97"
     ]);
     const GST_DOC_NUM_RE = /^[A-Za-z0-9\/-]{1,16}$/;
 
@@ -1054,12 +1055,24 @@
       }
 
       // ---- Table 9B CDNR / CDNUR
+      // Note numbers: ek hi note ke multi-rate rows (merge hokar itms[] bante hain) duplicate NAHI hain —
+      // sirf (a) same note + same rate dobara, ya (b) CDNR/CDNUR dono me same number = asli duplicate.
+      // (Invoices wale noteDup jaisa hi logic — pehle koi bhi doosri row same number ki "duplicate" thi.)
       const seenNotes = {};
-      const noteDupNt = (tbl, n) => {
+      const seenNoteRate = {};
+      const noteDupNt = (tbl, n, rate, ctinKey) => {
         const k = String(n || "").trim().toUpperCase();
         if (!k) return;
-        if (seenNotes[k]) E(`Note number ${n} do baar aaya hai (${seenNotes[k]} aur ${tbl})`);
-        else seenNotes[k] = tbl;
+        const rtKey = (rate !== undefined && rate !== null && rate !== "" && !isNaN(Number(rate))) ? Number(rate) : 0;
+        const sig = `${tbl}|${String(ctinKey || "").trim().toUpperCase()}|${k}|${rtKey}`;
+        if (seenNotes[k] && seenNotes[k].tbl !== tbl) {
+          E(`Note number ${n} do baar aaya hai (${seenNotes[k].tbl} aur ${tbl})`);
+        } else if (seenNotes[k] && seenNoteRate[sig]) {
+          E(`Note number ${n} (${rtKey}%) do baar aaya hai (${tbl} me ek hi rate dobara)`);
+        } else {
+          if (!seenNotes[k]) seenNotes[k] = { tbl };
+          seenNoteRate[sig] = true;
+        }
       };
       if (sel.cdnr) {
         jsonState.cdnr.forEach((r, i) => {
@@ -1068,7 +1081,7 @@
           if (cp) E(`${L}: receiver GSTIN "${r.ctin || "-"}" ${cp}`);
           checkDocNum(L, r.nt_num);
           checkDate(L, r.nt_dt);
-          noteDupNt("CDNR", r.nt_num);
+          noteDupNt("CDNR", r.nt_num, r.rt, r.ctin);
           checkPos(L, r.pos);
         });
       }
@@ -1076,11 +1089,13 @@
         jsonState.cdnur.forEach((r, i) => {
           const L = `Table 9B CDNUR row ${i + 1} (${r.nt_num || "-"})`;
           checkDocNum(L, r.nt_num);
-          checkDate(L, r.nt_dt);
-          noteDupNt("CDNUR", r.nt_num);
+          checkDate(L, toGstPortalDateStr(r.nt_dt, ""));
+          noteDupNt("CDNUR", r.nt_num, r.rt, "");
           if (r.typ === "B2CL") {
-            if (!GST_VALID_STATE_CODES.has(String(r.pos || "")) || (supStateOk && r.pos === supState)) {
-              E(`${L}: B2CL note me place of supply "${r.pos || "-"}" galat hai (buyer ka state chahiye)`);
+            const posStr = String(r.pos || "").trim();
+            // B2CL note ka POS buyer ka state code hona chahiye — "96" (Other Territory) sirf export notes ke liye hai
+            if (!GST_VALID_STATE_CODES.has(posStr) || posStr === "96" || (supStateOk && posStr === supState)) {
+              E(`${L}: B2CL note me place of supply "${r.pos || "-"}" galat hai (buyer ka state code chahiye)`);
             }
           }
         });
@@ -1292,7 +1307,6 @@
           else { itemDet.camt = r2(row.camt || 0); itemDet.samt = r2(row.samt || 0); }
 
           const invKey = inum.toUpperCase();
-          const itmNum = Math.round(rtVal * 100) + 1;
           if (!byCtinInv[ctin][invKey]) {
             const invObj = {
               inum: inum,
@@ -1301,7 +1315,7 @@
               pos: posVal,
               rchrg: "N",
               inv_typ: "R",
-              itms: [{ num: itmNum, itm_det: itemDet }]
+              itms: [{ num: 1, itm_det: itemDet }]
             };
             byCtinInv[ctin][invKey] = invObj;
             byCtin[ctin].push(invObj);
@@ -1317,7 +1331,7 @@
                 exItm.itm_det.samt = r2((exItm.itm_det.samt || 0) + (itemDet.samt || 0));
               }
             } else {
-              exInv.itms.push({ num: itmNum, itm_det: itemDet });
+              exInv.itms.push({ num: exInv.itms.length + 1, itm_det: itemDet });
             }
           }
         });
@@ -1472,14 +1486,13 @@
           const rtVal = numOr(r.rt, 0);
           const itemVal = r2(Number(r.txval || 0) + Number(r.iamt || 0));
           const itmDet = { rt: rtVal, txval: r2(r.txval), iamt: r2(r.iamt || 0), csamt: 0 };
-          const itmNum = Math.round(rtVal * 100) + 1;
           const ik = inum.toUpperCase();
           if (!byPosInv[p][ik]) {
             const invObj = {
               inum: inum,
               idt: toGstPortalDateStr(r.idt, fallbackIdt),
               val: itemVal,
-              itms: [{ num: itmNum, itm_det: itmDet }]
+              itms: [{ num: 1, itm_det: itmDet }]
             };
             byPosInv[p][ik] = invObj;
             byPos[p].push(invObj);
@@ -1491,7 +1504,7 @@
               exItm.itm_det.txval = r2(exItm.itm_det.txval + itmDet.txval);
               exItm.itm_det.iamt = r2(exItm.itm_det.iamt + itmDet.iamt);
             } else {
-              exInv.itms.push({ num: itmNum, itm_det: itmDet });
+              exInv.itms.push({ num: exInv.itms.length + 1, itm_det: itmDet });
             }
           }
         });
@@ -1528,7 +1541,6 @@
           else { det.camt = r2(r.camt || 0); det.samt = r2(r.samt || 0); }
           const ntNum = cleanGstDocNum(r.nt_num || "CN001", "CN001");
           const itemVal = r2(Number(r.txval || 0) + Number(r.iamt || 0) + Number(r.camt || 0) + Number(r.samt || 0));
-          const itmNum = Math.round(rtVal * 100) + 1;
           const nk = ntNum.toUpperCase();
           if (!byCtinNt[ctin][nk]) {
             const ntObj = {
@@ -1539,7 +1551,7 @@
               pos: posVal,
               rchrg: "N",
               inv_typ: "R",
-              itms: [{ num: itmNum, itm_det: det }]
+              itms: [{ num: 1, itm_det: det }]
             };
             byCtinNt[ctin][nk] = ntObj;
             byCtin[ctin].push(ntObj);
@@ -1555,27 +1567,48 @@
                 exItm.itm_det.samt = r2((exItm.itm_det.samt || 0) + (det.samt || 0));
               }
             } else {
-              exNt.itms.push({ num: itmNum, itm_det: det });
+              exNt.itms.push({ num: exNt.itms.length + 1, itm_det: det });
             }
           }
         });
         payload.cdnr = Object.keys(byCtin).map(ctin => ({ ctin: ctin, nt: byCtin[ctin] }));
       }
 
-      // 11. Table 9B CDNUR (Credit/Debit Notes Unregistered)
+      // 11. Table 9B CDNUR (Credit/Debit Notes Unregistered) — CDNR jaisa multi-rate merge + date normalize
       if (jsonState.selectedTables.cdnur && jsonState.cdnur.length > 0) {
-        payload.cdnur = jsonState.cdnur.map(r => {
+        const cdnurMap = {};
+        const cdnurList = [];
+        jsonState.cdnur.forEach(r => {
           const rtVal = numOr(r.rt, 0);
-          return {
-            typ: r.typ || "EXPWOP",
-            ntty: r.ntty || "C",
-            nt_num: r.nt_num,
-            nt_dt: r.nt_dt,
-            val: r2(Number(r.txval || 0) + Number(r.iamt || 0)),
-            pos: r.pos || "96",
-            itms: [{ num: Math.round(rtVal * 100) + 1, itm_det: { rt: rtVal, txval: r2(r.txval), iamt: r2(r.iamt || 0), csamt: 0 } }]
-          };
+          const ntNum = cleanGstDocNum(r.nt_num || "CNU001", "CNU001");
+          const nk = `${r.typ || "EXPWOP"}|${r.ntty || "C"}|${ntNum.toUpperCase()}`;
+          const val = r2(Number(r.txval || 0) + Number(r.iamt || 0));
+          const det = { rt: rtVal, txval: r2(r.txval), iamt: r2(r.iamt || 0), csamt: 0 };
+          if (!cdnurMap[nk]) {
+            const ntObj = {
+              typ: r.typ || "EXPWOP",
+              ntty: r.ntty || "C",
+              nt_num: ntNum,
+              nt_dt: toGstPortalDateStr(r.nt_dt, fallbackIdt),
+              val: val,
+              pos: String(r.pos || "96").trim(),
+              itms: [{ num: 1, itm_det: det }]
+            };
+            cdnurMap[nk] = ntObj;
+            cdnurList.push(ntObj);
+          } else {
+            const exNt = cdnurMap[nk];
+            exNt.val = r2(exNt.val + val);
+            const exItm = exNt.itms.find(it => it.itm_det.rt === rtVal);
+            if (exItm) {
+              exItm.itm_det.txval = r2(exItm.itm_det.txval + det.txval);
+              exItm.itm_det.iamt = r2(exItm.itm_det.iamt + det.iamt);
+            } else {
+              exNt.itms.push({ num: exNt.itms.length + 1, itm_det: det });
+            }
+          }
         });
+        payload.cdnur = cdnurList;
       }
 
       // Helper: Group Table 11A (at) / Table 11B (txpd) by (pos, sply_ty) and merge rates into itms[]
@@ -2455,7 +2488,7 @@
       const b2clBody = document.getElementById("jsonB2clTableBody");
       if (b2clBody) {
         b2clBody.innerHTML = jsonState.b2cl.length === 0
-          ? `<tr><td colspan="9" class="text-center py-6 text-slate-400">Koi B2CL (> ₹2.5L Inter-State) invoice nahi hai.</td></tr>`
+          ? `<tr><td colspan="9" class="text-center py-6 text-slate-400">Koi B2CL (> ₹1L Inter-State) invoice nahi hai.</td></tr>`
           : jsonState.b2cl.map((r, i) => `
             <tr class="border-b border-slate-100 hover:bg-slate-50">
               <td class="py-2 px-3 font-bold text-slate-500">${i + 1}</td>
@@ -3162,10 +3195,17 @@
       const rt = parseFloat(document.getElementById("cdnurRateSelect").value || "0");
       const txval = parseFloat(document.getElementById("cdnurTxvalInput").value || "0");
       if (txval <= 0) { showToast("⚠️ Note Taxable Value dalein!"); return; }
+      // POS: export notes me "96" (Other Territory), B2CL me buyer ka state code chahiye
+      const posRaw = ((document.getElementById("cdnurPosInput") && document.getElementById("cdnurPosInput").value) || "").trim();
+      const pos = posRaw ? posRaw.toUpperCase() : (typ === "B2CL" ? "" : "96");
+      if (typ === "B2CL" && (!GST_VALID_STATE_CODES.has(pos) || pos === "96")) {
+        showToast("⚠️ B2CL note ke liye buyer ka state code (01–38) dalein — POS field me!");
+        return;
+      }
       const iamt = typ === "EXPWOP" ? 0 : r2(txval * (rt / 100));
       jsonState.selectedTables.cdnur = true;
       jsonState.isNilReturn = false;
-      jsonState.cdnur.push({ typ, ntty, nt_num, nt_dt, pos: "96", rt, txval: r2(txval), iamt });
+      jsonState.cdnur.push({ typ, ntty, nt_num, nt_dt, pos, rt, txval: r2(txval), iamt });
       document.getElementById("cdnurTxvalInput").value = "";
       renderJsonPage();
       showToast("📝 Table 9B (CDNUR) Note add ho gaya!");

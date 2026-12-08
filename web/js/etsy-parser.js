@@ -65,7 +65,9 @@
     function etsyMoney(s) {
       s = etsyFixText(s).trim();
       if (!s || s === "--" || s === "-") return 0;
-      const neg = /^\(.*\)$/.test(s) || s.indexOf("-") !== -1 || s.indexOf("\u2212") !== -1 || s.indexOf("\u2013") !== -1;
+      // Sign sirf: "(...)" accounting, ya shuru/aakhir me "-", "−" (unicode minus), "–" (en-dash) —
+      // pehle beech ka koi bhi dash ("-") amount negative bana deta tha (e.g. "5-10" jaisa odd value)
+      const neg = /^\(/.test(s) || /^[-\u2212\u2013]/.test(s) || /[-\u2212\u2013]$/.test(s);
       const n = parseFloat(s.replace(/[^0-9.]/g, ""));
       return isNaN(n) ? 0 : (neg ? -n : n);
     }

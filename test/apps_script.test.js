@@ -282,6 +282,54 @@ test("APPS_SCRIPT: saveFeeData merges stale revisions and honors deleted receipt
   assert.deepStrictEqual(savedNos, ["RCP-2", "RCP-3"]);
 });
 
+test("APPS_SCRIPT: saveFeeData merge me profiles ke activeMonthPayments/manualActiveMonths DONO devices ke jodte hain (silent overwrite nahi)", () => {
+  const ctx = createGasContext({});
+  const ss = ctx.SpreadsheetApp.getActiveSpreadsheet();
+
+  // Device A: client C1 ke liye Aug26 ka payment save kiya -> revision 1
+  const r1 = ctx.saveFeeData(ss, {
+    baseRevision: 0,
+    ledger: [{ receiptNo: "RCP-A", clientKey: "C1", client: "ALPHA", amount: 300, date: "05/08/2026", saleMonthTag: "Aug26" }],
+    profiles: {
+      C1: {
+        sixMonthPaid: true, activePaidMon: 1, activeDueMon: 1,
+        activeMonthPayments: { Aug26: { date: "2026-08-05", amount: 300 } },
+        manualActiveMonths: ["Aug26"]
+      }
+    },
+    customFees: {},
+    rates: { apne: 0 }
+  });
+  assert.equal(r1.status, "ok");
+  assert.equal(r1.revision, 1);
+
+  // Device B (stale baseRevision=0, Aug26 ke baare me anjaan): Sep26 ka payment push karta hai
+  const r2 = ctx.saveFeeData(ss, {
+    baseRevision: 0,
+    ledger: [{ receiptNo: "RCP-B", clientKey: "C1", client: "ALPHA", amount: 300, date: "06/09/2026", saleMonthTag: "Sep26" }],
+    profiles: {
+      C1: {
+        sixMonthPaid: true, activePaidMon: 1, activeDueMon: 0,
+        activeMonthPayments: { Sep26: { date: "2026-09-06", amount: 300 } },
+        manualActiveMonths: ["Sep26"]
+      }
+    },
+    customFees: {},
+    rates: { apne: 0 }
+  });
+  assert.equal(r2.status, "ok");
+  assert.equal(r2.merged, true, "stale revision hone par merge hona chahiye");
+
+  // Merge ke baad C1 ke payments me Aug26 (device A) AUR Sep26 (device B) DONO hone chahiye —
+  // pehle incoming device B ka profile wholesale overwrite karta tha aur Aug26 chupchaap mit jata tha.
+  const merged = ctx.readFeeData(ss).profiles["C1"];
+  const pays = merged.activeMonthPayments || {};
+  assert.ok(pays.Aug26 && pays.Aug26.date === "2026-08-05", `Aug26 payment record nahi khona chahiye — mila: ${JSON.stringify(pays)}`);
+  assert.ok(pays.Sep26 && pays.Sep26.date === "2026-09-06", `Sep26 payment record bhi hona chahiye — mila: ${JSON.stringify(pays)}`);
+  const manual = Array.isArray(merged.manualActiveMonths) ? merged.manualActiveMonths.slice().sort() : [];
+  assert.deepStrictEqual(manual, ["Aug26", "Sep26"], "manualActiveMonths union hona chahiye");
+});
+
 test("APPS_SCRIPT: doGet decodes GSTR2B_Status failure flags (2B_FAILED / TCS_FAILED / NOT_GENERATED)", () => {
   const ctx = createGasContext({}, {
     "PAID CLINTS": [

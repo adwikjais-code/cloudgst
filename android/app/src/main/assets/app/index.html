@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#12265C" />
   <title>GST Client &amp; Filing Tracker</title>
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.65" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.3.65" />
-  <script src="vendor/pdf.min.js?v=6.3.65"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.66" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.3.66" />
+  <script src="vendor/pdf.min.js?v=6.3.66"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -1391,7 +1391,7 @@
       <!-- TAB PANEL 6: TABLE 5A - B2C (LARGE) INVOICES (b2cl) -->
       <div id="jsonSecPanel_b2cl" class="hidden p-4 space-y-4 text-xs border-b-4 border-slate-200">
         <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 flex items-center justify-between">
-          <span class="font-bold text-indigo-950">💎 Table 5A: B2C (Large) Invoices — Inter-State Unregistered Invoices &gt; ₹2,50,000</span>
+          <span class="font-bold text-indigo-950">💎 Table 5A: B2C (Large) Invoices — Inter-State Unregistered Invoices &gt; ₹1,00,000 (Aug-2024 se)</span>
           <span class="text-[11px] font-mono text-indigo-700">JSON Key: &quot;b2cl&quot;</span>
         </div>
         <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end">
@@ -1604,6 +1604,10 @@
           <div>
             <label for="cdnurDtInput" class="block font-bold text-slate-600 mb-1">Date (DD-MM-YYYY)</label>
             <input id="cdnurDtInput" type="text" value="31-10-2026" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
+          </div>
+          <div>
+            <label for="cdnurPosInput" class="block font-bold text-slate-600 mb-1">POS (State Code)</label>
+            <input id="cdnurPosInput" type="text" maxlength="2" value="96" placeholder="96 / 08" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" title="Export notes: 96 (Other Territory). B2CL notes: buyer ka state code (01-38)" />
           </div>
           <div>
             <label for="cdnurRateSelect" class="block font-bold text-slate-600 mb-1">Rate (%)</label>
@@ -4824,7 +4828,45 @@ function saveFeeData(ss, data) {
       (cur.ledger || []).forEach(addRow);
 
       Object.keys(cur.profiles || {}).forEach(function(k) { profiles[k] = cur.profiles[k]; });
-      Object.keys(incomingProfiles).forEach(function(k) { profiles[k] = incomingProfiles[k]; });
+      Object.keys(incomingProfiles).forEach(function(k) {
+        var curProf = profiles[k];
+        var inProf = incomingProfiles[k];
+        if (!curProf || typeof curProf !== 'object' || curProf === null) { profiles[k] = inProf; return; }
+        // Field-wise merge: incoming (jo device abhi save kar raha hai) ke scalars jeette hain,
+        // par activeMonthPayments / manualActiveMonths DONO devices ke jodte hain —
+        // warna ek stale push doosre device ke payment records chupchaap mita deta tha
+        // (README ka wada: "merge cleanly without silently overwriting").
+        var mergedProf = {};
+        var key2;
+        for (key2 in curProf) if (Object.prototype.hasOwnProperty.call(curProf, key2)) mergedProf[key2] = curProf[key2];
+        for (key2 in inProf) if (Object.prototype.hasOwnProperty.call(inProf, key2)) {
+          if (key2 === 'activeMonthPayments' || key2 === 'manualActiveMonths') continue;
+          mergedProf[key2] = inProf[key2];
+        }
+        var mergedPays = {};
+        var srcPays = [curProf.activeMonthPayments, inProf.activeMonthPayments];
+        for (var pi = 0; pi &lt; srcPays.length; pi++) {
+          var sp = srcPays[pi];
+          if (sp &amp;&amp; typeof sp === 'object') {
+            for (var mk in sp) if (Object.prototype.hasOwnProperty.call(sp, mk) &amp;&amp; sp[mk]) mergedPays[mk] = sp[mk];
+          }
+        }
+        mergedProf.activeMonthPayments = mergedPays;
+        var mmSet = {};
+        var mmList = [];
+        var srcMm = [curProf.manualActiveMonths, inProf.manualActiveMonths];
+        for (var mi = 0; mi &lt; srcMm.length; mi++) {
+          var sm = srcMm[mi];
+          if (Array.isArray(sm)) {
+            for (var xi = 0; xi &lt; sm.length; xi++) {
+              var mv = String(sm[xi] || '').trim();
+              if (mv &amp;&amp; !mmSet[mv]) { mmSet[mv] = true; mmList.push(mv); }
+            }
+          }
+        }
+        mergedProf.manualActiveMonths = mmList;
+        profiles[k] = mergedProf;
+      });
 
       Object.keys(cur.customFees || {}).forEach(function(k) { customFees[k] = cur.customFees[k]; });
       Object.keys(incomingCustom).forEach(function(k) { customFees[k] = incomingCustom[k]; });
@@ -7109,16 +7151,16 @@ function removeNoticeTrigger() {
   </div>
 
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/jna-pdf.js?v=6.3.65"></script>
-  <script src="js/initial-data.js?v=6.3.65"></script>
-  <script src="js/tracker-and-sync.js?v=6.3.65"></script>
-  <script src="js/etsy-parser.js?v=6.3.65"></script>
-  <script src="js/fee-module.js?v=6.3.65"></script>
-  <script src="js/wa-queue.js?v=6.3.65"></script>
-  <script src="js/json-generator.js?v=6.3.65"></script>
-  <script src="js/master-etsy.js?v=6.3.65"></script>
-  <script src="js/ui-helpers.js?v=6.3.65"></script>
-  <script src="js/gstr2b-parser.js?v=6.3.65"></script>
-  <script src="js/portal-module.js?v=6.3.65"></script>
+  <script src="js/jna-pdf.js?v=6.3.66"></script>
+  <script src="js/initial-data.js?v=6.3.66"></script>
+  <script src="js/tracker-and-sync.js?v=6.3.66"></script>
+  <script src="js/etsy-parser.js?v=6.3.66"></script>
+  <script src="js/fee-module.js?v=6.3.66"></script>
+  <script src="js/wa-queue.js?v=6.3.66"></script>
+  <script src="js/json-generator.js?v=6.3.66"></script>
+  <script src="js/master-etsy.js?v=6.3.66"></script>
+  <script src="js/ui-helpers.js?v=6.3.66"></script>
+  <script src="js/gstr2b-parser.js?v=6.3.66"></script>
+  <script src="js/portal-module.js?v=6.3.66"></script>
 </body>
 </html>

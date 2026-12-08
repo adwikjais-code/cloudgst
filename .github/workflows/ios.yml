@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.65
+  RELEASE_TAG: ios-v6.3.66
 
 jobs:
   build:
@@ -123,12 +123,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.65 — Aadhaar naam: iOS card-crop fix)
+          ## CloudGST iPad / iPhone IPA (v6.3.66 — Bug-check fixes: GSTR-1 notes, fee sync, PT date)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🐞 Bug Fixes (v6.3.66 — bug-check round):
+          - 📝 **GSTR-1 JSON:** multi-rate credit/debit notes ka jhootha duplicate error band; CDNUR notes date-normalize + multi-rate merge; B2CL credit note ke liye POS (state code) field; `itms` serial 1,2,3.
+          - 💰 **Fee sync (multi-device safe):** payment records merge me nahi mit-te; PT Date advance par asli din preserve.
+          - 🧰 11 naye regression tests (kul 226 pass).
 
           ### 🐞 Bug Fixes (v6.3.65 — iOS par naam kyun theek nahi ho raha tha):
           - 🖼️ **Card-crop ka galat rectangle (asli wajah):** iOS par OCR se pehle "card ka rectangle" detect hokar us crop par OCR chalta hai — camera frame me card ke **photo / QR / hologram** ke bhi rectangles milte hain aur code **pehla** rectangle utha leta tha. Photo ka crop uthne par OCR junk deta hai (naam `ARERA FAFERSZ YEGIA`, DOB/gender blank). Ab **sabse bada + card-aspect (1.586) wala** rectangle chuna jata hai, aur chhote crops (area < 15%) reject hote hain. **Android me ye crop step hi nahi hai — isliye wahan bug nahi tha.**
@@ -194,5 +199,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.65 (Aadhaar naam — iOS crop fix)" \
+            --title "CloudGST iPad / iPhone v6.3.66 (Bug-check fixes — notes/fee sync/PT date)" \
             --notes-file notes_ios.md

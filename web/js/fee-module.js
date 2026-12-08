@@ -124,8 +124,6 @@
               if (hasPositiveSale) set.add(tKey);
             }
           });
-        } else if (String(c.client || "").toUpperCase().includes("BUSARA")) {
-          set.add("Jul26"); set.add("Aug26"); set.add("Sep26");
         }
         const prof = clientFeeProfiles[ck];
         if (prof) {
@@ -663,7 +661,9 @@
       const newY = Math.floor(totalM / 12);
       const newM = ((totalM % 12) + 12) % 12;
       const lastDayOfNewMonth = new Date(newY, newM + 1, 0).getDate();
-      const day = newM === 1 ? lastDayOfNewMonth : Math.min(30, lastDayOfNewMonth);
+      // Asli din rakho (30-style PT convention ke hisaab se max 30), Feb me month-end (28/29) —
+      // pehle parsed.d use hi nahi hota tha, isliye "15-Jun" + 6M = "30-Dec" ban jata tha (day drift).
+      const day = Math.min(Math.min(parsed.d || 30, 30), lastDayOfNewMonth);
       return `${String(day).padStart(2, "0")}-${PT_MON_NAMES[newM]}-${newY}`;
     }
 
