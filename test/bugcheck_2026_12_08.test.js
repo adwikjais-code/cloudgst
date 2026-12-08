@@ -178,6 +178,8 @@ test("buildGstPortalJsonObject: multi-rate CDNUR note merge hokar ek entry + do 
   assert.equal(payload.cdnur[0].itms.length, 2, "do alag-alag rates ke liye 2 itms");
   const rates = Array.from(payload.cdnur[0].itms).map(it => it.itm_det.rt).sort((a, b) => a - b);
   assert.deepEqual(rates, [5, 12]);
+  const nums = Array.from(payload.cdnur[0].itms).map(it => it.num);
+  assert.deepEqual(nums, [1, 2], "itms[].num ab sequential 1..n hona chahiye (offline-tool convention)");
   assert.equal(payload.cdnur[0].pos, "08");
 });
 

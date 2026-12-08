@@ -124,8 +124,6 @@
               if (hasPositiveSale) set.add(tKey);
             }
           });
-        } else if (String(c.client || "").toUpperCase().includes("BUSARA")) {
-          set.add("Jul26"); set.add("Aug26"); set.add("Sep26");
         }
         const prof = clientFeeProfiles[ck];
         if (prof) {

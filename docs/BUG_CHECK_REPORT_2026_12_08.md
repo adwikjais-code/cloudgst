@@ -66,15 +66,18 @@ jo batata hai ki `parsed.d` galti se drop hua tha.
 
 ---
 
-## 🟡 Report-only (abhi fix nahi kiye — aapki marzi se)
+## 🟡 Report-only → v6.3.66 me sab fix ho gaye
 
-| # | Kya | Kahan | Risk |
-|---|-----|-------|------|
-| 1 | Hardcoded "BUSARA" client hack: naam me "BUSARA" hone par Jul26/Aug26/Sep26 sale months chupchaap add | `fee-module.js` `getDetectedSaleMonthsForClient` | Kisi bhi "BUSARA" naam wale future client par phantom sale months; data fix karne ke baad hata dein |
-| 2 | `itms[].num` rate-based (`rt*100+1`) — offline tool sequential 1,2,3 deta hai | `json-generator.js` b2b/b2cl/cdnr/cdnur | Portal abhi accept karta hai; kabhi strict validation lag gayi to badalna padega |
-| 3 | CDNUR `pos` default 96 — export notes ke liye theek, par agar portal kabhi EXP notes me specific country POS maange to check karein | `json-generator.js` | Low |
-| 4 | `etsyMoney` me "-" kahin bhi ho to amount negative | `etsy-parser.js` | Low (amount fields me "-" normally sign hi hota hai) |
-| 5 | Bridge `/debug` endpoint `lastDebug` dikhata hai (API_SECRET ke saath protected hai) | `server.js` | Acceptable — secret ke bina band |
+| # | Kya | Status |
+|---|-----|--------|
+| 1 | Hardcoded "BUSARA" client hack (Jul26/Aug26/Sep26 phantom sale months) | ✅ **hataya** |
+| 2 | `itms[].num` rate-based (`rt*100+1`) → offline-tool style sequential `1,2,3` | ✅ **fix** (b2b/b2cl/cdnr/cdnur) |
+| 3 | `etsyMoney` me "-" kahin bhi ho to negative | ✅ **fix** (sign sirf shuru/aakhir/parenthesis) |
+| 4 | CDNUR `pos` default 96 (export notes ke liye correct) | ✅ by-design (B2CL ab POS field se banta hai) |
+| 5 | Bridge `/debug` endpoint API_SECRET-protected | ✅ acceptable (secret ke bina band) |
+| 6 | Month-payment deletion stale push se resurrect (ledger tombstones hain, payments ke nahi) | ⏳ future work — payments union merge se LOSS pehle se hi band hai |
+
+**Version:** ye sab fixes **v6.3.66** (bridge **v1.29.6**) me hain — is round ke baad full re-check + version bump hua.
 
 ## ✅ Jo theek mila (specially check kiya, bug NAHI hai)
 - **B2CL threshold ₹1,00,000** validation me sahi hai (Aug-2024 rule) — sirf UI text "₹2.5 Lakh" purana tha (wo bhi fix kar diya).

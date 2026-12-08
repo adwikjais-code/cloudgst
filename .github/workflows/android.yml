@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.65
+  RELEASE_TAG: android-v6.3.66
 
 jobs:
   build:
@@ -120,13 +120,19 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.65 — Aadhaar naam: iOS crop fix + shared naam rule)
+          ## CloudGST Android APK (v6.3.66 — Bug-check fixes: GSTR-1 notes, fee sync, PT date)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.65.apk** download karein.
+          1. Neeche **CloudGST-v6.3.66.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
+
+          Naya v6.3.66 Update (Bug-check — 5 asli bug fix):
+          - 📝 **GSTR-1 JSON fixes:** multi-rate credit/debit notes (ek hi note, do rates) par jhootha "Note number do baar aaya hai" error band; **CDNUR (unregistered) notes** ab date normalize (31/10/2026 → 31-10-2026) + multi-rate merge ke saath; **B2CL credit note ke liye naya POS (State Code) field** (buyer ka state code — export notes me default 96); `itms` serial numbers ab offline-tool style 1,2,3.
+          - 💰 **Fee sync (multi-device safe):** stale device ka push ab doosre device ke month-payment records (activeMonthPayments/manualActiveMonths) nahi mitata — dono ke records jodte hain. **PT Date advance** par asli din preserve (15-Jun + 6M = 15-Dec, pehle 30-Dec ban jata tha).
+          - 🧹 Hardcoded "BUSARA" sale-months hack hataya; Etsy amount sign fix (beech ka dash ab negative nahi); B2CL UI text "₹2.5 Lakh" → "₹1 Lakh" (Aug-2024 rule).
+          - 🧰 11 naye regression tests (kul 226 pass).
 
           Naya v6.3.63 Update (Aadhaar scan fix — iOS + Android dono me):
           - 🪪 **Aadhaar scan ka naam** ab 4 tarah se dhoondha jata hai (Name label / label ke baad ki lines / DOB line se pehle wali sabse strong English naam line / Hindi naam ke aas-paas wali English line) + OCR typo (`Narne`/`Namo`) bhi chalta hai. Pehle naam kabhi **blank** ya galat line ka aa jata tha.
@@ -168,13 +174,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.65.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_65.zip" app)
-          ls -lh "CloudGST-v6.3.65.apk" "CloudGST_web_v6_3_65.zip"
+          cp CloudGST.apk CloudGST-v6.3.66.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_66.zip" app)
+          ls -lh "CloudGST-v6.3.66.apk" "CloudGST_web_v6_3_66.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.65.apk" "CloudGST.apk" "CloudGST_web_v6_3_65.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.66.apk" "CloudGST.apk" "CloudGST_web_v6_3_66.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.65 (Aadhaar naam — iOS crop fix)" \
+            --title "CloudGST Android v6.3.66 (Bug-check fixes — notes/fee sync/PT date)" \
             --notes-file notes.md

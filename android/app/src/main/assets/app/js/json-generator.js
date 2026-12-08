@@ -1307,7 +1307,6 @@
           else { itemDet.camt = r2(row.camt || 0); itemDet.samt = r2(row.samt || 0); }
 
           const invKey = inum.toUpperCase();
-          const itmNum = Math.round(rtVal * 100) + 1;
           if (!byCtinInv[ctin][invKey]) {
             const invObj = {
               inum: inum,
@@ -1316,7 +1315,7 @@
               pos: posVal,
               rchrg: "N",
               inv_typ: "R",
-              itms: [{ num: itmNum, itm_det: itemDet }]
+              itms: [{ num: 1, itm_det: itemDet }]
             };
             byCtinInv[ctin][invKey] = invObj;
             byCtin[ctin].push(invObj);
@@ -1332,7 +1331,7 @@
                 exItm.itm_det.samt = r2((exItm.itm_det.samt || 0) + (itemDet.samt || 0));
               }
             } else {
-              exInv.itms.push({ num: itmNum, itm_det: itemDet });
+              exInv.itms.push({ num: exInv.itms.length + 1, itm_det: itemDet });
             }
           }
         });
@@ -1487,14 +1486,13 @@
           const rtVal = numOr(r.rt, 0);
           const itemVal = r2(Number(r.txval || 0) + Number(r.iamt || 0));
           const itmDet = { rt: rtVal, txval: r2(r.txval), iamt: r2(r.iamt || 0), csamt: 0 };
-          const itmNum = Math.round(rtVal * 100) + 1;
           const ik = inum.toUpperCase();
           if (!byPosInv[p][ik]) {
             const invObj = {
               inum: inum,
               idt: toGstPortalDateStr(r.idt, fallbackIdt),
               val: itemVal,
-              itms: [{ num: itmNum, itm_det: itmDet }]
+              itms: [{ num: 1, itm_det: itmDet }]
             };
             byPosInv[p][ik] = invObj;
             byPos[p].push(invObj);
@@ -1506,7 +1504,7 @@
               exItm.itm_det.txval = r2(exItm.itm_det.txval + itmDet.txval);
               exItm.itm_det.iamt = r2(exItm.itm_det.iamt + itmDet.iamt);
             } else {
-              exInv.itms.push({ num: itmNum, itm_det: itmDet });
+              exInv.itms.push({ num: exInv.itms.length + 1, itm_det: itmDet });
             }
           }
         });
@@ -1543,7 +1541,6 @@
           else { det.camt = r2(r.camt || 0); det.samt = r2(r.samt || 0); }
           const ntNum = cleanGstDocNum(r.nt_num || "CN001", "CN001");
           const itemVal = r2(Number(r.txval || 0) + Number(r.iamt || 0) + Number(r.camt || 0) + Number(r.samt || 0));
-          const itmNum = Math.round(rtVal * 100) + 1;
           const nk = ntNum.toUpperCase();
           if (!byCtinNt[ctin][nk]) {
             const ntObj = {
@@ -1554,7 +1551,7 @@
               pos: posVal,
               rchrg: "N",
               inv_typ: "R",
-              itms: [{ num: itmNum, itm_det: det }]
+              itms: [{ num: 1, itm_det: det }]
             };
             byCtinNt[ctin][nk] = ntObj;
             byCtin[ctin].push(ntObj);
@@ -1570,7 +1567,7 @@
                 exItm.itm_det.samt = r2((exItm.itm_det.samt || 0) + (det.samt || 0));
               }
             } else {
-              exNt.itms.push({ num: itmNum, itm_det: det });
+              exNt.itms.push({ num: exNt.itms.length + 1, itm_det: det });
             }
           }
         });
@@ -1587,7 +1584,6 @@
           const nk = `${r.typ || "EXPWOP"}|${r.ntty || "C"}|${ntNum.toUpperCase()}`;
           const val = r2(Number(r.txval || 0) + Number(r.iamt || 0));
           const det = { rt: rtVal, txval: r2(r.txval), iamt: r2(r.iamt || 0), csamt: 0 };
-          const itmNum = Math.round(rtVal * 100) + 1;
           if (!cdnurMap[nk]) {
             const ntObj = {
               typ: r.typ || "EXPWOP",
@@ -1596,7 +1592,7 @@
               nt_dt: toGstPortalDateStr(r.nt_dt, fallbackIdt),
               val: val,
               pos: String(r.pos || "96").trim(),
-              itms: [{ num: itmNum, itm_det: det }]
+              itms: [{ num: 1, itm_det: det }]
             };
             cdnurMap[nk] = ntObj;
             cdnurList.push(ntObj);
@@ -1608,7 +1604,7 @@
               exItm.itm_det.txval = r2(exItm.itm_det.txval + det.txval);
               exItm.itm_det.iamt = r2(exItm.itm_det.iamt + det.iamt);
             } else {
-              exNt.itms.push({ num: itmNum, itm_det: det });
+              exNt.itms.push({ num: exNt.itms.length + 1, itm_det: det });
             }
           }
         });
