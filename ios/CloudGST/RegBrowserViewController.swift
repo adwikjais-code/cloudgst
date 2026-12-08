@@ -508,9 +508,14 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     // Multiple OCR passes (original/enhanced/card-crop) — jo zyada signal (PAN/DOB/naam words) de, wahi deliver karo.
+    // Har candidate ka ek usesLanguageCorrection=true twin bhi chalta hai — dictionary reading se chhote Latin
+    // lines (naam/address) sahi padhe jaate hain; best pass hamesha score jitta hua chuna jaata hai.
     // qr bhi diya ho to {qr, bestText} dono deliver karo (page merge karta hai)
     private func runOcrBatch(kind: String, images: [CGImage], qr: String? = nil, side: String? = nil, completion: (() -> Void)? = nil) {
-        let total = images.count
+        var jobs: [(CGImage, Bool)] = images.map { ($0, false) }
+        jobs.append((images[0], true))
+        if images.count > 1 { jobs.append((images[1], true)) }
+        let total = jobs.count
         guard total > 0 else { deliverProcess(kind: kind, qr: qr, text: nil, side: side, completion: completion); return }
         let lock = NSLock()
         var results = [String?](repeating: nil, count: total)
@@ -535,14 +540,14 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             }
             self.deliverProcess(kind: kind, qr: nil, text: best ?? "ERROR", side: side, completion: completion)
         }
-        for (i, img) in images.enumerated() {
-            recognizeText(cgImage: img) { text in
+        for (i, job) in jobs.enumerated() {
+            recognizeText(cgImage: job.0, correction: job.1) { text in
                 lock.lock(); results[i] = text; lock.unlock(); finish()
             }
         }
     }
 
-    private func recognizeText(cgImage: CGImage, completion: @escaping (String) -> Void) {
+    private func recognizeText(cgImage: CGImage, correction: Bool = false, completion: @escaping (String) -> Void) {
         let completionHandler: VNRequestCompletionHandler = { request, error in
             var text = "ERROR"
             if error == nil {
@@ -556,7 +561,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         }
         let request = VNRecognizeTextRequest(completionHandler: completionHandler)
         request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false   // ID-card text (naam/PAN/dates) dictionary-correction se garble hota hai
+        request.usesLanguageCorrection = correction   // false = raw tokens (naam/PAN safe); true = dictionary read (de-jumbled English lines)
         // Hindi + English; lekin sirf wahi languages jo is iOS version par supported hain (unsupported hone par poora OCR ERROR ho sakta tha)
         var langs = ["en-US", "hi-IN"]
         if #available(iOS 15.0, *), let supported = try? request.supportedRecognitionLanguages() {
