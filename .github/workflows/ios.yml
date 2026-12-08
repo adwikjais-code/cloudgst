@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.63
+  RELEASE_TAG: ios-v6.3.64
 
 jobs:
   build:
@@ -123,12 +123,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.63 — Aadhaar Naam/Address Fix)
+          ## CloudGST iPad / iPhone IPA (v6.3.64 — Aadhaar Naam gibberish FIX)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🐞 Bug Fixes (v6.3.64 — Aadhaar scan: naam gibberish aa raha tha):
+          - 🪪 **Naam `ARERA` / `FAFERSZ YEGIA` / `SNFEAUR` jaisa aa raha tha:** OCR ke 5 passes me se galat pass chun liya jata tha. Hindi lines jab Latin gibberish me padhi jati hain to us pass me "latin words" zyada hote hain aur wahi jeet jata tha (usme DOB/gender kuch nahi hota). Ab Aadhaar me **Devanagari +12, DOB/gender/address markers +5 each**, aur latin-word score **22 par cap** — sahi pass hi jeetta hai.
+          - 🪪 **Naam ab card ke printed layout se:** Hindi naam (जैसे `अद्विक जायसवाल`) ke **turant baad** wali English line hi naam banti hai (`Adwik Jaiswal`). Pehle "sabse lambi Latin line" chuni jati thi — wahi OCR gibberish jeet jati thi.
+          - 🔳 **Secure QR ab poora decode hota hai (ground truth):** Aadhaar ke QR me naam/DOB/gender/address/state/district/PIN sab hota hai. Purane iPad (iOS 15–16.3) par `DecompressionStream` nahi hota tha isliye QR chup-chaap fail ho jata tha — ab **app ke andar apna gzip/deflate decoder** hai, isliye QR har iPad par kaam karta hai. QR ka data OCR se upar hai: jo bhi OCR galat padhe, QR theek kar deta hai.
+          - ✅ Is round ke 8 naye tests (`test/aadhaar_qr_ocr_v6364_fixes.test.js`) — gzip/zlib/raw-deflate QR, QR se poora naam/address, aur user ke asli card ka text.
 
           ### 🐞 Bug Fixes (v6.3.63 — Aadhaar scan ka naam/address):
           - 🪪 **Naam galat/khali aata tha (iPad):** naam ab 4 tarah se dhoondha jata hai — (1) `Name:` / `नाम / Name` label wali line (OCR typo `Narne`/`Namo` bhi), (2) label alag line ho to agle 3 lines, (3) **DOB line se pehle** wali sabse strong English naam line (Aadhaar pe naam DOB ke upar hota hai — isliye `S/O …`, address, footer kabhi naam nahi bante), (4) Hindi naam ke aas-paas wali English line. Pehle sirf rule (4) tha, isliye English-only card / label+naam ek hi line me hone par naam **blank** aa jata tha.
@@ -182,5 +188,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.63 (Aadhaar Naam/Address Fix)" \
+            --title "CloudGST iPad / iPhone v6.3.64 (Aadhaar Naam gibberish FIX)" \
             --notes-file notes_ios.md

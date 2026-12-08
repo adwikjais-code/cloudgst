@@ -720,6 +720,9 @@ public class RegBrowserActivity extends Activity {
         java.util.regex.Matcher wm = java.util.regex.Pattern.compile("[A-Za-z]{3,}").matcher(t);
         int w = 0;
         while (wm.find() && w < 35) w++;
+        if (w > 22) w = 22;   // sirf "bahut latin words" wala pass jeetne se rokta hai (gibberish OCR)
+        // Asli Aadhaar signals — inhe zyada weight (naam/DOB/gender wala sahi pass jeete)
+        if (java.util.regex.Pattern.compile("(?i)(DOB|MALE|FEMALE|GOVERNMENT|UIDAI|AADHAAR|ADDRESS|पता|जन्म|पुरुष|महिला)").matcher(t).find()) score += 12;
         return score + w;
     }
 

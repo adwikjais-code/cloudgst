@@ -642,16 +642,20 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             score += min(re.numberOfMatches(in: t, range: range) * 3, 9)
         }
         if let re = try? NSRegularExpression(pattern: "[A-Za-z]{3,}") {
-            score += min(re.numberOfMatches(in: t, range: range), 35)
+            let latinWords = min(re.numberOfMatches(in: t, range: range), 35)
+            // Aadhaar par Hindi lines kabhi Latin gibberish me padhi jati hain — us pass me "latin words"
+            // zyada hote hain aur wo jeet jata tha (naam ARERA / FAFERSZ YEGIA jaisa aa jata tha).
+            // Isliye Aadhaar me latin-word score cap chhota hai; asli signal Devanagari + DOB/gender hai.
+            score += kind == "pan" ? latinWords : min(latinWords, 22)
         }
         if kind == "pan" { return score }    // PAN scoring pehle jaisi — neeche ke Aadhaar signals sirf Aadhaar ke liye
         // Aadhaar signals: 12-digit number (XXXX XXXX XXXX), Devanagari text, front/back keywords
         if let re = try? NSRegularExpression(pattern: "(?<!\\d)\\d{4}\\s?\\d{4}\\s?\\d{4}(?!\\d)"),
            re.firstMatch(in: t, range: range) != nil { score += 10 }
         if let re = try? NSRegularExpression(pattern: "[\\u0900-\\u097F]"),
-           re.firstMatch(in: t, range: range) != nil { score += 3 }
-        if let re = try? NSRegularExpression(pattern: "(?i)\\b(DOB|MALE|FEMALE|ADDRESS|UIDAI|AADHAAR|GOVERNMENT\\s+OF\\s+INDIA)\\b") {
-            score += min(re.numberOfMatches(in: t, range: range) * 2, 8)
+           re.firstMatch(in: t, range: range) != nil { score += 12 }     // Devanagari = asli Hindi text (gibberish-Latin pass se jeetna)
+        if let re = try? NSRegularExpression(pattern: "(?i)\\b(DOB|MALE|FEMALE|ADDRESS|UIDAI|AADHAAR|GOVERNMENT\\s+OF\\s+INDIA|पता|जन्म|पुरुष|महिला)\\b") {
+            score += min(re.numberOfMatches(in: t, range: range) * 5, 20)
         }
         return score
     }
