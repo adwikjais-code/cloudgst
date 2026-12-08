@@ -12,8 +12,8 @@ android {
         applicationId 'com.cloudgst.app'
         minSdk 24
         targetSdk 34
-        versionCode 144
-        versionName '6.3.56'
+        versionCode 145
+        versionName '6.3.57'
     }
 
     signingConfigs {

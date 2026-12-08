@@ -846,7 +846,11 @@
         '.__cgRSGroup{font-size:11px;font-weight:800;color:#1e293b;margin:6px 2px 4px;display:flex;align-items:center;gap:6px;}' +
         '.__cgRSClear{background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;font-size:10.5px;padding:3px 8px;cursor:pointer;font-weight:800;margin-left:auto;}' +
         '#__cgRSFab{display:none;align-items:center;justify-content:center;width:46px;height:46px;border-radius:23px;border:none;background:#12265C;color:#fff;font-size:22px;cursor:pointer;box-shadow:0 6px 18px rgba(18,38,92,.45);}' +
-        '.__cgRSLinkBtn{background:none;border:none;color:#475569;font-size:9.5px;text-decoration:underline;cursor:pointer;padding:2px 2px;font-weight:600;}' +
+        '.__cgRSMenuWrap{position:relative;}' +
+        '.__cgRSChoiceMenu{display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:10;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 10px 28px rgba(2,6,23,.28);padding:6px;flex-direction:column;gap:4px;}' +
+        '.__cgRSChoiceMenu.open{display:flex;}' +
+        '.__cgRSChoiceItem{border:none;background:#f8fafc;border-radius:8px;padding:9px 10px;font-size:11.5px;font-weight:800;text-align:left;cursor:pointer;color:#0f172a;}' +
+        '.__cgRSChoiceItem:active{background:#e2e8f0;}' +
         '.__cgRSSideBtn{flex:1 1 auto;border:1.5px solid #7c3aed;color:#4c1d95;background:#f5f3ff;border-radius:10px;padding:6px 4px;font-size:11px;font-weight:800;cursor:pointer;line-height:1.3;}' +
       '</style>' +
       '<button id="__cgRSFab" title="PAN / Aadhaar Scan">🪪</button>' +
@@ -858,15 +862,20 @@
             '<button type="button" class="__cgRSIconBtn" id="__cgRSClose" title="Hide">✕</button>' +
           '</div>' +
           '<div class="__cgRSScanRow">' +
-            '<button type="button" id="__cgRSPanBtn" class="__cgRSScanBtn">📷 PAN Scan</button>' +
+            '<div class="__cgRSMenuWrap" style="flex:1 1 auto;">' +
+              '<button type="button" id="__cgRSPanBtn" class="__cgRSScanBtn" style="width:100%;">📷 PAN Scan</button>' +
+              '<div class="__cgRSChoiceMenu" id="__cgRSPanMenu">' +
+                '<button type="button" class="__cgRSChoiceItem" data-act="camera">📷 Camera se scan</button>' +
+                '<button type="button" class="__cgRSChoiceItem" data-act="gallery">📁 Gallery/photos se chunein</button>' +
+              '</div>' +
+            '</div>' +
           '</div>' +
-          '<div style="display:flex;gap:6px;margin:-2px 2px 2px;">' +
-            '<button type="button" id="__cgRSPanGal" class="__cgRSLinkBtn">📁 PAN — gallery/photos</button>' +
-          '</div>' +
-          '<button type="button" id="__cgRSAadDualBtn" class="__cgRSSideBtn" style="display:block;width:calc(100% - 4px);margin:0 2px 2px;background:#6d28d9;border-color:#6d28d9;color:#fff;font-size:11.5px;padding:8px 4px;">📷 Aadhaar — Dono sides ek saath<span style="display:block;font-size:9px;font-weight:600;color:#e9d5ff;">back to back: FRONT, phir BACK photos — fields auto-merge</span></button>' +
-
-          '<div style="display:flex;gap:6px;margin:0 2px 4px;">' +
-            '<button type="button" id="__cgRSAadDualGal" class="__cgRSLinkBtn" style="font-weight:800;color:#6d28d9;">📁 Dono — 2 photos select karo</button>' +
+          '<div class="__cgRSMenuWrap" style="margin:0 2px 4px;">' +
+            '<button type="button" id="__cgRSAadDualBtn" class="__cgRSSideBtn" style="display:block;width:100%;margin:0;background:#6d28d9;border-color:#6d28d9;color:#fff;font-size:11.5px;padding:8px 4px;">📷 Aadhaar — Dono sides ek saath<span style="display:block;font-size:9px;font-weight:600;color:#e9d5ff;">back to back: FRONT, phir BACK photos — fields auto-merge</span></button>' +
+            '<div class="__cgRSChoiceMenu" id="__cgRSAadDualMenu">' +
+              '<button type="button" class="__cgRSChoiceItem" data-act="camera">📷 Camera — FRONT phir BACK (2 shots)</button>' +
+              '<button type="button" class="__cgRSChoiceItem" data-act="gallery">📁 Gallery se 2 photos chunein</button>' +
+            '</div>' +
           '</div>' +
           '<input type="file" accept="image/*" id="__cgRSPanFile" style="display:none" />' +
           '<input type="file" accept="image/*" id="__cgRSAadDualFile" multiple style="display:none" />' +
@@ -920,11 +929,37 @@
       }
       setStatus('Camera band ho gaya — dobara 📷 dabayein.');
     };
-    host.querySelector('#__cgRSPanBtn').addEventListener('click', function () { openScan('pan'); });
-    host.querySelector('#__cgRSPanGal').addEventListener('click', function () { host.querySelector('#__cgRSPanFile').click(); });
+    function hasNativeCam() { return !!(window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function'); }
+    function closeChoiceMenus() {
+      var open = host.querySelectorAll('.__cgRSChoiceMenu.open');
+      for (var i = 0; i < open.length; i++) open[i].classList.remove('open');
+    }
+    function toggleChoiceMenu(id) {
+      var menu = host.querySelector('#' + id);
+      if (!menu) return;
+      var willOpen = !menu.classList.contains('open');
+      closeChoiceMenus();
+      if (willOpen) menu.classList.add('open');
+    }
+    function pickFrom(sel) { var input = host.querySelector(sel); if (input) input.click(); }
+    host.querySelector('#__cgRSPanBtn').addEventListener('click', function () {
+      if (!hasNativeCam()) { openScan('pan'); return; }   // web/browser: seedha gallery/photos picker
+      toggleChoiceMenu('__cgRSPanMenu');
+    });
+    host.querySelector('#__cgRSPanMenu [data-act="camera"]').addEventListener('click', function () { closeChoiceMenus(); openScan('pan'); });
+    host.querySelector('#__cgRSPanMenu [data-act="gallery"]').addEventListener('click', function () { closeChoiceMenus(); pickFrom('#__cgRSPanFile'); });
+    host.querySelector('#__cgRSAadDualMenu [data-act="camera"]').addEventListener('click', function () { closeChoiceMenus(); startDualCameraScan(); });
+    host.querySelector('#__cgRSAadDualMenu [data-act="gallery"]').addEventListener('click', function () { closeChoiceMenus(); pickFrom('#__cgRSAadDualFile'); });
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      var inside = t && t.closest && (t.closest('.__cgRSChoiceMenu') || t.closest('#__cgRSPanBtn') || t.closest('#__cgRSAadDualBtn'));
+      if (!inside) closeChoiceMenus();
+    }, true);
     host.querySelector('#__cgRSPanFile').addEventListener('change', function (ev) { handleFile(ev, 'pan'); });
-    host.querySelector('#__cgRSAadDualBtn').addEventListener('click', function () { startDualCameraScan(); });
-    host.querySelector('#__cgRSAadDualGal').addEventListener('click', function () { host.querySelector('#__cgRSAadDualFile').click(); });
+    host.querySelector('#__cgRSAadDualBtn').addEventListener('click', function () {
+      if (!hasNativeCam()) { startDualCameraScan(); return; }   // web: seedha 2-photo picker
+      toggleChoiceMenu('__cgRSAadDualMenu');
+    });
     host.querySelector('#__cgRSAadDualFile').addEventListener('change', function (ev) { handleDualFiles(ev); });
 
     renderFields();
