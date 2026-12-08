@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.67
+  RELEASE_TAG: android-v6.3.68
 
 jobs:
   build:
@@ -120,13 +120,18 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.67 — 🪪 PAN/Aadhaar Saved Records)
+          ## CloudGST Android APK (v6.3.68 — 🪪 Aadhaar front/back overwrite fix)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.67.apk** download karein.
+          1. Neeche **CloudGST-v6.3.68.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
+
+          Naya v6.3.68 Update (🪪 Aadhaar dual-scan fix):
+          - 🔧 **FRONT+BACK ek saath select karne par "front par back overwrite" fix:** do photos ka slot ab content ke **strong/weak markers + score** se decide hota hai — gallery picker ka order nahi. Letter-ka-front (footer me `uidai.gov.in`/`1947`) ab 'back' nahi banta; garbled photos me bhi sabse "front-like" photo front slot leti hai.
+          - 🛡️ **Overwrite guard:** galat assignment par bhi confidently-BACK text se naam/DOB/gender fields NAHI bharte (aur front text se address nahi). QR data (truth) par ye gate nahi lagta.
+          - 🧰 13 naye regression tests (kul 259 pass).
 
           Naya v6.3.67 Update (🪪 PAN/Aadhaar Saved Records):
           - 📁 **Saved Records:** 🪪 PAN/Aadhaar Scan box ka poora data ab PAN-cardholder **NAAM ke saath save** ho sakta hai (💾 Save). Saved record par tap se **pura data wapas** aa jata hai; **🆕 New Form** se nayi entry; record row ka 🗑️ (do-tap confirm) se delete; 🗑️ Clear Data sirf current data mitata hai (saved records safe).
@@ -179,13 +184,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.67.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_67.zip" app)
-          ls -lh "CloudGST-v6.3.67.apk" "CloudGST_web_v6_3_67.zip"
+          cp CloudGST.apk CloudGST-v6.3.68.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_68.zip" app)
+          ls -lh "CloudGST-v6.3.68.apk" "CloudGST_web_v6_3_68.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.67.apk" "CloudGST.apk" "CloudGST_web_v6_3_67.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.68.apk" "CloudGST.apk" "CloudGST_web_v6_3_68.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.67 (Saved Records — PAN/Aadhaar panel)" \
+            --title "CloudGST Android v6.3.68 (Aadhaar front/back overwrite fix)" \
             --notes-file notes.md

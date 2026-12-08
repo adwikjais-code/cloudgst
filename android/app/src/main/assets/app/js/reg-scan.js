@@ -738,31 +738,46 @@
   }
 
   // Ek image front hai ya back — text/QR content se detect (multi-photo dual scan ke liye)
-  function classifyAadhaarSide(text, qr) {
+  // Side scoring (v6.3.68): label ke saath scores bhi — ambiguity me score-delta
+  // se decide hota hai (order nahi). STRONG markers sirf ek side par hote hain;
+  // WEAK markers (uidai.gov.in/1947/citiz) letter ke DONO sides/footer par milte
+  // hain — isliye unka wazan kam (warna letter-ka-front bhi 'back' ban jata tha).
+  function scoreAadhaarSide(text, qr) {
     var t = String(text || '');
-    if (qr && (parseAadhaarQrXml(qr) || looksLikeSecureQr(qr))) return 'both';   // Aadhaar QR (plain ya secure) — dono slots me kaam aata hai
+    if (qr && (parseAadhaarQrXml(qr) || looksLikeSecureQr(qr))) return { label: 'both', frontScore: 99, backScore: 99 };
     var backScore = 0, frontScore = 0;
-    if (/\u092a\u0924\u093e/.test(t)) backScore += 2;                                   // पता
-    if (/address/i.test(t)) backScore += 2;
-    if (/uidai\.gov\.in/i.test(t)) backScore += 3;
-    if (/\b1947\b/.test(t)) backScore += 2;
+    // STRONG back markers (sirf back side)
+    if (/\u092a\u0924\u093e/.test(t)) backScore += 3;                                   // पता
+    if (/address/i.test(t)) backScore += 3;
     if (/print\s*date/i.test(t)) backScore += 2;
-    if (/\u092a\u094d\u0930\u093f\u0902\u091f/.test(t)) backScore += 2;                // प्रिंट
+    if (/\u092a\u094d\u0930\u093f\u0902\u091f/.test(t)) backScore += 2;                 // प्रिंट
+    // WEAK back markers (letter footer — front par bhi milte hain)
+    if (/uidai\.gov\.in/i.test(t)) backScore += 1;
+    if (/\b1947\b/.test(t)) backScore += 1;
     if (/citiz/i.test(t)) backScore += 1;
-    if (/dob/i.test(t)) frontScore += 2;
+    // STRONG front markers (naam/DOB/gender/father)
     if (/\u091c\u0928\u094d\u092e/.test(t)) frontScore += 3;                            // जन्म
+    if (/\u0928\u093e\u092e/.test(t)) frontScore += 2;                                  // नाम
+    if (/father|\u092a\u093f\u0924\u093e/.test(t)) frontScore += 2;                     // पिता / Father's Name
     if (/\b(male|female|transgender)\b/i.test(t)) frontScore += 2;
     if (/\u092a\u0941\u0930\u0941\u0937|\u092e\u0939\u093f\u0932\u093e/.test(t)) frontScore += 2;  // पुरुष/महिला
+    if (/year\s*of\s*birth|\byob\b/i.test(t)) frontScore += 2;
+    // WEAK front markers
+    if (/dob/i.test(t)) frontScore += 1;
     if (/issue/i.test(t)) frontScore += 1;
-    if (/identification\s+authority/i.test(t) && !/address/i.test(t)) frontScore += 0;    // header dono taraf hai, ignore
-    if (backScore === 0 && frontScore === 0) return null;
-    return backScore >= frontScore ? 'back' : 'front';
+    if (backScore === 0 && frontScore === 0) return { label: null, frontScore: 0, backScore: 0 };
+    return { label: backScore >= frontScore ? 'back' : 'front', frontScore: frontScore, backScore: backScore };
+  }
+
+  function classifyAadhaarSide(text, qr) {
+    return scoreAadhaarSide(text, qr).label;
   }
 
   // Dual scan: 2 images kaunsi front, kaunsi back — content-based; warna selection order; 'both' jitna ho sake cover karta hai
   function assignDualSides(items) {
     var n = items.length;
-    var cls = items.map(function (it) { return classifyAadhaarSide(it.text, it.qr); });
+    var scores = items.map(function (it) { return scoreAadhaarSide(it.text, it.qr); });
+    var cls = scores.map(function (s) { return s.label; });
     var frontIdx = -1, backIdx = -1, i;
     // Dono images ka content saaf alag-alag (ek front, ek back) nikle to content jeete — user ne pehle back kheencha ho to bhi sahi slot
     if (n === 2 && ((cls[0] === 'front' && cls[1] === 'back') || (cls[0] === 'back' && cls[1] === 'front'))) {
@@ -774,13 +789,32 @@
       if (h === 'front' && frontIdx < 0) frontIdx = i;
       else if (h === 'back' && backIdx < 0) backIdx = i;
     }
-    for (i = 0; i < n; i++) { if (cls[i] === 'front' && frontIdx < 0 && i !== backIdx) frontIdx = i; }
-    for (i = 0; i < n; i++) { if (cls[i] === 'back' && backIdx < 0 && i !== frontIdx) backIdx = i; }
+    // Label tab use ho jab label UNIQUE ho (2 image dono 'back' hue to "pehla back"
+    // uthana galat hai — usse aage score-delta decide karta hai).
+    for (i = 0; i < n; i++) {
+      if (cls[i] === 'front' && frontIdx < 0 && i !== backIdx && cls.indexOf('front') === cls.lastIndexOf('front')) frontIdx = i;
+    }
+    for (i = 0; i < n; i++) {
+      if (cls[i] === 'back' && backIdx < 0 && i !== frontIdx && cls.indexOf('back') === cls.lastIndexOf('back')) backIdx = i;
+    }
     for (i = 0; i < n; i++) {                                                   // QR XML = sab kuch wala image sabse pehle khali slot leta hai
       if (cls[i] === 'both') {
         if (frontIdx < 0 && i !== backIdx) frontIdx = i;
         else if (backIdx < 0 && i !== frontIdx) backIdx = i;
       }
+    }
+    // Ambiguity (dono same label / dono null / labels dono missing): score-delta se
+    // decide — sabse "front-like" (max frontScore-backScore) → front slot, sabse
+    // "back-like" → back slot. Gallery picker order ≠ card side — isliye order
+    // sirf tie-break hai (v6.3.68 fix: front par back overwrite).
+    if (frontIdx < 0 || backIdx < 0) {
+      var free = [];
+      for (i = 0; i < n; i++) if (i !== frontIdx && i !== backIdx) free.push(i);
+      free.sort(function (a, b) {
+        return (scores[b].frontScore - scores[b].backScore) - (scores[a].frontScore - scores[a].backScore);
+      }); // sabse front-like pehle; delta tie = stable order
+      if (frontIdx < 0 && free.length) { frontIdx = free.shift(); }
+      if (backIdx < 0 && free.length) { backIdx = free.pop(); }                // sabse back-like (list ka end)
     }
     for (i = 0; i < n; i++) {                                                   // jo bhi khali slot bacha, order se bharo
       if (i !== frontIdx && i !== backIdx) {
@@ -1683,6 +1717,14 @@
     var keys = side === 'front' ? AADHAAR_FRONT_KEYS : AADHAAR_BACK_KEYS;
     var qrXml = qr ? parseAadhaarQrXml(qr) : null;
     var textParsed = (text && text !== 'ERROR') ? (side === 'back' ? parseAadhaarBackText(text) : parseAadhaarText(text)) : null;
+    // Overwrite guard (v6.3.68): galat slot assignment par bhi BACK text se FRONT
+    // fields (naam/DOB/gender) kabhi na bharo — aur FRONT text se BACK address nahi.
+    // Confident classification (margin >= 3) hi gate lagata hai; QR (truth) par gate nahi.
+    if (textParsed && !qrXml) {
+      var sc = scoreAadhaarSide(text, null);
+      if (side === 'front' && sc.label === 'back' && (sc.backScore - sc.frontScore) >= 3) textParsed = null;
+      if (side === 'back' && sc.label === 'front' && (sc.frontScore - sc.backScore) >= 3) textParsed = null;
+    }
     var got = [];
     keys.forEach(function (k) {
       var v = sideGroupValue(side, textParsed, qrXml, k);
@@ -1909,6 +1951,7 @@
     cleanAadhaarAddress: cleanAadhaarAddress,
     applySideValues: applySideValues,
     parseAadhaarBackText: parseAadhaarBackText,
+    scoreAadhaarSide: scoreAadhaarSide,
     classifyAadhaarSide: classifyAadhaarSide,
     assignDualSides: assignDualSides,
     emptyScanData: emptyScanData,
