@@ -333,6 +333,111 @@
     };
   }
 
+  // ---------- Aadhaar NAAM line pick ----------
+  // iOS Vision ka output har card/photo pe alag hota hai: kabhi "नाम / Name" label alag line me,
+  // kabhi Hindi naam + English naam alag-alag lines, kabhi dono ek hi line me, kabhi English-only.
+  // Pehle sirf "Devanagari line ke agle 2 Latin lines" wala rule tha — usme naam blank/galat aa jata tha.
+  var AADHAAR_NAME_LABEL_RE = /^(?:नाम|na[rmn][nm]?[eo])\s*(?:\/\s*(?:नाम|na[rmn][nm]?[eo]))?\s*[:\-–.|]?\s*/i;
+  var AADHAAR_NAME_JUNK_LONG_RE = /(GOVERNMENT|GOVT|UIDAI|UNIQUE|IDENTIFICATION|AUTHORITY|AADHAAR|ENROL|DOWNLOAD|ADHIKAR|ADDRESS|TRANSGENDER|SIGNATURE|S\/O|D\/O|W\/O|C\/O)/i;
+  var AADHAAR_NAME_JUNK_WORD_RE = /\b(INDIA|DOB|YOB|MALE|FEMALE|VID|HELP|VALID|SECURE|QR|GENERATED|ISSUE|MERA|PRINT|DATE|NAME|BIRTH|BHARAT|TEL|MOB|EMAIL|CARE|GRIEVANCE|TOTAL|PLEASE|PROOF|IDENTITY|CITIZEN)\b/i;
+
+  // Line se sirf Latin naam-tokens nikalo — Hindi label/naam hata do ("नाम / Name अविनाश" -> [])
+  function latinNameTokens(l) {
+    var s = normSpaces(l).replace(AADHAAR_NAME_LABEL_RE, '');
+    s = s.replace(/[\/|]\s*(?:नाम|na[rm]e|पता|address)\b/gi, ' ');
+    var toks = s.replace(/[\u0900-\u097F]+/g, ' ').split(/\s+/).filter(Boolean);
+    return toks.filter(function (t) { return /^[A-Za-z][A-Za-z.'&()-]{0,24}$/.test(t); });
+  }
+  // Valid naam candidate (uppercase) ya '' — labels/junk/sentence lines reject
+  function aadhaarNameCandidate(l) {
+    // S/O, C/O, W/O, D/O, FATHER... wali line kabhi cardholder ka naam nahi hoti
+    if (/(?:^|[\s(])(?:S|C|W|D)\s*\/\s*[OW]\b|\bFATHER\b|\bMOTHER\b|\bSPOUSE\b|\bHUSBAND\b/i.test(normSpaces(l))) return '';
+    var toks = latinNameTokens(l);
+    if (!toks.length) return '';
+    var up = toks.join(' ').toUpperCase();
+    if (!/^[A-Z][A-Z .'&()-]{1,58}$/.test(up)) return '';
+    if (AADHAAR_NAME_JUNK_LONG_RE.test(up) || AADHAAR_NAME_JUNK_WORD_RE.test(up)) return '';
+    if (up.replace(/[^A-Z]/g, '').length < 3) return '';
+    if (toks.length > 5) return '';                       // 5 se zyada shabd = address/sentence line
+    return up;
+  }
+  // "Name" / "नाम / Name" type label line (naam khud is line me nahi)
+  function isAadhaarNameMarker(l) {
+    var s = normSpaces(l);
+    if (!s || !/(?:नाम|na[rmn][nm]?[eo])/i.test(s)) return false;
+    var rest = s.replace(/[\u0900-\u097F]+/g, ' ').replace(/na[rmn][nm]?[eo]/gi, ' ').replace(/[\/|:\-–.,]+/g, ' ').trim();
+    return rest === '';
+  }
+  function pickAadhaarName(lines) {
+    var i, j, k;
+    // 0) Explicit "Name"/"नाम" marker (OCR typo Narne/Namo bhi) — usi line ka remainder, warna agle 3 lines
+    for (i = 0; i < lines.length; i++) {
+      if (!/(?:नाम|na[rmn][nm]?[eo])/i.test(lines[i])) continue;
+      var same = aadhaarNameCandidate(lines[i]);
+      if (same) return same;                              // "Name: Avinash Kumar"
+      if (!isAadhaarNameMarker(lines[i])) continue;
+      for (j = i + 1; j < Math.min(lines.length, i + 4); j++) {
+        var cm = aadhaarNameCandidate(lines[j]);
+        if (cm) return cm;
+      }
+    }
+    // 1) DOB/date line se PEHLE wali sabse strong Latin naam line (Aadhaar pe naam DOB ke upar hota hai,
+    //    isse S/O / address / footer lines kabhi naam nahi bante)
+    var dobIdx = idxOfFirstLine(lines, function (l) {
+      return /DOB|\u091c\u0928\u094d\u092e|\bYOB\b|Year\s*of\s*Birth/i.test(l) || /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(l);
+    });
+    var limit = dobIdx > 0 ? dobIdx : lines.length;
+    var bestAll = '', bestAllLetters = 0;
+    for (k = 0; k < limit; k++) {
+      var ck = aadhaarNameCandidate(lines[k]);
+      if (!ck) continue;
+      var la = ck.replace(/[^A-Z]/g, '').length;
+      if (la > bestAllLetters) { bestAllLetters = la; bestAll = ck; }
+    }
+    if (bestAll) return bestAll;
+    // 2) Devanagari naam line ke aas-paas wali Latin line — window me sabse zyada letters wali
+    //    (jab card pe DOB line hi nahi mili)
+    for (i = 0; i < lines.length; i++) {
+      if (!/[\u0900-\u097F]/.test(lines[i])) continue;
+      var best = '', bestLetters = 0;
+      for (j = i + 1; j < Math.min(lines.length, i + 4); j++) {
+        var cj = aadhaarNameCandidate(lines[j]);
+        if (!cj) continue;
+        var lc = cj.replace(/[^A-Z]/g, '').length;
+        if (lc > bestLetters) { bestLetters = lc; best = cj; }
+      }
+      if (best) return best;
+    }
+    // 3) Kuch bhi na mile to poori text me pehla valid naam line
+    for (k = 0; k < lines.length; k++) {
+      var cl = aadhaarNameCandidate(lines[k]);
+      if (cl) return cl;
+    }
+    return '';
+  }
+
+  // Address cleanup: "/ Address:" junk prefix hatao, English block ho to Hindi duplicate drop (GST form English), repeat parts dedupe
+  function cleanAadhaarAddress(a) {
+    var s = normSpaces(a);
+    s = s.replace(/^(?:[\u0900-\u097F]+\s*)?[\/|]?\s*(?:address|पता)\s*[:\-–.]?\s*,?\s*/i, '');
+    s = s.replace(/^[\/|,\-–\s]+/, '');
+    var parts = s.split(/\s*,\s*/).map(normSpaces).filter(Boolean);
+    // Har part se Latin hissa nikalo — Vision kabhi Hindi line aur English shuru ek hi comma-part me jod deta hai
+    var latinParts = parts.map(function (p) {
+      if (!/[\u0900-\u097F]/.test(p)) return p;
+      var lat = p.replace(/[\u0900-\u097F]+/g, ' ').replace(/\s+/g, ' ').trim();
+      lat = lat.replace(/^[\s\-\u2013,|]+/, '').replace(/^\d{6}\s+(?=[A-Za-z])/, '');   // gale hue PIN/dash ko aage se hatao
+      return /[A-Za-z]{2,}/.test(lat) ? lat : '';
+    }).filter(Boolean);
+    if (latinParts.length >= 2 && latinParts.join(' ').replace(/[^A-Za-z]/g, '').length >= 8) parts = latinParts;
+    var seen = {}, uniq = [];
+    parts.forEach(function (p) {
+      var key = p.toLowerCase();
+      if (!seen[key]) { seen[key] = 1; uniq.push(p); }
+    });
+    return uniq.join(', ').replace(/\s+/g, ' ').replace(/,\s*$/, '').trim();
+  }
+
   function parseAadhaarText(raw) {
     var text = String(raw || '').replace(/ /g, ' ');
     var out = {
@@ -360,8 +465,8 @@
       if (ym) out.dob = '01/01/' + ym[1];
     }
 
-    var gm = text.match(/\b(MALE|FEMALE|TRANSGENDER|पुरुष|महिला)\b/i);
-    if (gm) out.gender = normGender(gm[1]);
+    var gm = text.match(/(?:\b(MALE|FEMALE|TRANSGENDER)\b|(पुरुष|महिला))/i);
+    if (gm) out.gender = normGender(gm[1] || gm[2]);
 
     var pins = text.match(/\b[1-9]\d{5}\b/g);
     if (pins && pins.length) {
@@ -373,27 +478,11 @@
 
     var lines = text.split(/\r?\n/).map(normSpaces).filter(Boolean);
 
-    // Devanagari naam line ke turant baad wali English line = guaranteed name line (iOS OCR bhi)
-    var nameLineIdx = -1;
-    for (var d = 0; d < lines.length; d++) {
-      if (/[\u0900-\u097F]/.test(lines[d])) {
-        for (var j = d + 1; j < Math.min(lines.length, d + 3); j++) {
-          if (isLikelyAadhaarNameLine(lines[j])) { nameLineIdx = j; break; }
-        }
-        if (nameLineIdx >= 0) break;
-      }
-    }
-    if (nameLineIdx >= 0) {
-      var sn0 = splitName(lines[nameLineIdx].toUpperCase());
-      out.aadhaarFirst = sn0.first; out.aadhaarMiddle = sn0.middle; out.aadhaarLast = sn0.last;
-    } else {
-      for (var n = 0; n < lines.length; n++) {
-        if (isLikelyAadhaarNameLine(lines[n])) {
-          var sn = splitName(lines[n].toUpperCase());
-          out.aadhaarFirst = sn.first; out.aadhaarMiddle = sn.middle; out.aadhaarLast = sn.last;
-          break;
-        }
-      }
+    // Naam: marker / Hindi-English pairing / DOB se pehle wali best line (Vision ka order har card pe alag)
+    var namePicked = pickAadhaarName(lines);
+    if (namePicked) {
+      var sn = splitName(namePicked);
+      out.aadhaarFirst = sn.first; out.aadhaarMiddle = sn.middle; out.aadhaarLast = sn.last;
     }
 
     // Address = gender wali line ke baad se Aadhaar number wali line tak ke lines
@@ -411,7 +500,7 @@
       if (/^(DOB|YOB|DOY|YEAR OF BIRTH)\b/i.test(l)) return false;                   // DOB/YOB line
       return true;
     });
-    out.address = addrLines.join(', ').replace(/\s*,\s*,\s*/g, ', ').trim();
+    out.address = cleanAadhaarAddress(addrLines.join(', ').replace(/\s*,\s*,\s*/g, ', ').trim());
 
     var st = out.address.match(/\b(UTTAR\s+PRADESH|DELHI|MAHARASHTRA|BIHAR|JHARKHAND|GUJARAT|RAJASTHAN|HARYANA|PUNJAB|MADHYA\s+PRADESH|WEST\s+BENGAL|KARNATAKA|TAMIL\s+NADU|TELANGANA|KERALA|ODISHA|CHHATTISGARH|HIMACHAL\s+PRADESH|UTTARAKHAND|ASSAM|GOA|TRIPURA|MANIPUR|MEGHALAYA|NAGALAND|ARUNACHAL\s+PRADESH|MIZORAM|SIKKIM|ANDHRA\s+PRADESH)\b/i);
     if (st) out.state = normSpaces(st[1]).replace(/\s+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
@@ -512,7 +601,7 @@
         if (partB) addrLines.push(partB);
       }
     }
-    out.address = addrLines.join(', ').replace(/\s*,\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/,\s*$/, '').trim();
+    out.address = cleanAadhaarAddress(addrLines.join(', ').replace(/\s*,\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/,\s*$/, '').trim());
 
     return out;
   }
@@ -1463,6 +1552,9 @@
     looksLikeSecureQr: looksLikeSecureQr,
     decodeSecureAadhaarQr: decodeSecureAadhaarQr,
     parseAadhaarText: parseAadhaarText,
+    pickAadhaarName: pickAadhaarName,
+    cleanAadhaarAddress: cleanAadhaarAddress,
+    applySideValues: applySideValues,
     parseAadhaarBackText: parseAadhaarBackText,
     classifyAadhaarSide: classifyAadhaarSide,
     assignDualSides: assignDualSides,

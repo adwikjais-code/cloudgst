@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.62
+  RELEASE_TAG: ios-v6.3.63
 
 jobs:
   build:
@@ -123,12 +123,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.62 — Bug Fix Release)
+          ## CloudGST iPad / iPhone IPA (v6.3.63 — Aadhaar Naam/Address Fix)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🐞 Bug Fixes (v6.3.63 — Aadhaar scan ka naam/address):
+          - 🪪 **Naam galat/khali aata tha (iPad):** naam ab 4 tarah se dhoondha jata hai — (1) `Name:` / `नाम / Name` label wali line (OCR typo `Narne`/`Namo` bhi), (2) label alag line ho to agle 3 lines, (3) **DOB line se pehle** wali sabse strong English naam line (Aadhaar pe naam DOB ke upar hota hai — isliye `S/O …`, address, footer kabhi naam nahi bante), (4) Hindi naam ke aas-paas wali English line. Pehle sirf rule (4) tha, isliye English-only card / label+naam ek hi line me hone par naam **blank** aa jata tha.
+          - 🧹 **Address me Hindi+English duplicate:** back side me Hindi block aur English block dono hote hain — ab GST form ke liye **English** block rakha jata hai, Hindi duplicate hataya jata hai. `/ Address:` jaisa junk prefix bhi ab address me nahi aata. (Pure Hindi address ho to wahi rakha jata hai — data loss nahi.)
+          - ⚧ **Gender sirf Hindi me:** `पुरुष` / `महिला` ab bhi detect hote hain (pehle `\b` boundary ki wajah se sirf `Male`/`Female` pakda jata tha).
+          - 🚫 Slogan/header lines (`Mera Aadhaar Meri Pehchan`, `Government of India`, `VID`…) kabhi naam nahi bante.
+          - 🧰 13 naye automated tests (`test/aadhaar_name_v6363_fixes.test.js`).
 
           ### 🐞 Bug Fixes (v6.3.62 — pehle v6.3.61 me the):
           - 🛑 **Portal / Registration ke JS dialogs (sabse bada fix):** GST Portal aur New-Registration webview me `alert()` / `confirm()` ab asli native dialog dikhate hain. Pehle alert bina dikhaye dismiss ho jata tha aur `confirm()` **hamesha `false`** return karta tha — isliye portal ke "Are you sure…?" wale buttons (file/EVC/submit) dabane par kuch nahi hota tha aur app atki hui lagti thi.
@@ -175,5 +182,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.62 (Bug Fix Release)" \
+            --title "CloudGST iPad / iPhone v6.3.63 (Aadhaar Naam/Address Fix)" \
             --notes-file notes_ios.md
