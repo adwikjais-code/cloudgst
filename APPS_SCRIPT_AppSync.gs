@@ -1751,7 +1751,45 @@ function saveFeeData(ss, data) {
       (cur.ledger || []).forEach(addRow);
 
       Object.keys(cur.profiles || {}).forEach(function(k) { profiles[k] = cur.profiles[k]; });
-      Object.keys(incomingProfiles).forEach(function(k) { profiles[k] = incomingProfiles[k]; });
+      Object.keys(incomingProfiles).forEach(function(k) {
+        var curProf = profiles[k];
+        var inProf = incomingProfiles[k];
+        if (!curProf || typeof curProf !== 'object' || curProf === null) { profiles[k] = inProf; return; }
+        // Field-wise merge: incoming (jo device abhi save kar raha hai) ke scalars jeette hain,
+        // par activeMonthPayments / manualActiveMonths DONO devices ke jodte hain —
+        // warna ek stale push doosre device ke payment records chupchaap mita deta tha
+        // (README ka wada: "merge cleanly without silently overwriting").
+        var mergedProf = {};
+        var key2;
+        for (key2 in curProf) if (Object.prototype.hasOwnProperty.call(curProf, key2)) mergedProf[key2] = curProf[key2];
+        for (key2 in inProf) if (Object.prototype.hasOwnProperty.call(inProf, key2)) {
+          if (key2 === 'activeMonthPayments' || key2 === 'manualActiveMonths') continue;
+          mergedProf[key2] = inProf[key2];
+        }
+        var mergedPays = {};
+        var srcPays = [curProf.activeMonthPayments, inProf.activeMonthPayments];
+        for (var pi = 0; pi < srcPays.length; pi++) {
+          var sp = srcPays[pi];
+          if (sp && typeof sp === 'object') {
+            for (var mk in sp) if (Object.prototype.hasOwnProperty.call(sp, mk) && sp[mk]) mergedPays[mk] = sp[mk];
+          }
+        }
+        mergedProf.activeMonthPayments = mergedPays;
+        var mmSet = {};
+        var mmList = [];
+        var srcMm = [curProf.manualActiveMonths, inProf.manualActiveMonths];
+        for (var mi = 0; mi < srcMm.length; mi++) {
+          var sm = srcMm[mi];
+          if (Array.isArray(sm)) {
+            for (var xi = 0; xi < sm.length; xi++) {
+              var mv = String(sm[xi] || '').trim();
+              if (mv && !mmSet[mv]) { mmSet[mv] = true; mmList.push(mv); }
+            }
+          }
+        }
+        mergedProf.manualActiveMonths = mmList;
+        profiles[k] = mergedProf;
+      });
 
       Object.keys(cur.customFees || {}).forEach(function(k) { customFees[k] = cur.customFees[k]; });
       Object.keys(incomingCustom).forEach(function(k) { customFees[k] = incomingCustom[k]; });
