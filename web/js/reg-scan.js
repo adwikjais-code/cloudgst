@@ -102,7 +102,9 @@
     var t = normSpaces(l).toUpperCase();
     if (!/^[A-Za-z][A-Za-z .'&()-]{1,58}$/.test(t)) return false;
     if (t.replace(/[^A-Za-z]/g, '').length < 2) return false;
-    if (/(INCOME|TAX|DEPARTMENT|GOVT|GOVERNMENT|INDIA|PERMANENT|ACCOUNT|NUMBER|DOB|FATHER|MOTHER|SIGNATURE|DATE|BIRTH|CARD|PANCARD|PAN\s*CARD|VALID|APPLIED|ISSUE)/.test(t)) return false;
+    // Lambe/khaas label words substring se, chhote words (DOB/TAX/NAME...) sirf poore shabd ke roop me — warna DOBHAL, TAXAK jaise asli naam reject ho jate the
+    if (/(INCOME|DEPARTMENT|GOVT|GOVERNMENT|PERMANENT|ACCOUNT|NUMBER|FATHER|MOTHER|SIGNATURE|PANCARD|PAN\s*CARD)/.test(t)) return false;
+    if (/\b(TAX|INDIA|DOB|NAME|DATE|BIRTH|CARD|VALID|APPLIED|ISSUE)\b/.test(t)) return false;
     return true;
   }
 
@@ -110,7 +112,9 @@
     var t = normSpaces(l);
     if (!/^[A-Za-z][A-Za-z .'&()-]{1,58}$/.test(t)) return false;
     var up = t.toUpperCase();
-    if (/(GOVERNMENT|UIDAI|INDIA|UNIQUE|IDENTIFICATION|AUTHORITY|AADHAAR|DOB|MALE|FEMALE|ENROLMENT|ENROLLMENT|VID|HELP|VALID|DOWNLOAD|SECURE|QR|GENERATED|ISSUE|MERA|ADHIKAR)/.test(up)) return false;
+    // Chhote words (VID/MALE/QR...) poore shabd ke roop me — warna VIDYA, DAVID, KAMALE jaise asli naam reject ho jate the
+    if (/(GOVERNMENT|UIDAI|UNIQUE|IDENTIFICATION|AUTHORITY|AADHAAR|ENROLMENT|ENROLLMENT|DOWNLOAD|ADHIKAR)/.test(up)) return false;
+    if (/\b(INDIA|DOB|MALE|FEMALE|VID|HELP|VALID|SECURE|QR|GENERATED|ISSUE|MERA)\b/.test(up)) return false;
     if (/^(DOB|YOB|MALE|FEMALE|TRANSGENDER)\b/.test(up)) return false;
     if (/^\d/.test(up)) return false;
     return true;
@@ -482,7 +486,12 @@
     var n = items.length;
     var cls = items.map(function (it) { return classifyAadhaarSide(it.text, it.qr); });
     var frontIdx = -1, backIdx = -1, i;
-    for (i = 0; i < n; i++) {                                                  // native sequence side hints — sabse reliable
+    // Dono images ka content saaf alag-alag (ek front, ek back) nikle to content jeete — user ne pehle back kheencha ho to bhi sahi slot
+    if (n === 2 && ((cls[0] === 'front' && cls[1] === 'back') || (cls[0] === 'back' && cls[1] === 'front'))) {
+      frontIdx = cls[0] === 'front' ? 0 : 1;
+      backIdx = 1 - frontIdx;
+    }
+    for (i = 0; i < n && (frontIdx < 0 || backIdx < 0); i++) {                 // native sequence side hints (content unclear ho tab)
       var h = items[i] && items[i].side;
       if (h === 'front' && frontIdx < 0) frontIdx = i;
       else if (h === 'back' && backIdx < 0) backIdx = i;
