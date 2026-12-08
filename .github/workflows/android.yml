@@ -153,12 +153,12 @@ jobs:
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
           cp CloudGST.apk CloudGST-v6.3.57.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_56.zip" app)
-          ls -lh "CloudGST-v6.3.57.apk" "CloudGST_web_v6_3_56.zip"
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_57.zip" app)
+          ls -lh "CloudGST-v6.3.57.apk" "CloudGST_web_v6_3_57.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.57.apk" "CloudGST.apk" "CloudGST_web_v6_3_56.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.57.apk" "CloudGST.apk" "CloudGST_web_v6_3_57.zip" \
             --target "$GITHUB_SHA" \
             --title "CloudGST Android v6.3.57 (New GST Reg PAN/Aadhaar Scanner)" \
             --notes-file notes.md
