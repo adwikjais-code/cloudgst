@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.62
+  RELEASE_TAG: android-v6.3.63
 
 jobs:
   build:
@@ -120,13 +120,19 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.62 — Bug Fix Release)
+          ## CloudGST Android APK (v6.3.63 — Aadhaar Naam/Address Fix)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.62.apk** download karein.
+          1. Neeche **CloudGST-v6.3.63.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
+
+          Naya v6.3.63 Update (Aadhaar scan fix — iOS + Android dono me):
+          - 🪪 **Aadhaar scan ka naam** ab 4 tarah se dhoondha jata hai (Name label / label ke baad ki lines / DOB line se pehle wali sabse strong English naam line / Hindi naam ke aas-paas wali English line) + OCR typo (`Narne`/`Namo`) bhi chalta hai. Pehle naam kabhi **blank** ya galat line ka aa jata tha.
+          - 🧹 **Address:** Hindi+English duplicate nahi — English block rakha jata hai, `/ Address:` junk prefix hataya; pure Hindi address ho to wahi rakha jata hai.
+          - ⚧ Gender sirf Hindi (`पुरुष`/`महिला`) me ho to bhi detect hota hai; slogan/header lines (`Mera Aadhaar Meri Pehchan`, `Government of India`, `VID`) kabhi naam nahi bante.
+          - 🧰 13 naye automated tests (`test/aadhaar_name_v6363_fixes.test.js`).
 
           Naya v6.3.62 Update (bug fixes):
           - 🔄 **GSTR-2B / E-Com (TCS) download ke beech page reload:** hidden portal tab me page reload hone par download ka captured data ab reset nahi hota (pehle kabhi kabhi "portal blob download data padh nahi paye" aata tha).
@@ -162,13 +168,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.62.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_62.zip" app)
-          ls -lh "CloudGST-v6.3.62.apk" "CloudGST_web_v6_3_62.zip"
+          cp CloudGST.apk CloudGST-v6.3.63.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_63.zip" app)
+          ls -lh "CloudGST-v6.3.63.apk" "CloudGST_web_v6_3_63.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.62.apk" "CloudGST.apk" "CloudGST_web_v6_3_62.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.63.apk" "CloudGST.apk" "CloudGST_web_v6_3_63.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.62 (Bug Fix Release)" \
+            --title "CloudGST Android v6.3.63 (Aadhaar Naam/Address Fix)" \
             --notes-file notes.md

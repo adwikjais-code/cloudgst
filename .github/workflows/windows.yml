@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.62
+  RELEASE_TAG: windows-v6.3.63
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,13 +105,17 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.62)
+          ## CloudGST Windows PC App (v6.3.63)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
              *(Agar Windows SmartScreen "Windows protected your PC" dikhaye to **More info** → **Run anyway** par click karein — yeh app aapke khud ke repo se bana hai).*
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
+
+          ### v6.3.63 — Aadhaar scan naam/address fix (web layer, Windows me bhi)
+          - Aadhaar scan ka **naam** ab Name-label, label ke baad ki lines, DOB se pehle wali best English line aur Hindi naam ke aas-paas wali English line — chaaron se nikalta hai; address me Hindi+English duplicate nahi aata (English block rakha jata hai).
+          - 🧰 13 naye automated tests.
 
           ### v6.3.62 — version sync
           - Windows app ke code me is round me koi bug-fix nahi tha (saare fixes iOS native + Android native side par the). Ye build sirf version sync ke liye hai taaki teeno platforms ek hi version (6.3.62) par rahein.
@@ -157,5 +161,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.62" \
+            --title "CloudGST Windows PC v6.3.63" \
             --notes-file notes_win.md
