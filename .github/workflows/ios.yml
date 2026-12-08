@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.64
+  RELEASE_TAG: ios-v6.3.65
 
 jobs:
   build:
@@ -123,12 +123,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.64 — Aadhaar Naam gibberish FIX)
+          ## CloudGST iPad / iPhone IPA (v6.3.65 — Aadhaar naam: iOS card-crop fix)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🐞 Bug Fixes (v6.3.65 — iOS par naam kyun theek nahi ho raha tha):
+          - 🖼️ **Card-crop ka galat rectangle (asli wajah):** iOS par OCR se pehle "card ka rectangle" detect hokar us crop par OCR chalta hai — camera frame me card ke **photo / QR / hologram** ke bhi rectangles milte hain aur code **pehla** rectangle utha leta tha. Photo ka crop uthne par OCR junk deta hai (naam `ARERA FAFERSZ YEGIA`, DOB/gender blank). Ab **sabse bada + card-aspect (1.586) wala** rectangle chuna jata hai, aur chhote crops (area < 15%) reject hote hain. **Android me ye crop step hi nahi hai — isliye wahan bug nahi tha.**
+          - 📐 **Reading order pakka:** Vision ke lines ab position se sort hote hain (upar→neeche, phir left→right), taaki "DOB ke turant upar wali line = naam" rule har photo par sahi chale.
+          - 🪪 **Naam ka naya script-independent rule:** DOB/जन्म तिथि line ke **turant upar** wali line naam banti hai — Hindi gibberish me padi ho, ya Vision Devanagari padh hi na paye, tab bhi English naam wahi hota hai.
+          - ✅ 7 naye tests (`test/aadhaar_ios_crop_v6365_fixes.test.js`).
 
           ### 🐞 Bug Fixes (v6.3.64 — Aadhaar scan: naam gibberish aa raha tha):
           - 🪪 **Naam `ARERA` / `FAFERSZ YEGIA` / `SNFEAUR` jaisa aa raha tha:** OCR ke 5 passes me se galat pass chun liya jata tha. Hindi lines jab Latin gibberish me padhi jati hain to us pass me "latin words" zyada hote hain aur wahi jeet jata tha (usme DOB/gender kuch nahi hota). Ab Aadhaar me **Devanagari +12, DOB/gender/address markers +5 each**, aur latin-word score **22 par cap** — sahi pass hi jeetta hai.
@@ -188,5 +194,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.64 (Aadhaar Naam gibberish FIX)" \
+            --title "CloudGST iPad / iPhone v6.3.65 (Aadhaar naam — iOS crop fix)" \
             --notes-file notes_ios.md

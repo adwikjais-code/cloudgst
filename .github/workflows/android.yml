@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.64
+  RELEASE_TAG: android-v6.3.65
 
 jobs:
   build:
@@ -120,10 +120,10 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.64 — Aadhaar Naam gibberish FIX)
+          ## CloudGST Android APK (v6.3.65 — Aadhaar naam: iOS crop fix + shared naam rule)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.64.apk** download karein.
+          1. Neeche **CloudGST-v6.3.65.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
@@ -168,13 +168,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.64.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_64.zip" app)
-          ls -lh "CloudGST-v6.3.64.apk" "CloudGST_web_v6_3_64.zip"
+          cp CloudGST.apk CloudGST-v6.3.65.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_65.zip" app)
+          ls -lh "CloudGST-v6.3.65.apk" "CloudGST_web_v6_3_65.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.64.apk" "CloudGST.apk" "CloudGST_web_v6_3_64.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.65.apk" "CloudGST.apk" "CloudGST_web_v6_3_65.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.64 (Aadhaar Naam gibberish FIX)" \
+            --title "CloudGST Android v6.3.65 (Aadhaar naam — iOS crop fix)" \
             --notes-file notes.md
