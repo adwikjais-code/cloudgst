@@ -257,8 +257,121 @@
     return /^[A-Za-z0-9+/_-]{80,}={0,3}$/.test(t);
   }
 
+  // ---------- pure-JS DEFLATE / GZIP (iOS 15–16.3 me DecompressionStream nahi hota) ----------
+  // Aadhaar secure QR = base64(gzip(deflate(XML))) — QR hi ground truth hai (naam/address/state/district).
+  var LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  var LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  var DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+  var DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+
+  function inflateRawBytes(buf) {
+    var pos = 0, bitbuf = 0, bitcnt = 0, out = [];
+    function bits(n) {
+      while (bitcnt < n) {
+        if (pos >= buf.length) throw new Error('inflate eof');
+        bitbuf |= buf[pos++] << bitcnt;
+        bitcnt += 8;
+      }
+      var v = bitbuf & ((1 << n) - 1);
+      bitbuf >>>= n; bitcnt -= n;
+      return v;
+    }
+    function mkTable(lengths) {
+      var max = 0, i, counts = [], offs = [], codes = {};
+      for (i = 0; i < lengths.length; i++) if (lengths[i] > max) max = lengths[i];
+      for (i = 0; i <= max; i++) counts[i] = 0;
+      for (i = 0; i < lengths.length; i++) counts[lengths[i]]++;
+      counts[0] = 0;
+      var code = 0;
+      for (i = 1; i <= max; i++) { code = (code + counts[i - 1]) << 1; offs[i] = code; }
+      for (i = 0; i < lengths.length; i++) {
+        if (lengths[i]) { codes[lengths[i] + ',' + offs[lengths[i]]] = i; offs[lengths[i]]++; }
+      }
+      return { max: max, codes: codes };
+    }
+    function sym(t) {
+      var code = 0;
+      for (var len = 1; len <= t.max; len++) {
+        code = (code << 1) | bits(1);
+        var v = t.codes[len + ',' + code];
+        if (v !== undefined) return v;
+      }
+      throw new Error('inflate bad code');
+    }
+    var fixedLit = (function () {
+      var l = [];
+      for (var i = 0; i < 288; i++) l[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+      return mkTable(l);
+    })();
+    var fixedDist = (function () { var l = []; for (var i = 0; i < 30; i++) l[i] = 5; return mkTable(l); })();
+
+    var finalBlock = 0;
+    while (!finalBlock) {
+      finalBlock = bits(1);
+      var type = bits(2);
+      var lit = fixedLit, dist = fixedDist, i;
+      if (type === 0) {                                  // stored
+        bitcnt = 0; bitbuf = 0;
+        var len = buf[pos] | (buf[pos + 1] << 8);
+        pos += 4;
+        for (i = 0; i < len; i++) out.push(buf[pos++]);
+        continue;
+      }
+      if (type === 2) {                                  // dynamic huffman
+        var hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+        var order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+        var clen = [], k;
+        for (k = 0; k < 19; k++) clen[k] = 0;
+        for (k = 0; k < hclen; k++) clen[order[k]] = bits(3);
+        var ctree = mkTable(clen);
+        var lens = [], guard = 0;
+        while (lens.length < hlit + hdist) {
+          if (++guard > hlit + hdist + 64) throw new Error('inflate len loop');
+          var symv = sym(ctree);
+          if (symv < 16) lens.push(symv);
+          else if (symv === 16) { var prev = lens[lens.length - 1] || 0, r16 = bits(2) + 3; while (r16--) lens.push(prev); }
+          else if (symv === 17) { var r17 = bits(3) + 3; while (r17--) lens.push(0); }
+          else { var r18 = bits(7) + 11; while (r18--) lens.push(0); }
+        }
+        lit = mkTable(lens.slice(0, hlit));
+        dist = mkTable(lens.slice(hlit, hlit + hdist));
+      } else if (type !== 1) {
+        throw new Error('inflate bad block type');
+      }
+      for (;;) {
+        var v = sym(lit);
+        if (v === 256) break;                            // end of block
+        if (v < 256) { out.push(v); continue; }
+        v -= 257;
+        var copyLen = LEN_BASE[v] + bits(LEN_EXTRA[v]);
+        var dsym = sym(dist);
+        var copyDist = DIST_BASE[dsym] + bits(DIST_EXTRA[dsym]);
+        var from = out.length - copyDist;
+        if (from < 0) throw new Error('inflate bad distance');
+        for (var q = 0; q < copyLen; q++) out.push(out[from + q]);
+      }
+    }
+    return out;
+  }
+
+  function gunzipBytes(buf) {
+    if (buf.length > 18 && buf[0] === 0x1f && buf[1] === 0x8b) {            // gzip
+      var flg = buf[3], p = 10;
+      if (flg & 0x04) p += 2 + (buf[p] | (buf[p + 1] << 8));               // FEXTRA
+      if (flg & 0x08) { while (p < buf.length && buf[p] !== 0) p++; p++; } // FNAME
+      if (flg & 0x10) { while (p < buf.length && buf[p] !== 0) p++; p++; } // FCOMMENT
+      if (flg & 0x02) p += 2;                                              // FHCRC
+      return inflateRawBytes(buf.subarray(p));
+    }
+    if (buf.length > 6 && (buf[0] & 0x0f) === 8 && (((buf[0] << 8) | buf[1]) % 31) === 0) {
+      return inflateRawBytes(buf.subarray(2));                             // zlib wrapper
+    }
+    return inflateRawBytes(buf);                                           // raw deflate
+  }
+
   function decodeSecureAadhaarQr(qr) {
-    // Secure QR = base64(gzip|deflate(XML)) — DecompressionStream se wahi XML nikaalte hain (on-device)
+    // Secure QR = base64(gzip|deflate(XML)). Pehle pure-JS path (iOS 15+ sab par chalta hai),
+    // phir DecompressionStream backup — dono fail ho to null.
     return new Promise(function (resolve) {
       try {
         if (typeof atob !== 'function') return resolve(null);
@@ -267,6 +380,21 @@
         var bin = atob(b64);
         var bytes = new Uint8Array(bin.length);
         for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i) & 0xff;
+
+        var decodeBytes = function (u8) {
+          try {
+            var txt = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(u8));
+            return parseAadhaarQrXml(txt);
+          } catch (_) { return null; }
+        };
+
+        // 1) pure-JS inflate (gzip / zlib / raw deflate)
+        try {
+          var jsParsed = decodeBytes(gunzipBytes(bytes));
+          if (jsParsed) return resolve(jsParsed);
+        } catch (_) {}
+
+        // 2) platform DecompressionStream (iOS 16.4+ / modern browsers)
         if (typeof DecompressionStream === 'undefined' || typeof Blob === 'undefined') return resolve(null);
         var formats = ['gzip', 'deflate', 'deflate-raw'];
         var idx = 0;
@@ -275,13 +403,10 @@
           var fmt = formats[idx++];
           try {
             var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(fmt));
-            new Response(stream).arrayBuffer().then(function (buf) {
-              try {
-                var txt = new TextDecoder('utf-8', { fatal: false }).decode(buf);
-                var parsed = parseAadhaarQrXml(txt);
-                if (parsed) return resolve(parsed);
-                tryNext();
-              } catch (_) { tryNext(); }
+            new Response(stream).arrayBuffer().then(function (ab) {
+              var parsed = decodeBytes(new Uint8Array(ab));
+              if (parsed) return resolve(parsed);
+              tryNext();
             }, function () { tryNext(); });
           } catch (_) { tryNext(); }
         }
@@ -369,7 +494,7 @@
     return rest === '';
   }
   function pickAadhaarName(lines) {
-    var i, j, k;
+    var i, j;
     // 0) Explicit "Name"/"नाम" marker (OCR typo Narne/Namo bhi) — usi line ka remainder, warna agle 3 lines
     for (i = 0; i < lines.length; i++) {
       if (!/(?:नाम|na[rmn][nm]?[eo])/i.test(lines[i])) continue;
@@ -381,36 +506,33 @@
         if (cm) return cm;
       }
     }
-    // 1) DOB/date line se PEHLE wali sabse strong Latin naam line (Aadhaar pe naam DOB ke upar hota hai,
-    //    isse S/O / address / footer lines kabhi naam nahi bante)
+    // 1) Hindi naam line ke turant baad wali English line — Aadhaar ka printed layout yahi hai.
+    //    (Ye SABSE bharosemand signal hai: Vision ka pass kabhi Hindi lines ko Latin gibberish
+    //     me padh leta hai, aur "sabse lambi line" wale rule se wahi gibberish naam ban jata tha.)
+    for (i = 0; i < lines.length; i++) {
+      if (!/[\u0900-\u097F]/.test(lines[i])) continue;
+      var devIsLabel = /^(?:नाम|name|पता|address|जन्म|dob|पुरुष|male|महिला|female|भारत|government|आधार|aadhaar)\b/i.test(normSpaces(lines[i]));
+      for (j = i + 1; j < Math.min(lines.length, i + 4); j++) {
+        var cj = aadhaarNameCandidate(lines[j]);
+        if (cj) {
+          if (devIsLabel && j === i + 1 && /^(?:नाम|name)\b/i.test(normSpaces(lines[i]))) return cj;
+          return cj;
+        }
+      }
+    }
+    // 2) DOB/date line se PEHLE wali PEHLI valid Latin naam line (reading order — "sabse lambi" nahi,
+    //    warna OCR gibberish jeet jata hai)
     var dobIdx = idxOfFirstLine(lines, function (l) {
       return /DOB|\u091c\u0928\u094d\u092e|\bYOB\b|Year\s*of\s*Birth/i.test(l) || /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(l);
     });
     var limit = dobIdx > 0 ? dobIdx : lines.length;
-    var bestAll = '', bestAllLetters = 0;
-    for (k = 0; k < limit; k++) {
-      var ck = aadhaarNameCandidate(lines[k]);
-      if (!ck) continue;
-      var la = ck.replace(/[^A-Z]/g, '').length;
-      if (la > bestAllLetters) { bestAllLetters = la; bestAll = ck; }
+    for (i = 0; i < limit; i++) {
+      var ck = aadhaarNameCandidate(lines[i]);
+      if (ck) return ck;
     }
-    if (bestAll) return bestAll;
-    // 2) Devanagari naam line ke aas-paas wali Latin line — window me sabse zyada letters wali
-    //    (jab card pe DOB line hi nahi mili)
+    // 3) Poori text me pehla valid naam line (English-only card / back scans)
     for (i = 0; i < lines.length; i++) {
-      if (!/[\u0900-\u097F]/.test(lines[i])) continue;
-      var best = '', bestLetters = 0;
-      for (j = i + 1; j < Math.min(lines.length, i + 4); j++) {
-        var cj = aadhaarNameCandidate(lines[j]);
-        if (!cj) continue;
-        var lc = cj.replace(/[^A-Z]/g, '').length;
-        if (lc > bestLetters) { bestLetters = lc; best = cj; }
-      }
-      if (best) return best;
-    }
-    // 3) Kuch bhi na mile to poori text me pehla valid naam line
-    for (k = 0; k < lines.length; k++) {
-      var cl = aadhaarNameCandidate(lines[k]);
+      var cl = aadhaarNameCandidate(lines[i]);
       if (cl) return cl;
     }
     return '';
@@ -1551,6 +1673,8 @@
     parseAadhaarQrXml: parseAadhaarQrXml,
     looksLikeSecureQr: looksLikeSecureQr,
     decodeSecureAadhaarQr: decodeSecureAadhaarQr,
+    gunzipBytes: gunzipBytes,
+    inflateRawBytes: inflateRawBytes,
     parseAadhaarText: parseAadhaarText,
     pickAadhaarName: pickAadhaarName,
     cleanAadhaarAddress: cleanAadhaarAddress,

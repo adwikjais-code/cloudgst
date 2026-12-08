@@ -103,12 +103,12 @@ test("CloudGST iPad / iOS v6.3.31: Turbo Speed GST OTP Engine + No Repeat Old OT
   const proj = fs.readFileSync(path.join(ROOT, "ios/project.yml"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/ios.yml"), "utf8");
 
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.63"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"151"/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.64"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"152"/);
   assert.match(proj, /UserNotifications\.framework/);
   assert.match(proj, /BackgroundTasks\.framework/);
   assert.match(proj, /Security\.framework/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.63/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.64/);
   assert.match(wf, /runs-on:\s*macos-15-intel/);
   assert.match(plist, /com\.cloudgst\.app\.otp\.refresh/);
 
@@ -169,9 +169,9 @@ test("CloudGST Android v6.3.32: Battery-Saver Built-in Turbo GST OTP (Open/Minim
   const gradle = fs.readFileSync(path.join(ROOT, "android/app/build.gradle"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/android.yml"), "utf8");
 
-  assert.match(gradle, /versionCode\s+151/);
-  assert.match(gradle, /versionName\s+'6\.3\.63'/);
-  assert.match(wf, /RELEASE_TAG:\s*android-v6\.3\.63/);
+  assert.match(gradle, /versionCode\s+152/);
+  assert.match(gradle, /versionName\s+'6\.3\.64'/);
+  assert.match(wf, /RELEASE_TAG:\s*android-v6\.3\.64/);
 
   // Manifest: Android 13+ notifications + Android 14/15 specialUse FGS + stopWithTask="true" + Copy Receiver
   assert.match(manifest, /POST_NOTIFICATIONS/);
