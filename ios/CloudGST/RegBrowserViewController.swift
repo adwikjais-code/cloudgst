@@ -218,7 +218,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         let normalized = (kind == "pan") ? "pan" : kind     // "aadhaar" ya "aadhaar_dual"
         // Koi aur screen (toast alert / dismissing picker) abhi upar ho to present silently fail hota hai — thodi der ruk ke retry
         if let presented = presentedViewController {
-            if attempt == 0 && presented is UIImagePickerController { return }   // double-tap: camera pehle se khula hai
+            if attempt == 0 && (presented is UIImagePickerController || presented is AutoCaptureCameraViewController) { return }   // double-tap: camera pehle se khula hai
             if attempt < 8 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                     self?.presentCamera(kind: kind, attempt: attempt + 1)
@@ -230,7 +230,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             else { deliverToPage("window.__cgRegScanCameraCancelled && window.__cgRegScanCameraCancelled()") }
             return
         }
-        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+        guard AVCaptureDevice.default(for: .video) != nil else {
             if normalized == "aadhaar_dual" {
                 dualCameraStage = 0
                 dualFrontImage = nil
@@ -239,28 +239,54 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             return
         }
         pendingCameraKind = normalized
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.cameraCaptureMode = .photo
-        picker.allowsEditing = false
-        picker.modalPresentationStyle = .fullScreen
-        picker.delegate = self
-        present(picker, animated: true)
+        let deliverFallback: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            if normalized == "aadhaar_dual" {
+                self.dualCameraStage = 0
+                self.dualFrontImage = nil
+            }
+            self.deliverToPage("window.__cgRegScanCameraFallback && window.__cgRegScanCameraFallback(" + Self.jsString(normalized == "pan" ? "pan" : "aadhaar") + ")")
+        }
+        let launch: (Bool) -> Void = { [weak self] granted in
+            guard let self = self else { return }
+            if !granted { deliverFallback(); return }
+            let auto = AutoCaptureCameraViewController(kind: normalized) { [weak self] image in
+                // ATM-jaisa: card frame me aate hi photo khud le leti hai aur camera khud band ho jata hai
+                self?.processCapturedImage(kind: normalized, image: image)
+            } onClose: { [weak self] in
+                self?.handleDualCancel()
+            }
+            auto.modalPresentationStyle = .fullScreen
+            self.present(auto, animated: true)
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            launch(true)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async { launch(granted) }
+            }
+        default:
+            deliverFallback()
+        }
+    }
+
+    private func processCapturedImage(kind: String, image: UIImage?) {
+        if kind == "aadhaar_dual" {
+            handleDualCapture(image: image)
+            return
+        }
+        if let image = image {
+            scanCGImage(kind: kind, image: image)
+        } else {
+            deliverProcess(kind: kind, qr: nil, text: "ERROR")
+        }
     }
 
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
         let kind = pendingCameraKind
         picker.dismiss(animated: true) { [weak self] in
-            guard let self = self else { return }
-            if kind == "aadhaar_dual" {
-                self.handleDualCapture(image: info[.originalImage] as? UIImage)
-                return
-            }
-            if let image = info[.originalImage] as? UIImage {
-                self.scanCGImage(kind: kind, image: image)
-            } else {
-                self.deliverProcess(kind: kind, qr: nil, text: "ERROR")
-            }
+            self?.processCapturedImage(kind: kind, image: info[.originalImage] as? UIImage)
         }
     }
 

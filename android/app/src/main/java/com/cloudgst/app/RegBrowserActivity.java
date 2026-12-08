@@ -246,6 +246,11 @@ public class RegBrowserActivity extends Activity {
         if (requestCode == REG_CAMERA_REQ) {
             String k = cameraScanKind == null ? "pan" : cameraScanKind;
             cameraScanKind = "pan";
+            // Auto-capture permission/init fail -> legacy ACTION_IMAGE_CAPTURE path
+            if (resultCode == RESULT_FIRST_USER && data != null && data.getBooleanExtra(AutoCaptureActivity.EXTRA_CAMERA_FALLBACK, false)) {
+                launchLegacyCameraIntent(k);
+                return;
+            }
             if (resultCode == RESULT_OK && cameraOutputFile != null && cameraOutputFile.exists()
                     && cameraOutputFile.length() > 0) {
                 byte[] bytes = readFileBytes(cameraOutputFile);
@@ -470,8 +475,27 @@ public class RegBrowserActivity extends Activity {
 
     }
 
-    /** Capture intent bnaakar bhejo — dual sequence me bhi reuse hota hai. */
+    /** ATM-jaisa auto-capture camera kholo — card frame me aate hi photo khud hoti hai, camera khud band. */
     private void launchCameraIntent(final String k) {
+        try {
+            cameraScanKind = k;
+            cameraOutputFile = newCameraOutputFile("camera-");
+            cameraOutputUri = null;
+            Intent auto = new Intent(RegBrowserActivity.this, AutoCaptureActivity.class);
+            auto.putExtra(AutoCaptureActivity.EXTRA_KIND, k);
+            auto.putExtra(AutoCaptureActivity.EXTRA_OUTPUT_PATH, cameraOutputFile.getAbsolutePath());
+            runOnUiThread(() -> startActivityForResult(auto, REG_CAMERA_REQ));
+        } catch (Throwable t) {
+            deliverCameraFallback("aadhaar_dual".equals(k) ? "aadhaar" : k);
+            if ("aadhaar_dual".equals(k)) {
+                dualFrontBytes = null;
+                dualCameraStage = 0;
+            }
+        }
+    }
+
+    /** Legacy system camera (ACTION_IMAGE_CAPTURE) — auto-capture fail ho to fallback. */
+    private void launchLegacyCameraIntent(final String k) {
         try {
             cameraScanKind = k;
             cameraOutputFile = newCameraOutputFile("camera-");
