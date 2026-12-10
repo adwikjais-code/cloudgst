@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.69
+  RELEASE_TAG: ios-v6.3.70
 
 jobs:
   build:
@@ -123,12 +123,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.69 — E-Com/TCS wrong-period guard)
+          ## CloudGST iPad / iPhone IPA (v6.3.70 — TCS stale-value guard)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🔒 Fix (v6.3.70 — TCS stale-value guard)
+          - TCS fetch fail ho, requested month se mismatch ho, ya period verify na ho to purana saved TCS ab naya/fresh amount bankar nahi dikhega. Purani history preserve rahegi, par screen par `TCS fail` dikhaya jayega; CSV me unverified TCS values blank rahengi.
+          - Agar portal selected month ka verifiable data nahi deta, app galat month ka figure nahi dikhayegi—portal se sahi period milne par hi total dikhayegi.
+          - 🧰 2 naye regression tests (kul 263 pass).
 
           ### 🔒 Fix (v6.3.69 — E-Commerce/TCS period verification)
           - Phone fetch ab selected FY/month se match hone wali TCS rows hi accept karta hai. Doosre period, missing/unreadable period, missing parser, ya parse error par galat figures save nahi hote; fetch partial/failure batata hai.
@@ -213,5 +218,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.69 (E-Com/TCS period guard)" \
+            --title "CloudGST iPad / iPhone v6.3.70 (TCS stale-value guard)" \
             --notes-file notes_ios.md

@@ -683,3 +683,17 @@ test("parseTcsTables(wantFp): agar EK BHI row requested period ki na ho to rows 
   assert.equal(out2.rows.length, 2);
   assert.equal(out2.taxPeriodMismatch, false);
 });
+
+test("parseTcsTables(wantFp): Tax Period column missing ho to TCS fail-closed rahe", () => {
+  const tcsHeaderWithoutPeriod = [
+    [cell("GSTIN/UIN of E-Commerce Operator", 1, 2), cell("Trade/Legal Name", 1, 2), cell("Taxable Value", 3, 1), cell("Tax Amount", 3, 1)],
+    [cell("Gross"), cell("Returned"), cell("Net"), cell("Integrated Tax"), cell("Central Tax"), cell("State/UT Tax")]
+  ];
+  const body = [["29AABCU9603R1ZM", "ECO ONE", "1,00,000.00", "0.00", "1,00,000.00", "0.00", "500.00", "500.00"]];
+  const out = parseTcsTables([{ head: tcsHeaderWithoutPeriod, body }], "112026");
+  assert.equal(out.rows.length, 0);
+  assert.equal(out.taxPeriodUnverified, 1);
+  assert.equal(out.taxPeriodMismatch, false);
+  assert.equal(out.totals.totalGrossTaxable, 0);
+  assert.equal(filterTcsRowsByPeriod([{ taxPeriod: "112026" }, { taxPeriod: "" }], "112026").rows.length, 0);
+});

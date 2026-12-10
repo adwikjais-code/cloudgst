@@ -199,21 +199,33 @@ function tcsTaxPeriodToFp(v) {
   }
   return "";
 }
-// Rows ko requested period (mmYYYY) par filter — summary page kai baar FY-ke-saare / hidden
-// tables ke rows bhi bheje deta hai; unhe is month ke totals me shamil mat karo.
-// taxPeriod unparseable/missing wali rows KEEP; parsable me se sirf requested; agar EK bhi
-// requested period ka na mile (mismatchAll) to rows=[] + flag — caller isko TCS failure maane.
+// Rows ko requested period (mmYYYY) par fail-closed filter karo — summary page kabhi FY-wide /
+// hidden tables de sakta hai. Period missing/unparseable ho to amount verify nahi hai, isliye
+// us batch ka koi bhi TCS total caller ko use nahi karna chahiye.
 function filterTcsRowsByPeriod(rows, wantFp) {
   const arr = Array.isArray(rows) ? rows : [];
   const want = tcsTaxPeriodToFp(wantFp);
   const kept = [];
   let dropped = 0;
+  let unverified = 0;
+  if (!want) {
+    return { rows: [], kept: 0, dropped: 0, unverified: arr.length, mismatchAll: false, want: "" };
+  }
   for (const r of arr) {
     const p = r && r.taxPeriod ? tcsTaxPeriodToFp(r.taxPeriod) : "";
-    if (!want || !p || p === want) kept.push(r);
+    if (!p) unverified++;
+    else if (p === want) kept.push(r);
     else dropped++;
   }
-  return { rows: kept, kept: kept.length, dropped, mismatchAll: dropped > 0 && kept.length === 0, want };
+  const failClosed = unverified > 0;
+  return {
+    rows: failClosed ? [] : kept,
+    kept: failClosed ? 0 : kept.length,
+    dropped,
+    unverified,
+    mismatchAll: !failClosed && dropped > 0 && kept.length === 0,
+    want
+  };
 }
 
 function parseTcsTables(tables, wantFp) {
@@ -267,12 +279,18 @@ function parseTcsTables(tables, wantFp) {
       }
     }
   }
-  // Is month ke requested period (mmYYYY) ke bahar ke rows totals me shamil mat karo
+  // Is month ke requested period (mmYYYY) ke bahar ke rows totals me shamil mat karo.
+  // Missing/unreadable period par poora batch fail-closed rahe — partial rows bhi mislead kar sakti hain.
   let taxPeriodMismatch = false;
+  let taxPeriodUnverified = 0;
   if (wantFp) {
     const filt = filterTcsRowsByPeriod(rows, wantFp);
     if (filt.dropped) warnings.push(`TCS table ki ${filt.dropped} row(s) dusre period ki thi (requested ${filt.want || wantFp}) — hata di.`);
-    if (filt.mismatchAll) {
+    if (filt.unverified) {
+      rows = [];
+      taxPeriodUnverified = filt.unverified;
+      warnings.push(`TCS table ki ${filt.unverified} row(s) ka period verify nahi hua (requested ${filt.want || wantFp}) — koi total use nahi kiya.`);
+    } else if (filt.mismatchAll) {
       rows = [];
       taxPeriodMismatch = true;
       warnings.push(`Portal ne requested period (${filt.want || wantFp}) ka ek bhi TCS record nahi diya — galat figure save nahi kiya.`);
@@ -282,7 +300,7 @@ function parseTcsTables(tables, wantFp) {
   }
   const sum = f => rows.reduce((s, r) => s + (f(r) || 0), 0);
   return {
-    rows, mode, warnings, headersSeen, taxPeriodMismatch,
+    rows, mode, warnings, headersSeen, taxPeriodMismatch, taxPeriodUnverified,
     totals: {
       totalGrossTaxable: sum(r => r.grossTaxableAmount),
       totalReturned: sum(r => r.returnedValue),
@@ -520,7 +538,8 @@ function buildB2bSellers(parsedList) {
  * App ek hi request me 2B + TCS maangta hai. Pehle bridge kisi ek section ke fail hone par
  * poora response ok:false kar deta tha -> app kuch bhi save nahi karta tha (jo mila wo bhi loss).
  * Ab: sab maange gaye section fail -> ok:false (kuch save na ho);
- *     kuch fail + kuch ok    -> ok:true + partial{...}, app sirf fail section ka purana data rakhta hai.
+ *     kuch fail + kuch ok    -> ok:true + partial{...}; app purana section data preserve karta hai,
+ *     lekin failed TCS ko missing mark karta hai, taaki stale amount fresh value jaisa na dikhe.
  */
 /**
  * GST portal GSTR-2B apne aap generate na ho to ye page dikhata hai:
@@ -2202,14 +2221,23 @@ function startServer() {
           dbg.steps.tcsParseMode = parsed.mode;
           dbg.steps.tcsHeaders = parsed.headersSeen;
           dbg.steps.tcsTableCount = snap.tables.length;
-          result.ecommerceTcs = Object.assign({ rows: parsed.rows, mode: parsed.mode }, parsed.totals);
+          result.ecommerceTcs = Object.assign({
+            rows: parsed.rows,
+            mode: parsed.mode,
+            taxPeriodMismatch: parsed.taxPeriodMismatch ? String(per.period) : "",
+            taxPeriodUnverified: parsed.taxPeriodUnverified ? String(per.period) : ""
+          }, parsed.totals);
           parsed.warnings.forEach(w => result.warnings.push("[tcs] " + w));
 
-          if (parsed.taxPeriodMismatch) {
-            // Portal ne requested period ka TCS nahi diya (dusre period ka data tha) — galat figure kabhi save na ho;
-            // status=failed se partialOutcome partial.tcs banayega -> app us month ka purana valid TCS rakhega
-            setStatus("tcs", "failed", `Portal ne ${String(per.period)} ka TCS nahi diya (jo dikhaya wo dusre period ka tha) — galat number save nahi kiya. Is month ka TCS dobara try karein.`);
-            dbg.steps.tcsTaxPeriodMismatch = String(per.period);
+          if (parsed.taxPeriodMismatch || parsed.taxPeriodUnverified) {
+            const periodUnknown = !!parsed.taxPeriodUnverified;
+            const message = periodUnknown
+              ? `Portal ke TCS rows ka period verify nahi hua (${String(per.period)}) — galat number save nahi kiya. Is month ka TCS dobara try karein.`
+              : `Portal ne ${String(per.period)} ka TCS nahi diya (jo dikhaya wo dusre period ka tha) — galat number save nahi kiya. Is month ka TCS dobara try karein.`;
+            setStatus("tcs", "failed", message);
+            result.status.tcs.periodVerificationFailed = true;
+            if (periodUnknown) dbg.steps.tcsTaxPeriodUnverified = { period: String(per.period), rows: parsed.taxPeriodUnverified };
+            else dbg.steps.tcsTaxPeriodMismatch = String(per.period);
           } else if (parsed.rows.length) {
             if (parsed.mode !== "header") setStatus("tcs", "uncertain", "Column header pehchane nahi gaye — numbers portal se zaroor match karein.");
             else if (cnt === 0) setStatus("tcs", "ok", `${parsed.rows.length} ECO row mili (tile par count 0 dikh raha tha, par summary table me data hai).`);
@@ -2282,8 +2310,8 @@ function startServer() {
       }
 
       // Maanga gaya har section fail -> ok:false (sheet me kuch save na ho).
-      // Kuch section ok, kuch fail -> ok:true + partial (app fail section ka purana data rakhta hai,
-      // aur jo mila use save kar deta hai — pehle yahan sab kuch chhoot jata tha).
+      // Kuch section ok, kuch fail -> ok:true + partial (app purana fail-section data preserve karta hai,
+      // failed TCS ko missing mark karta hai, aur jo naya mila use save kar deta hai).
       const outcome = partialOutcome(result.status, opts);
       setProgress(s, "done", outcome.allFailed ? "Fetch fail hua." : "Ho gaya.");
       if (outcome.allFailed) {

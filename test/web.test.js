@@ -260,6 +260,35 @@ test("gstr2b-parser: gpMergePortalSaveData keeps failed/NOT_GENERATED flags accu
   });
 });
 
+test("gpMergePortalSaveData: failed TCS refresh keeps history but never presents it as fresh", () => {
+  const period = "2026-27 / 11";
+  const prev = {
+    period,
+    ecomGross: 216900,
+    ecomNet: 216900,
+    ecomTcs: 1085,
+    ecomPlatforms: "ECO ONE (29AABCU9603R1ZM): ₹216900",
+    ecoList: [{ name: "ECO ONE", gstin: "29AABCU9603R1ZM", gross: 216900, tcs: 1085 }],
+    missing: { gstr2b: false, tcs: false }
+  };
+
+  for (const periodFlag of ["taxPeriodMismatch", "taxPeriodUnverified", "genericFailure"]) {
+    const periodProblem = periodFlag !== "genericFailure";
+    const failedFetch = {
+      status: { tcs: { state: "failed", periodVerificationFailed: periodProblem } },
+      partial: { tcs: true, text: periodProblem ? "TCS period verify nahi hua" : "TCS fetch nahi ho paya" },
+      ecommerceTcs: {
+        rows: [], totalGrossTaxable: 0, totalNetValue: 0, totalTcs: 0,
+        ...(periodProblem ? { [periodFlag]: "112026" } : {})
+      }
+    };
+    const merged = gstr2bParser.gpMergePortalSaveData(prev, failedFetch, period);
+    assert.equal(merged.localPortalObj.ecomTcs, 1085, "existing record is preserved, not silently deleted");
+    assert.equal(merged.localPortalObj.missing.tcs, true, "old amount must not be presented as a fresh verified fetch");
+    assert.equal(merged.localPortalObj.gstr2bStatus, "TCS_FAILED");
+  }
+});
+
 test("android & portal-module: 100% hidden phone mode preserves security/stability guards", () => {
   const androidJavaDir = path.join(ROOT, "android", "app", "src", "main", "java", "com", "cloudgst", "app");
   const mainAct = fs.readFileSync(path.join(androidJavaDir, "MainActivity.java"), "utf8");
@@ -809,9 +838,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.69"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"157"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.69/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.70"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"158"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.70/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {

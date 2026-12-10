@@ -285,12 +285,19 @@
     var pt = d.partial || {};
     var g2bSkipped = !!(d.status && d.status.gstr2b && d.status.gstr2b.state === "skipped");
     var tcsSkipped = !!(d.status && d.status.tcs && d.status.tcs.state === "skipped");
+    var tcsFailed = !!(d.status && d.status.tcs && d.status.tcs.state === "failed");
+    var tcsPeriodVerificationFailed = !!(
+      ec.taxPeriodMismatch || ec.taxPeriodUnverified ||
+      (d.status && d.status.tcs && d.status.tcs.periodVerificationFailed)
+    );
 
     var prevHasValid2b = !!(prev && !(prev.missing && prev.missing.gstr2b));
     var prevHasValidTcs = !!(prev && !(prev.missing && prev.missing.tcs));
 
     var keepPrev2b = !!(prevHasValid2b && (pt.gstr2b || g2bSkipped));
-    var keepPrevTcs = !!(prevHasValidTcs && (pt.tcs || tcsSkipped));
+    // Failed fetch ka pichhla amount data-loss se bachane ke liye preserve hota hai;
+    // failed refresh ko missing mark karte hain taaki UI purana amount fresh TCS ke roop me na dikhaye.
+    var keepPrevTcs = !!(prevHasValidTcs && (pt.tcs || tcsFailed || tcsSkipped));
 
     var gstr2bNotGenerated;
     var b2bJsonNoteOverride = "";
@@ -328,7 +335,7 @@
 
     var b2bPack = gpPackB2bJson(b2bSellers);
     var missingGstr2b = !!(pt.gstr2b && !keepPrev2b);
-    var missingTcs = !!(pt.tcs && !keepPrevTcs);
+    var missingTcs = !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs);
     var partialNote = (d.partial && d.partial.text) ? String(d.partial.text) : "";
     var gstr2bStatusToken = gpBuildGstr2bStatusToken({
       gstr2bNotGenerated: gstr2bNotGenerated,

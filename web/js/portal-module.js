@@ -602,7 +602,7 @@
         const q = (document.getElementById("gpSearchInp")?.value || "").trim().toLowerCase();
         return all.filter(c => {
           const pd = gpGetActivePortalData(c);
-          const hasEcom = !!(pd && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
+          const hasEcom = !!(pd && !(pd.missing && pd.missing.tcs) && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
           if (gpCategoryFilter === "PAID CLINTS" && c.category !== "PAID CLINTS") return false;
           if (gpCategoryFilter === "Apne" && c.category !== "Apne") return false;
           if (gpCategoryFilter === "FETCHED" && !pd) return false;
@@ -631,7 +631,7 @@
 
         const ecomClients = activeFetched.filter(c => {
           const pd = gpGetActivePortalData(c);
-          return Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0;
+          return !(pd.missing && pd.missing.tcs) && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0);
         });
         const docPend = ecomClients.filter(c => !gpGetActivePortalData(c).docCollected).length;
 
@@ -969,7 +969,7 @@
               const ready = !!(c.portalId && c.rawPassword);
               const isExp = !!pd && gpExpanded.has(c.clientKey);
               const itcSum = pd ? (Number(pd.igst || 0) + Number(pd.cgst || 0) + Number(pd.sgst || 0) + Number(pd.cess || 0)) : 0;
-              const hasEcom = !!(pd && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
+              const hasEcom = !!(pd && !(pd.missing && pd.missing.tcs) && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
 
               let docCellHtml = '<span class="text-slate-300">—</span>';
               if (hasEcom) {
@@ -2411,7 +2411,8 @@
         const rows = [["Sr", "Category", "Client", "GSTIN", "Period", "IGST", "CGST", "SGST", "Cess", "Suppliers", "ECom_Gross", "ECom_TCS", "ECO_Platforms", "Drive_Link", "Updated"]];
         gpGetAppClients().forEach(c => {
           const pd = gpGetActivePortalData(c) || {};
-          rows.push([c.sheetSr, c.category, c.clientName, c.gstin, pd.period || "", pd.igst || 0, pd.cgst || 0, pd.sgst || 0, pd.cess || 0, pd.suppliers || 0, pd.ecomGross || 0, pd.ecomTcs || 0, pd.ecomPlatforms || "", pd.driveLink || "", pd.updatedAt || ""]);
+          const tcsVerified = !(pd.missing && pd.missing.tcs);
+          rows.push([c.sheetSr, c.category, c.clientName, c.gstin, pd.period || "", pd.igst || 0, pd.cgst || 0, pd.sgst || 0, pd.cess || 0, pd.suppliers || 0, tcsVerified ? (pd.ecomGross || 0) : "", tcsVerified ? (pd.ecomTcs || 0) : "", tcsVerified ? (pd.ecomPlatforms || "") : "", pd.driveLink || "", pd.updatedAt || ""]);
         });
         const csv = rows.map(r => r.map(v => '"' + String(v ?? "").replace(/"/g, '""') + '"').join(",")).join("\n");
         const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
