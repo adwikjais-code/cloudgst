@@ -861,26 +861,52 @@ test("gstr2b-parser: gpTcsTaxPeriodToFp handles mmYYYY, separators, yyyy-mm and 
   assert.equal(gpTcsTaxPeriodToFp("Total"), "");
 });
 
-test("gstr2b-parser: gpFilterTcsRowsByPeriod keeps requested-period + unparseable rows, drops other months", () => {
+test("gstr2b-parser: gpFilterTcsRowsByPeriod keeps only requested-period rows and counts unknown periods", () => {
   const { gpFilterTcsRowsByPeriod } = gstr2bParser;
   const mk = (taxPeriod) => ({ ecoGstin: "29AABCU9603R1ZM", taxPeriod, grossTaxableAmount: 100 });
   const rows = [mk("092026"), mk("112026"), mk("October 2026"), mk("Unknown"), mk(""), mk("112026")];
   const out = gpFilterTcsRowsByPeriod(rows, "112026");
-  assert.equal(out.rows.length, 4); // 2x 112026 + unparseable + empty
-  assert.equal(out.dropped, 2);
+  assert.equal(out.rows.length, 0); // unknown rows make the whole result unverified; caller must not save a partial total
+  assert.equal(out.dropped, 2); // Sep + Oct
+  assert.equal(out.unverified, 2); // unknown + empty period
   assert.equal(out.mismatchAll, false);
 });
 
-test("gstr2b-parser: gpFilterTcsRowsByPeriod flags mismatchAll when everything belongs to other periods", () => {
+test("gstr2b-parser: gpFilterTcsRowsByPeriod flags a full period mismatch", () => {
   const { gpFilterTcsRowsByPeriod } = gstr2bParser;
   const rows = [{ taxPeriod: "092026" }, { taxPeriod: "082026" }];
   const out = gpFilterTcsRowsByPeriod(rows, "112026");
   assert.equal(out.rows.length, 0);
   assert.equal(out.dropped, 2);
+  assert.equal(out.unverified, 0);
   assert.equal(out.mismatchAll, true);
-  const keepAll = gpFilterTcsRowsByPeriod([{ taxPeriod: "" }], "112026");
-  assert.equal(keepAll.rows.length, 1);
-  assert.equal(keepAll.mismatchAll, false);
+});
+
+test("gstr2b-parser: gpFilterTcsRowsByPeriod never accepts unknown or targetless rows", () => {
+  const { gpFilterTcsRowsByPeriod } = gstr2bParser;
+  const unknown = gpFilterTcsRowsByPeriod([{ taxPeriod: "" }, { taxPeriod: "Not a period" }], "112026");
+  assert.equal(unknown.rows.length, 0);
+  assert.equal(unknown.unverified, 2);
+  assert.equal(unknown.mismatchAll, false);
+
+  const noTarget = gpFilterTcsRowsByPeriod([{ taxPeriod: "112026" }], "");
+  assert.equal(noTarget.rows.length, 0);
+  assert.equal(noTarget.unverified, 1);
+  assert.equal(noTarget.mismatchAll, false);
+});
+
+test("phone TCS period guard resolves the parser through its browser namespace", () => {
+  const parserSrc = fs.readFileSync(path.join(WEB_DIR, "js", "gstr2b-parser.js"), "utf8");
+  const portalSrc = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
+  const browser = {};
+  vm.runInNewContext(parserSrc, browser);
+  assert.equal(typeof browser.Gstr2bParser.gpFilterTcsRowsByPeriod, "function");
+  assert.equal(typeof browser.gpFilterTcsRowsByPeriod, "undefined");
+  assert.match(portalSrc, /window\.Gstr2bParser\s*&&\s*window\.Gstr2bParser\.gpFilterTcsRowsByPeriod/);
+  assert.match(portalSrc, /typeof periodFilter !== "function"/);
+  assert.match(portalSrc, /if \(filt\.unverified\) \{[\s\S]*?outTcs\.taxPeriodUnverified = filt\.want \|\| wantFp;[\s\S]*?outTcs\.rows = \[\];/);
+  assert.match(portalSrc, /parsedTcs\.taxPeriodMismatch \|\| parsedTcs\.taxPeriodUnverified/);
+  assert.doesNotMatch(portalSrc, /typeof gpFilterTcsRowsByPeriod/);
 });
 
 test("gstr2b-parser: FY-wide table rows are cut down to the requested month (identical-ecom regression)", () => {

@@ -1610,10 +1610,14 @@
           if (_phoneMode) {
             const monDisp = (typeof gpGetSelectedMonthDisplay === "function" ? gpGetSelectedMonthDisplay() : "");
             const parseTcsFromPhone = (tcsResp, wantFp) => {
-              const outTcs = { rows: [], totalGrossTaxable: 0, totalReturned: 0, totalNetValue: 0, totalTcs: 0, mode: "none", taxPeriodMismatch: "" };
+              const outTcs = { rows: [], totalGrossTaxable: 0, totalReturned: 0, totalNetValue: 0, totalTcs: 0, mode: "none", taxPeriodMismatch: "", taxPeriodUnverified: "" };
               try {
                 const b64 = tcsResp && tcsResp.gstr2b && tcsResp.gstr2b.jsonBase64;
-                if (!b64) return outTcs;
+                if (!b64) {
+                  outTcs.taxPeriodUnverified = wantFp || "requested period missing";
+                  outTcs._dbg = "phone TCS payload missing";
+                  return outTcs;
+                }
                 const rawObj = JSON.parse(decodeURIComponent(escape(atob(b64))));
                 const GSTIN_RE = /^[0-9]{2}[A-Z0-9]{13}$/i;
                 const parseAmt = (v) => {
@@ -1705,13 +1709,24 @@
                     outTcs.rows.push({ ecoGstin: gstin, ecoName, grossTaxableAmount: gross, returnedValue: ret, netValueSupplies: net, tcsIgst: igst, tcsCgst: cgst, tcsSgst: sgst });
                   }
                 }
-                // Portal ka TCS Summary kai baar FY/hidden tables ke rows bhi bheje deta hai —
-                // unhe is month ke totals me shamil mat karo. Koi row requested period se match na ho to
-                // galat figures save karne ke bajaye TCS ko fetch-failure jaisa treat karo (caller handle karega).
-                if (typeof gpFilterTcsRowsByPeriod === "function" && wantFp) {
-                  const filt = gpFilterTcsRowsByPeriod(outTcs.rows, wantFp);
-                  if (filt.dropped) outTcs._dbg = (outTcs._dbg || "") + " | taxPeriod dropped " + filt.dropped + "/" + (filt.kept + filt.dropped);
-                  if (filt.mismatchAll) {
+                // Period ko namespace se lo: filter `Gstr2bParser` API par hai, direct global nahi.
+                // Filter unavailable/period missing/unknown ho to phone se mila TCS fail-closed rahega.
+                const periodFilter = window.Gstr2bParser && window.Gstr2bParser.gpFilterTcsRowsByPeriod;
+                if (!wantFp) {
+                  outTcs.taxPeriodUnverified = "requested period missing";
+                  outTcs.rows = [];
+                } else if (typeof periodFilter !== "function") {
+                  outTcs.taxPeriodUnverified = wantFp;
+                  outTcs._dbg = (outTcs._dbg || "") + " | period filter unavailable";
+                  outTcs.rows = [];
+                } else {
+                  const filt = periodFilter(outTcs.rows, wantFp);
+                  if (filt.dropped) outTcs._dbg = (outTcs._dbg || "") + " | taxPeriod dropped " + filt.dropped + "/" + (filt.kept + filt.dropped + (filt.unverified || 0));
+                  if (filt.unverified) {
+                    outTcs.taxPeriodUnverified = filt.want || wantFp;
+                    outTcs._dbg = (outTcs._dbg || "") + " | taxPeriod unverified " + filt.unverified;
+                    outTcs.rows = [];
+                  } else if (filt.mismatchAll) {
                     outTcs.taxPeriodMismatch = filt.want || wantFp;
                     outTcs.rows = [];
                   } else {
@@ -1722,7 +1737,16 @@
                 outTcs.totalReturned = outTcs.rows.reduce((s, r) => s + (r.returnedValue || 0), 0);
                 outTcs.totalNetValue = outTcs.rows.reduce((s, r) => s + (r.netValueSupplies || 0), 0);
                 outTcs.totalTcs = outTcs.rows.reduce((s, r) => s + (r.tcsIgst || 0) + (r.tcsCgst || 0) + (r.tcsSgst || 0), 0);
-              } catch (e) { gpPhoneDbg("tcs parse err: " + (e && e.message)); }
+              } catch (e) {
+                gpPhoneDbg("tcs parse err: " + (e && e.message));
+                outTcs.rows = [];
+                outTcs.totalGrossTaxable = 0;
+                outTcs.totalReturned = 0;
+                outTcs.totalNetValue = 0;
+                outTcs.totalTcs = 0;
+                outTcs.taxPeriodMismatch = "";
+                outTcs.taxPeriodUnverified = wantFp || "requested period missing";
+              }
               return outTcs;
             };
             let res2b = null;
@@ -1743,10 +1767,16 @@
                 const tcsRaw = await gpPhoneFetch2b("TCS|" + fy, monDisp, st.phoneSlot || 0, ctrl.signal);
                 const parsedTcs = parseTcsFromPhone(tcsRaw, wantFp);
                 res2b.ecommerceTcs = parsedTcs;
-                if (parsedTcs.taxPeriodMismatch) {
-                  // Portal ne dusre period ka TCS diya — galat figures kabhi save na hon; is month ka purana valid data merge hoga
-                  res2b.status.tcs = { state: "failed", message: "Portal ne is month (" + wantFp + ") ka TCS nahi diya — dusre period ka data dikh raha tha. Galat number save NAHI kiya. Dobara try karein." };
-                  res2b.partial = { tcs: true, text: "E-Com/TCS: portal ne requested period ka TCS nahi diya — galat figure save nahi kiya, dobara try karein." };
+                if (parsedTcs.taxPeriodMismatch || parsedTcs.taxPeriodUnverified) {
+                  // Mismatch ya period unverified — galat/andaza lagaya hua data save NAHI karna.
+                  const periodUnknown = !!parsedTcs.taxPeriodUnverified;
+                  const message = periodUnknown
+                    ? "Portal ke TCS rows ka period verify nahi ho saka (" + wantFp + ") — galat number save NAHI kiya. Dobara try karein."
+                    : "Portal ne is month (" + wantFp + ") ka TCS nahi diya — dusre period ka data dikh raha tha. Galat number save NAHI kiya. Dobara try karein.";
+                  res2b.status.tcs = { state: "failed", message };
+                  res2b.partial = { tcs: true, text: periodUnknown
+                    ? "E-Com/TCS: requested period verify nahi ho saka — galat figure save nahi kiya, dobara try karein."
+                    : "E-Com/TCS: portal ne requested period ka TCS nahi diya — galat figure save nahi kiya, dobara try karein." };
                 } else {
                   res2b.status.tcs = { state: parsedTcs.rows.length ? "ok" : "empty", message: parsedTcs.rows.length ? (parsedTcs.rows.length + " ECO row mili") : "Is month koi TCS record nahi hai." };
                   if ((!parsedTcs.rows.length) && parsedTcs._dbg) {

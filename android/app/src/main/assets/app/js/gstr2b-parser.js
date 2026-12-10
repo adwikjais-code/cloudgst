@@ -236,23 +236,26 @@
     return "";
   }
 
-  // TCS rows ko requested period (mmYYYY) par filter — portal ka summary page kai baar FY-ke-saare /
-  // hidden tables ke rows bhi dikha deta hai; unhe is month ke saath mat jodo (warna har month me same E-Com save hota hai).
-  // - taxPeriod missing/unparseable wali rows KEEP (portal format pata nahi — galat drop se achha hai risk)
-  // - parsable rows me se sirf requested period wali keep
-  // - agar parsable rows me se EK bhi requested period ka na mile (mismatchAll) tab rows=[] — caller isko
-  //   TCS-fetch-failure jaisa treat kare (missing.tcs), galat figures kabhi chupchap save na hon
+  // TCS rows ko requested period (mmYYYY) par fail-closed filter — portal ka summary page kabhi FY-wide /
+  // hidden tables ke rows de deta hai. Galat mahine ka ya period-unknown data kabhi save nahi karna.
+  // - sirf requested period se match rows rakho
+  // - doosre parsable periods ko dropped count karo
+  // - missing/unparseable period ko unverified count karo aur poora result khaali rakho; caller failure maane
   function gpFilterTcsRowsByPeriod(rows, wantFp) {
     var arr = Array.isArray(rows) ? rows : [];
     var want = gpTcsTaxPeriodToFp(wantFp);
-    var kept = [], dropped = 0;
+    var kept = [], dropped = 0, unverified = 0;
+    if (!want) {
+      return { rows: kept, kept: 0, dropped: 0, unverified: arr.length, mismatchAll: false, want: "" };
+    }
     for (var i = 0; i < arr.length; i++) {
       var r = arr[i];
       var p = r && r.taxPeriod ? gpTcsTaxPeriodToFp(r.taxPeriod) : "";
-      if (!want || !p || p === want) kept.push(r);
+      if (!p) unverified++;
+      else if (p === want) kept.push(r);
       else dropped++;
     }
-    return { rows: kept, kept: kept.length, dropped: dropped, mismatchAll: dropped > 0 && kept.length === 0, want: want };
+    return { rows: unverified ? [] : kept, kept: unverified ? 0 : kept.length, dropped: dropped, unverified: unverified, mismatchAll: dropped > 0 && kept.length === 0 && unverified === 0, want: want };
   }
 
   function gpBuildGstr2bStatusToken(flags) {

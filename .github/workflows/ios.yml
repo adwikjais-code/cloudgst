@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.68
+  RELEASE_TAG: ios-v6.3.69
 
 jobs:
   build:
@@ -123,12 +123,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.68 — 🪪 Aadhaar front/back overwrite fix)
+          ## CloudGST iPad / iPhone IPA (v6.3.69 — E-Com/TCS wrong-period guard)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🔒 Fix (v6.3.69 — E-Commerce/TCS period verification)
+          - Phone fetch ab selected FY/month se match hone wali TCS rows hi accept karta hai. Doosre period, missing/unreadable period, missing parser, ya parse error par galat figures save nahi hote; fetch partial/failure batata hai.
+          - iOS phone path ke parser namespace wiring ka regression fix; 2 naye regression tests.
 
           ### 🔧 Fix (v6.3.68 — Aadhaar FRONT+BACK ek saath select: "front par back overwrite"):
           - **Bug:** dono photos ek saath select karne par back photo ka data (address wali lines) naam/DOB/gender fields me aa jata tha — kyunki photo ka slot gallery picker ke **order** se decide hota tha jab classification unclear hoti thi.
@@ -209,5 +213,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.68 (Aadhaar front/back overwrite fix)" \
+            --title "CloudGST iPad / iPhone v6.3.69 (E-Com/TCS period guard)" \
             --notes-file notes_ios.md
