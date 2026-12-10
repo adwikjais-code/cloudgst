@@ -103,12 +103,12 @@ test("CloudGST iPad / iOS v6.3.31: Turbo Speed GST OTP Engine + No Repeat Old OT
   const proj = fs.readFileSync(path.join(ROOT, "ios/project.yml"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/ios.yml"), "utf8");
 
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.68"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"156"/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.69"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"157"/);
   assert.match(proj, /UserNotifications\.framework/);
   assert.match(proj, /BackgroundTasks\.framework/);
   assert.match(proj, /Security\.framework/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.68/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.69/);
   assert.match(wf, /runs-on:\s*macos-15-intel/);
   assert.match(plist, /com\.cloudgst\.app\.otp\.refresh/);
 
