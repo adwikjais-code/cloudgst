@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.71
+  RELEASE_TAG: ios-v6.3.72
 
 jobs:
   build:
@@ -123,12 +123,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.71 — TCS summary-period parsing)
+          ## CloudGST iPad / iPhone IPA (v6.3.72 — phone TCS parse diagnostics)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 🧰 Diagnostics (v6.3.72 — phone TCS result)
+          - Phone debug ab native fetch ke `ok` ke baad parsed TCS state, requested period, visible-table/GSTIN-row counts, period-context match, aur amount-presence log karega—GSTIN/amount ya page text log nahi karega.
+          - Login debug me CAPTCHA image ka Base64 aur client name/GSTIN nahi likhe jayenge; upgrade purana PII-bearing debug buffer clear karega aur errors ka raw message nahi likhega.
 
           ### 🔒 Fix (v6.3.71 — TCS summary-period parsing)
           - Portal ke visible TCS row se `Nov-2026` jaisa period ab headerless/extra serial-cell layouts me bhi extract hota hai. Agar row me period column na ho, tabhi single unambiguous visible summary period ko use kiya jata hai; hidden tables ignore hote hain.
@@ -222,5 +226,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.71 (TCS summary-period parsing)" \
+            --title "CloudGST iPad / iPhone v6.3.72 (phone TCS parse diagnostics)" \
             --notes-file notes_ios.md

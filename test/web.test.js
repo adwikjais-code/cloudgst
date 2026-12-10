@@ -843,9 +843,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.71"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"159"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.71/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.72"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"160"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.72/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -962,6 +962,18 @@ test("phone TCS period guard resolves the parser through its browser namespace",
   assert.match(portalSrc, /typeof periodFilter !== "function"/);
   assert.match(portalSrc, /if \(filt\.unverified\) \{[\s\S]*?outTcs\.taxPeriodUnverified = filt\.want \|\| wantFp;[\s\S]*?outTcs\.rows = \[\];/);
   assert.match(portalSrc, /parsedTcs\.taxPeriodMismatch \|\| parsedTcs\.taxPeriodUnverified/);
+  assert.match(portalSrc, /TCS parse: /, "phone debug should record parser outcome after native fetch returns");
+  assert.match(portalSrc, /tableGstinRows/);
+  assert.match(portalSrc, /context:\" \+ \(contextPeriod \? \"match\" : \"none\"\)/);
+  assert.match(portalSrc, /amounts=\" \+ \(tcsHasAmounts \? \"yes\" : \"no\"\)/);
+  assert.match(portalSrc, /const GP_DBG_KEY = \"gst_phone_debug_v2\"/);
+  assert.match(portalSrc, /localStorage\.removeItem\(\"gst_phone_debug_v1\"\)/, "upgrade must discard the legacy PII-bearing debug buffer");
+  assert.match(portalSrc, /gpPhoneDbg\(\"login start: T\"/);
+  assert.doesNotMatch(portalSrc, /gpPhoneDbg\(\"login start:[^\n]*(?:clientName|gstin|portalId)/i);
+  assert.match(portalSrc, /hasCaptcha: !!\(pres && pres\.captchaBase64\)/, "captcha presence may be logged only as a boolean");
+  assert.doesNotMatch(portalSrc, /JSON\.stringify\(pres\)/, "phone debug must not serialize the login reply or CAPTCHA base64");
+  assert.doesNotMatch(portalSrc, /String\(rawObj\.b \|\| \"\"\)\.slice\(0,\s*80\)/, "phone debug must not include raw portal text");
+  assert.match(portalSrc, /outTcs\._dbg = \"parse-error\"/, "parser errors must not echo payload snippets");
   assert.doesNotMatch(portalSrc, /typeof gpFilterTcsRowsByPeriod/);
 });
 

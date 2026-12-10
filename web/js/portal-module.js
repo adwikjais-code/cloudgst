@@ -1502,10 +1502,14 @@
           st.cooldownUntil = 0;
           st.phase = "loading_cap";
           gpRenderSerialList();
-          gpPhoneDbg("login start: " + (c.clientName || "") + " (" + (c.gstin || c.portalId || "") + ")");
+          gpPhoneDbg("login start: T" + ((Number(st.phoneSlot) || 0) + 1));
           try {
             const pres = await gpPhoneLoginStart(c, (pwCheck && pwCheck.pw) || "", st.phoneSlot || 0, st);
-            gpPhoneDbg("login reply: " + JSON.stringify(pres).slice(0, 200));
+            gpPhoneDbg("login reply: " + JSON.stringify({
+              ok: !!(pres && pres.ok), loggedIn: !!(pres && pres.loggedIn),
+              stage: String((pres && pres.stage) || ""), code: String((pres && pres.code) || ""),
+              hasCaptcha: !!(pres && pres.captchaBase64)
+            }));
             if (pres && pres.loggedIn) {          // session pehle se zinda hai -> seedha fetch ya upload
               st.phase = "idle";
               gpRenderSerialList();
@@ -1669,9 +1673,10 @@
                   return { gstin, name, gross, ret, net, igst, cgst, sgst, period };
                 };
                 const tables = Array.isArray(rawObj.tables) ? rawObj.tables : [];
-                outTcs._dbg = "tbl:" + tables.length + " | " + String(rawObj.b || "").slice(0, 80);
+                let tableGstinRows = 0;
                 for (const tbl of tables) {
                   const body = (tbl.body || []).filter(r => r.some(v => GSTIN_RE.test(String(v).trim())));
+                  tableGstinRows += body.length;
                   if (!body.length) continue;
                   const labels = buildColumnLabels(tbl.head);
                   const m = mapTcsColumns(labels);
@@ -1724,7 +1729,9 @@
                     }
                   }
                 }
+                outTcs._dbg = "tables:" + tables.length + " tableRows:" + tableGstinRows + " context:" + (contextPeriod ? "match" : "none");
                 if (!outTcs.rows.length && rawObj.b) {
+                  outTcs._dbg += " | textFallback";
                   const txt = String(rawObj.b || "");
                   const ms = Array.from(txt.matchAll(/\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3})\b/gi));
                   for (let i = 0; i < ms.length; i++) {
@@ -1767,8 +1774,10 @@
                 outTcs.totalReturned = outTcs.rows.reduce((s, r) => s + (r.returnedValue || 0), 0);
                 outTcs.totalNetValue = outTcs.rows.reduce((s, r) => s + (r.netValueSupplies || 0), 0);
                 outTcs.totalTcs = outTcs.rows.reduce((s, r) => s + (r.tcsIgst || 0) + (r.tcsCgst || 0) + (r.tcsSgst || 0), 0);
+                outTcs._dbg += " | mode:" + outTcs.mode + " kept:" + outTcs.rows.length;
               } catch (e) {
-                gpPhoneDbg("tcs parse err: " + (e && e.message));
+                // Error text JSON/payload ka snippet expose kar sakta hai; sirf generic parse state rakhein.
+                outTcs._dbg = "parse-error";
                 outTcs.rows = [];
                 outTcs.totalGrossTaxable = 0;
                 outTcs.totalReturned = 0;
@@ -1796,6 +1805,13 @@
               try {
                 const tcsRaw = await gpPhoneFetch2b("TCS|" + fy, monDisp, st.phoneSlot || 0, ctrl.signal);
                 const parsedTcs = parseTcsFromPhone(tcsRaw, wantFp);
+                const tcsParseState = parsedTcs.taxPeriodUnverified ? "period-unverified"
+                  : parsedTcs.taxPeriodMismatch ? "period-mismatch"
+                  : (parsedTcs.rows || []).length ? "rows-found" : "empty";
+                const tcsHasAmounts = Number(parsedTcs.totalGrossTaxable || 0) > 0 || Number(parsedTcs.totalTcs || 0) > 0;
+                gpPhoneDbg("TCS parse: " + tcsParseState + " period=" + wantFp + " mode=" + (parsedTcs.mode || "none")
+                  + " rows=" + ((parsedTcs.rows || []).length) + " amounts=" + (tcsHasAmounts ? "yes" : "no")
+                  + (parsedTcs._dbg ? " | " + parsedTcs._dbg : ""));
                 res2b.ecommerceTcs = parsedTcs;
                 if (parsedTcs.taxPeriodMismatch || parsedTcs.taxPeriodUnverified) {
                   // Mismatch ya period unverified — galat/andaza lagaya hua data save NAHI karna.
@@ -1815,7 +1831,7 @@
                 }
               } catch (te) {
                 if (te && te.aborted) throw te;
-                gpPhoneDbg("tcs fetch err: " + (te && te.message));
+                gpPhoneDbg("TCS fetch failed: code=" + gpPhoneDebugErrorCode(te));
                 if (te && te.code === "login_required") throw te;
                 if (!options.gstr2b) throw te;
                 res2b.status.tcs = { state: "failed", message: (te && te.message) || "TCS fetch fail" };
@@ -1892,7 +1908,7 @@
                 : (_needLogin
                   ? `🔐 ${c.clientName}: ${err.message}`
                   : `❌ ${c.clientName}: ${err.message} — 90s baad dobara try karein.`));
-              gpPhoneDbg("fetch error: " + (err && err.message));
+              gpPhoneDbg("fetch failed: code=" + gpPhoneDebugErrorCode(err));
               if (_needLogin) {
                 gpPhoneLoginClient("");
                 // phone mode: captcha/OTP wala card khud khul jata hai (portal screen nahi)
@@ -2559,10 +2575,22 @@
         return "phone";
       }
       // 📱 Phone-mode debug log (ek tap me copy karke bhej sakte hain)
-      const GP_DBG_KEY = "gst_phone_debug_v1";
+      const GP_DBG_KEY = "gst_phone_debug_v2";
+      try { localStorage.removeItem("gst_phone_debug_v1"); } catch (_) { }
+      function gpPhoneDebugErrorCode(error) {
+        const code = String(error && error.code || "").toLowerCase();
+        return /^[a-z][a-z0-9_-]{0,39}$/.test(code) ? code : "unknown";
+      }
+      function gpPhoneDebugStage(stage) {
+        return String(stage || "-").split(":").slice(0, 2).join(":").replace(/\b[0-9]{2}[A-Z0-9]{13}\b/gi, "[GSTIN]").slice(0, 80);
+      }
       function gpPhoneDbg(msg) {
         try {
-          const line = new Date().toLocaleTimeString("en-IN") + " • " + String(msg).slice(0, 300);
+          const safeMsg = String(msg)
+            .replace(/\b[0-9]{2}[A-Z0-9]{13}\b/gi, "[GSTIN]")
+            .replace(/(captchaBase64\s*[:=]\s*["']?)[A-Za-z0-9+/=_-]{16,}["']?/gi, "$1[redacted]")
+            .slice(0, 300);
+          const line = new Date().toLocaleTimeString("en-IN") + " • " + safeMsg;
           const arr = JSON.parse(localStorage.getItem(GP_DBG_KEY) || "[]");
           arr.push(line);
           while (arr.length > 60) arr.shift();
@@ -2576,7 +2604,7 @@
             + " | source: " + gpDataSource()
             + " | phone api: " + (gpPhoneAvailable() ? "yes" : "no")
             + " | login api: " + (gpPhoneLoginAvailable() ? "yes" : "no");
-          base += "\nstage: " + String(window.CloudGSTNative.phoneStage ? window.CloudGSTNative.phoneStage() : "-");
+          base += "\nstage: " + gpPhoneDebugStage(window.CloudGSTNative.phoneStage ? window.CloudGSTNative.phoneStage() : "-");
         } catch (_) { }
         let lines = [];
         try { lines = JSON.parse(localStorage.getItem(GP_DBG_KEY) || "[]"); } catch (_) { }
@@ -2743,7 +2771,7 @@
           if (!id) return reject(new Error("Phone login start nahi ho paya."));
           gpPhoneLoginId = id;
           if (stRef) stRef._phoneLoginId = id;
-          const onStage = (stage) => { if (stage) gpPhoneDbg("T" + (s + 1) + " " + stage); };
+          const onStage = (stage) => { if (stage) gpPhoneDbg("T" + (s + 1) + " " + gpPhoneDebugStage(stage)); };
           gpNativePoll(id, "Phone login (Tab " + (s + 1) + ")", 320000, onStage).then(resolve, reject);
         });
       }
@@ -2788,7 +2816,7 @@
           if (!id) return reject(new Error("Phone mode start nahi ho paya — app dobara khol kar try karein."));
           gpPhoneDbg("T" + (s + 1) + " fetch start (" + fy + ")");
           gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 200000, null, signal).then((r) => { gpPhoneDbg("T" + (s + 1) + " ok"); resolve(r); },
-            (e) => { gpPhoneDbg("T" + (s + 1) + " fail: " + (e && e.message)); reject(e); });
+            (e) => { gpPhoneDbg("T" + (s + 1) + " fail code=" + gpPhoneDebugErrorCode(e)); reject(e); });
         });
       }
 
@@ -2826,7 +2854,7 @@
           gpPhoneDbg("T" + (s + 1) + " gstr1 upload start (" + fy + ")");
           gpNativePoll(id, "Phone GSTR-1 Upload (Tab " + (s + 1) + ")", 200000, null, signal).then(
             (r) => { gpPhoneDbg("T" + (s + 1) + " gstr1 upload ok"); resolve(r); },
-            (e) => { gpPhoneDbg("T" + (s + 1) + " gstr1 upload fail: " + (e && e.message)); reject(e); }
+            (e) => { gpPhoneDbg("T" + (s + 1) + " gstr1 upload fail code=" + gpPhoneDebugErrorCode(e)); reject(e); }
           );
         });
       }
