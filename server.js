@@ -160,8 +160,37 @@ function mapTcsColumns(labels) {
 }
 
 function looksLikePeriod(v) {
-  const s = String(v).trim();
-  return /^\d{6}$/.test(s) || /^\d{2}[-\/]\d{4}$/.test(s) || /^[A-Za-z]{3,9}[-\s,]*\d{2,4}$/.test(s);
+  return !!tcsTaxPeriodToFp(String(v == null ? "" : v).trim());
+}
+
+function findTcsPeriodInCells(cells) {
+  for (const value of Array.isArray(cells) ? cells : []) {
+    const period = String(value == null ? "" : value).trim();
+    if (period && tcsTaxPeriodToFp(period)) return period;
+  }
+  return "";
+}
+
+function findTcsPeriodInText(text) {
+  const s = String(text == null ? "" : text);
+  const month = "(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)";
+  const patterns = [
+    new RegExp("\\b" + month + "[-\\s,]*\\d{2,4}\\b", "gi"),
+    new RegExp("\\b\\d{1,2}[-\\s,]+" + month + "[-\\s,]+\\d{2,4}\\b", "gi"),
+    /\b(?:0?[1-9]|1[0-2])[-/.]\d{4}\b/g,
+    /\b\d{4}[-/.](?:0?[1-9]|1[0-2])\b/g,
+    /\b(?:0[1-9]|1[0-2])\d{4}\b/g
+  ];
+  let foundFp = "", foundValue = "";
+  for (const pattern of patterns) {
+    for (const candidate of s.match(pattern) || []) {
+      const fp = tcsTaxPeriodToFp(candidate);
+      if (!fp) continue;
+      if (foundFp && foundFp !== fp) return "";
+      if (!foundFp) { foundFp = fp; foundValue = candidate.trim(); }
+    }
+  }
+  return foundValue;
 }
 
 // tables = [{head:[[{t,cs,rs}]], body:[[cell,...]]}]
@@ -228,11 +257,13 @@ function filterTcsRowsByPeriod(rows, wantFp) {
   };
 }
 
-function parseTcsTables(tables, wantFp) {
+function parseTcsTables(tables, wantFp, contextFp) {
   let rows = [];
   const warnings = [];
   const headersSeen = [];
   let mode = "none";
+  const wantedPeriod = tcsTaxPeriodToFp(wantFp);
+  const verifiedContextPeriod = wantedPeriod && tcsTaxPeriodToFp(contextFp) === wantedPeriod ? wantedPeriod : "";
 
   for (const tbl of tables || []) {
     const body = (tbl.body || []).filter(r => r.some(v => GSTIN_RE.test(String(v).trim())));
@@ -253,7 +284,7 @@ function parseTcsTables(tables, wantFp) {
         rows.push({
           ecoGstin: gstin.toUpperCase(),
           ecoName: (m.name >= 0 && String(r[m.name] || "").trim()) || "E-Commerce Operator",
-          taxPeriod: m.period >= 0 ? String(r[m.period] || "").trim() : "",
+          taxPeriod: (m.period >= 0 ? String(r[m.period] || "").trim() : "") || findTcsPeriodInCells(r) || verifiedContextPeriod,
           grossTaxableAmount: gross, returnedValue: returned, netValueSupplies: net,
           tcsIgst: m.igst >= 0 ? amt0(r[m.igst]) : 0,
           tcsCgst: m.cgst >= 0 ? amt0(r[m.cgst]) : 0,
@@ -267,15 +298,34 @@ function parseTcsTables(tables, wantFp) {
       for (const r of body) {
         const gi = r.findIndex(v => GSTIN_RE.test(String(v).trim()));
         const gstin = String(r[gi]).trim();
-        const name = r.find((v, i) => i !== gi && isNaN(parseAmt(v)) && !looksLikePeriod(v) && String(v).trim().length > 2) || "E-Commerce Operator";
-        const a = r.slice(gi + 1)
-          .filter(v => !/^\d{6}$/.test(String(v).trim()) && !looksLikePeriod(v))
-          .map(parseAmt).filter(n => !isNaN(n));
-        let gross = a[0] || 0, returned = 0, net, igst, cgst, sgst;
-        if (a.length >= 6) { returned = a[1]; net = a[2]; igst = a[3]; cgst = a[4]; sgst = a[5]; }
-        else { net = a.length > 1 ? a[1] : gross; igst = a[2] || 0; cgst = a[3] || 0; sgst = a[4] || 0; }
-        rows.push({ ecoGstin: gstin.toUpperCase(), ecoName: name, grossTaxableAmount: gross, returnedValue: returned,
-          netValueSupplies: net, tcsIgst: igst || 0, tcsCgst: cgst || 0, tcsSgst: sgst || 0, rawCells: r, lowConfidence: true });
+        const shift = m.gstin >= 0 ? gi - m.gstin : 0;
+        const atColumn = index => index >= 0 && index + shift >= 0 && index + shift < r.length ? r[index + shift] : "";
+        const name = (m.name >= 0 ? String(atColumn(m.name) || "").trim() : "")
+          || r.find((v, i) => i !== gi && isNaN(parseAmt(v)) && !looksLikePeriod(v) && String(v).trim().length > 2)
+          || "E-Commerce Operator";
+        const mappedGross = m.gross >= 0 ? parseAmt(atColumn(m.gross)) : NaN;
+        let gross, returned, net, igst, cgst, sgst;
+        if (!isNaN(mappedGross)) {
+          gross = mappedGross;
+          returned = m.ret >= 0 ? amt0(atColumn(m.ret)) : 0;
+          net = m.net >= 0 ? amt0(atColumn(m.net)) : (m.ret >= 0 ? gross - returned : gross);
+          igst = m.igst >= 0 ? amt0(atColumn(m.igst)) : 0;
+          cgst = m.cgst >= 0 ? amt0(atColumn(m.cgst)) : 0;
+          sgst = m.sgst >= 0 ? amt0(atColumn(m.sgst)) : 0;
+        } else {
+          const a = r.slice(gi + 1)
+            .filter(v => !/^\d{6}$/.test(String(v).trim()) && !looksLikePeriod(v))
+            .map(parseAmt).filter(n => !isNaN(n));
+          gross = a[0] || 0;
+          returned = 0;
+          if (a.length >= 6) { returned = a[1]; net = a[2]; igst = a[3]; cgst = a[4]; sgst = a[5]; }
+          else { net = a.length > 1 ? a[1] : gross; igst = a[2] || 0; cgst = a[3] || 0; sgst = a[4] || 0; }
+        }
+        const headerPeriod = m.period >= 0 ? String(atColumn(m.period) || "").trim() : "";
+        rows.push({ ecoGstin: gstin.toUpperCase(), ecoName: name,
+          taxPeriod: headerPeriod || findTcsPeriodInCells(r) || verifiedContextPeriod,
+          grossTaxableAmount: gross, returnedValue: returned, netValueSupplies: net,
+          tcsIgst: igst || 0, tcsCgst: cgst || 0, tcsSgst: sgst || 0, rawCells: r, lowConfidence: true });
       }
     }
   }
@@ -2217,7 +2267,16 @@ function startServer() {
           mark("summaryPage", { buttons: snap.buttons });
           dbg.steps.tcsBodyExcerpt = snap.bodyText.slice(0, 1500);
 
-          const parsed = parseTcsTables(snap.tables, (typeof per !== "undefined" && per && per.period) ? per.period : "");
+          const requestedTcsPeriod = (typeof per !== "undefined" && per && per.period) ? per.period : "";
+          const summaryBodyText = String(snap.bodyText || "");
+          const summaryAt = summaryBodyText.search(/TCS\s+Credit\s+Received\s*-\s*Summary/i);
+          const summaryText = summaryAt >= 0
+            ? summaryBodyText.slice(Math.max(0, summaryAt - 500), summaryAt + 1500)
+            : summaryBodyText.slice(0, 1500);
+          const visibleTcsPeriod = findTcsPeriodInText(summaryText);
+          const contextTcsPeriod = tcsTaxPeriodToFp(visibleTcsPeriod) === tcsTaxPeriodToFp(requestedTcsPeriod) ? visibleTcsPeriod : "";
+          dbg.steps.tcsPeriodContext = { visible: visibleTcsPeriod || "", verified: !!contextTcsPeriod };
+          const parsed = parseTcsTables(snap.tables, requestedTcsPeriod, contextTcsPeriod);
           dbg.steps.tcsParseMode = parsed.mode;
           dbg.steps.tcsHeaders = parsed.headersSeen;
           dbg.steps.tcsTableCount = snap.tables.length;
@@ -2474,6 +2533,7 @@ function startServer() {
 
 module.exports = {
   parseTcsRecordCount, parseAmt, buildColumnLabels, mapTcsColumns, parseTcsTables, parseNoticeTables, tcsTaxPeriodToFp, filterTcsRowsByPeriod,
+  findTcsPeriodInCells, findTcsPeriodInText,
   summarizeGstr2B, periodFor, safeFileName, getQuarterForMonth, ERR_TEXT_RE, OK_TEXT_RE,
   // naye helpers bhi test ke liye bahar (browser ke bina testable)
   readJsonFilesFromBuffer, buildB2bSellers, partialOutcome, getMonthName, normalizePeriod,

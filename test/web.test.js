@@ -294,6 +294,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const mainAct = fs.readFileSync(path.join(androidJavaDir, "MainActivity.java"), "utf8");
   const phoneLogin = fs.readFileSync(path.join(androidJavaDir, "PhoneLogin.java"), "utf8");
   const phoneFetch = fs.readFileSync(path.join(androidJavaDir, "PhoneFetch.java"), "utf8");
+  const iosPhoneFetch = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "PhoneFetch.swift"), "utf8");
   const portalJs = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
 
   // MainActivity: never surfaces loginOverlay / visible WebView, preserves BuildConfig version + separate payload locks
@@ -317,6 +318,10 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(phoneFetch, /wv\.setAlpha\(0f\)/);
   assert.match(phoneFetch, /MAX_DOWNLOAD_BYTES/);
   assert.match(phoneFetch, /startsWith\("<"\)/);
+  assert.match(phoneFetch, /Q\('table'\)\.filter\(V\)/, "Android PhoneFetch TCS scrape must ignore hidden tables like the bridge scraper");
+  assert.match(iosPhoneFetch, /Q\('table'\)\.filter\(V\)/, "iOS PhoneFetch TCS scrape must ignore hidden tables like the bridge scraper");
+  assert.match(phoneFetch, /context:sc/);
+  assert.match(iosPhoneFetch, /context:sc/);
 
   // portal-module: never opens native portal login overlay
   assert.doesNotMatch(portalJs, /phoneLoginVisible\(true\)/);
@@ -838,9 +843,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.70"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"158"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.70/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.71"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"159"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.71/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -890,6 +895,21 @@ test("gstr2b-parser: gpTcsTaxPeriodToFp handles mmYYYY, separators, yyyy-mm and 
   assert.equal(gpTcsTaxPeriodToFp("Total"), "");
 });
 
+test("gstr2b-parser: finds explicit period cells/text from the TCS summary before filtering", () => {
+  const { gpTcsFindPeriodInCells, gpTcsFindPeriodInText, gpFilterTcsRowsByPeriod } = gstr2bParser;
+  const row = ["1", "09EMJPB3234G1Z8", "E-COMMERCE OPERATOR", "1,22,500.00", "0.00", "1,22,500.00", "613.00", "Nov-2026"];
+  const cellPeriod = gpTcsFindPeriodInCells(row);
+  assert.equal(cellPeriod, "Nov-2026");
+  assert.equal(gpTcsFindPeriodInText("09EMJPB3234G1Z8 E-COMMERCE OPERATOR Nov-2026 1,22,500.00 613.00"), "Nov-2026");
+  assert.equal(gpTcsFindPeriodInText("09EMJPB3234G1Z8 E-COMMERCE OPERATOR 1,22,500.00 613.00"), "");
+  assert.equal(gpTcsFindPeriodInText("Summary Nov-2026 Oct-2026"), "", "ambiguous page text must not establish period context");
+  const filtered = gpFilterTcsRowsByPeriod([{ taxPeriod: cellPeriod, grossTaxableAmount: 122500, tcsIgst: 613 }], "112026");
+  assert.equal(filtered.rows.length, 1);
+  assert.equal(filtered.unverified, 0);
+  assert.equal(filtered.rows[0].grossTaxableAmount, 122500);
+  assert.equal(filtered.rows[0].tcsIgst, 613);
+});
+
 test("gstr2b-parser: gpFilterTcsRowsByPeriod keeps only requested-period rows and counts unknown periods", () => {
   const { gpFilterTcsRowsByPeriod } = gstr2bParser;
   const mk = (taxPeriod) => ({ ecoGstin: "29AABCU9603R1ZM", taxPeriod, grossTaxableAmount: 100 });
@@ -931,7 +951,14 @@ test("phone TCS period guard resolves the parser through its browser namespace",
   vm.runInNewContext(parserSrc, browser);
   assert.equal(typeof browser.Gstr2bParser.gpFilterTcsRowsByPeriod, "function");
   assert.equal(typeof browser.gpFilterTcsRowsByPeriod, "undefined");
+  assert.equal(typeof browser.Gstr2bParser.gpTcsFindPeriodInCells, "function");
+  assert.equal(typeof browser.Gstr2bParser.gpTcsFindPeriodInText, "function");
   assert.match(portalSrc, /window\.Gstr2bParser\s*&&\s*window\.Gstr2bParser\.gpFilterTcsRowsByPeriod/);
+  assert.match(portalSrc, /periodFromCells\(r\)/);
+  assert.match(portalSrc, /periodFromText\(ch\)/);
+  assert.match(portalSrc, /normalizePeriod\(pagePeriod\) === wantedPeriod/);
+  assert.match(portalSrc, /periodFromText\(rawObj\.context \|\| rawObj\.b \|\| ""\)/);
+  assert.match(portalSrc, /periodFromCells\(r\) \|\| contextPeriod/);
   assert.match(portalSrc, /typeof periodFilter !== "function"/);
   assert.match(portalSrc, /if \(filt\.unverified\) \{[\s\S]*?outTcs\.taxPeriodUnverified = filt\.want \|\| wantFp;[\s\S]*?outTcs\.rows = \[\];/);
   assert.match(portalSrc, /parsedTcs\.taxPeriodMismatch \|\| parsedTcs\.taxPeriodUnverified/);

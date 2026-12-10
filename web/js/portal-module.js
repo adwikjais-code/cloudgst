@@ -1630,7 +1630,19 @@
                   return neg ? -n : n;
                 };
                 const amt0 = (v) => { const n = parseAmt(v); return isNaN(n) ? 0 : n; };
-                const looksLikePeriod = (v) => { const s = String(v).trim(); return /^\d{6}$/.test(s) || /^\d{2}[-\/]\d{4}$/.test(s) || /^[A-Za-z]{3,9}[-\s,]*\d{2,4}$/.test(s); };
+                const periodApi = window.Gstr2bParser || {};
+                const periodFromCells = (cells) => typeof periodApi.gpTcsFindPeriodInCells === "function" ? periodApi.gpTcsFindPeriodInCells(cells) : "";
+                const periodFromText = (text) => typeof periodApi.gpTcsFindPeriodInText === "function" ? periodApi.gpTcsFindPeriodInText(text) : "";
+                const looksLikePeriod = (v) => {
+                  const normalizer = periodApi.gpTcsTaxPeriodToFp;
+                  if (typeof normalizer === "function" && normalizer(v)) return true;
+                  const s = String(v).trim();
+                  return /^\d{6}$/.test(s) || /^\d{2}[-\/]\d{4}$/.test(s) || /^[A-Za-z]{3,9}[-\s,]*\d{2,4}$/.test(s);
+                };
+                const normalizePeriod = periodApi.gpTcsTaxPeriodToFp;
+                const wantedPeriod = typeof normalizePeriod === "function" ? normalizePeriod(wantFp) : "";
+                const pagePeriod = periodFromText(rawObj.context || rawObj.b || "");
+                const contextPeriod = wantedPeriod && typeof normalizePeriod === "function" && normalizePeriod(pagePeriod) === wantedPeriod ? wantedPeriod : "";
                 const buildColumnLabels = (head) => {
                   const labels = [], occupied = [];
                   (head || []).forEach((row, r) => {
@@ -1674,7 +1686,7 @@
                       outTcs.rows.push({
                         ecoGstin: gstin.toUpperCase(),
                         ecoName: (m.name >= 0 && String(r[m.name] || "").trim()) || "E-Commerce Operator",
-                        taxPeriod: m.period >= 0 ? String(r[m.period] || "").trim() : "",
+                        taxPeriod: (m.period >= 0 ? String(r[m.period] || "").trim() : "") || periodFromCells(r) || contextPeriod,
                         grossTaxableAmount: gross, returnedValue: returned, netValueSupplies: net,
                         tcsIgst: m.igst >= 0 ? amt0(r[m.igst]) : 0,
                         tcsCgst: m.cgst >= 0 ? amt0(r[m.cgst]) : 0,
@@ -1686,12 +1698,29 @@
                     for (const r of body) {
                       const gi = r.findIndex(v => GSTIN_RE.test(String(v).trim()));
                       const gstin = String(r[gi]).trim();
-                      const name = r.find((v, i) => i !== gi && isNaN(parseAmt(v)) && !looksLikePeriod(v) && String(v).trim().length > 2) || "E-Commerce Operator";
-                      const a = r.slice(gi + 1).filter(v => !/^\d{6}$/.test(String(v).trim()) && !looksLikePeriod(v)).map(parseAmt).filter(n => !isNaN(n));
-                      let gross = a[0] || 0, returned = 0, net, igst, cgst, sgst;
-                      if (a.length >= 6) { returned = a[1]; net = a[2]; igst = a[3]; cgst = a[4]; sgst = a[5]; }
-                      else { net = a.length > 1 ? a[1] : gross; igst = a[2] || 0; cgst = a[3] || 0; sgst = a[4] || 0; }
-                      outTcs.rows.push({ ecoGstin: gstin.toUpperCase(), ecoName: name, grossTaxableAmount: gross, returnedValue: returned, netValueSupplies: net, tcsIgst: igst || 0, tcsCgst: cgst || 0, tcsSgst: sgst || 0 });
+                      const shift = m.gstin >= 0 ? gi - m.gstin : 0;
+                      const atColumn = (index) => index >= 0 && index + shift >= 0 && index + shift < r.length ? r[index + shift] : "";
+                      const name = (m.name >= 0 ? String(atColumn(m.name) || "").trim() : "")
+                        || r.find((v, i) => i !== gi && isNaN(parseAmt(v)) && !looksLikePeriod(v) && String(v).trim().length > 2)
+                        || "E-Commerce Operator";
+                      const mappedGross = m.gross >= 0 ? parseAmt(atColumn(m.gross)) : NaN;
+                      let gross, returned, net, igst, cgst, sgst;
+                      if (!isNaN(mappedGross)) {
+                        gross = mappedGross;
+                        returned = m.ret >= 0 ? amt0(atColumn(m.ret)) : 0;
+                        net = m.net >= 0 ? amt0(atColumn(m.net)) : (m.ret >= 0 ? gross - returned : gross);
+                        igst = m.igst >= 0 ? amt0(atColumn(m.igst)) : 0;
+                        cgst = m.cgst >= 0 ? amt0(atColumn(m.cgst)) : 0;
+                        sgst = m.sgst >= 0 ? amt0(atColumn(m.sgst)) : 0;
+                      } else {
+                        const a = r.slice(gi + 1).filter(v => !/^\d{6}$/.test(String(v).trim()) && !looksLikePeriod(v)).map(parseAmt).filter(n => !isNaN(n));
+                        gross = a[0] || 0;
+                        returned = 0;
+                        if (a.length >= 6) { returned = a[1]; net = a[2]; igst = a[3]; cgst = a[4]; sgst = a[5]; }
+                        else { net = a.length > 1 ? a[1] : gross; igst = a[2] || 0; cgst = a[3] || 0; sgst = a[4] || 0; }
+                      }
+                      const headerPeriod = m.period >= 0 ? String(atColumn(m.period) || "").trim() : "";
+                      outTcs.rows.push({ ecoGstin: gstin.toUpperCase(), ecoName: name, taxPeriod: headerPeriod || periodFromCells(r) || contextPeriod, grossTaxableAmount: gross, returnedValue: returned, netValueSupplies: net, tcsIgst: igst || 0, tcsCgst: cgst || 0, tcsSgst: sgst || 0 });
                     }
                   }
                 }
@@ -1702,11 +1731,12 @@
                     const gstin = ms[i][1].toUpperCase();
                     const ch = txt.slice(ms[i].index + 15, i + 1 < ms.length ? ms[i + 1].index : txt.length).split(/\b(?:BACK|REJECT|ACCEPT|Total)\b/i)[0].trim();
                     const nm = Array.from(ch.matchAll(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g)).map(x => parseFloat(x[0].replace(/,/g, "")));
+                    const taxPeriod = periodFromText(ch) || contextPeriod;
                     const ecoName = (ch.split(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[-\s]20\d{2}\b|\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/i)[0] || "").replace(/\s+/g, " ").trim() || "E-Commerce Operator";
                     let gross = nm[0] || 0, ret = 0, net = gross, igst = 0, cgst = 0, sgst = 0;
                     if (nm.length >= 6) { ret = nm[1]; net = nm[2]; igst = nm[3]; cgst = nm[4]; sgst = nm[5]; }
                     else if (nm.length >= 4) { net = nm[1]; igst = nm[2]; cgst = nm[3]; sgst = nm[4] || 0; }
-                    outTcs.rows.push({ ecoGstin: gstin, ecoName, grossTaxableAmount: gross, returnedValue: ret, netValueSupplies: net, tcsIgst: igst, tcsCgst: cgst, tcsSgst: sgst });
+                    outTcs.rows.push({ ecoGstin: gstin, ecoName, taxPeriod, grossTaxableAmount: gross, returnedValue: ret, netValueSupplies: net, tcsIgst: igst, tcsCgst: cgst, tcsSgst: sgst });
                   }
                 }
                 // Period ko namespace se lo: filter `Gstr2bParser` API par hai, direct global nahi.

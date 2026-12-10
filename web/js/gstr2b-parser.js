@@ -236,6 +236,41 @@
     return "";
   }
 
+  function gpTcsFindPeriodInCells(cells) {
+    var arr = Array.isArray(cells) ? cells : [];
+    for (var i = 0; i < arr.length; i++) {
+      var value = String(arr[i] == null ? "" : arr[i]).trim();
+      if (value && gpTcsTaxPeriodToFp(value)) return value;
+    }
+    return "";
+  }
+
+  // Extract only recognizable period-shaped substrings from the visible row text fallback.
+  // A free-form chunk is never itself treated as a tax period.
+  function gpTcsFindPeriodInText(text) {
+    var s = String(text == null ? "" : text);
+    var month = "(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)";
+    var patterns = [
+      new RegExp("\\b" + month + "[-\\s,]*\\d{2,4}\\b", "gi"),
+      new RegExp("\\b\\d{1,2}[-\\s,]+" + month + "[-\\s,]+\\d{2,4}\\b", "gi"),
+      /\b(?:0?[1-9]|1[0-2])[-/.]\d{4}\b/g,
+      /\b\d{4}[-/.](?:0?[1-9]|1[0-2])\b/g,
+      /\b(?:0[1-9]|1[0-2])\d{4}\b/g
+    ];
+    var foundFp = "", foundValue = "";
+    for (var p = 0; p < patterns.length; p++) {
+      var matches = s.match(patterns[p]) || [];
+      for (var j = 0; j < matches.length; j++) {
+        var candidate = String(matches[j]).trim();
+        var fp = gpTcsTaxPeriodToFp(candidate);
+        if (!fp) continue;
+        if (foundFp && foundFp !== fp) return "";
+        if (!foundFp) { foundFp = fp; foundValue = candidate; }
+      }
+    }
+    return foundValue;
+  }
+
   // TCS rows ko requested period (mmYYYY) par fail-closed filter — portal ka summary page kabhi FY-wide /
   // hidden tables ke rows de deta hai. Galat mahine ka ya period-unknown data kabhi save nahi karna.
   // - sirf requested period se match rows rakho
@@ -392,6 +427,8 @@
     gpBuildGstr2bStatusToken: gpBuildGstr2bStatusToken,
     gpMergePortalSaveData: gpMergePortalSaveData,
     gpTcsTaxPeriodToFp: gpTcsTaxPeriodToFp,
+    gpTcsFindPeriodInCells: gpTcsFindPeriodInCells,
+    gpTcsFindPeriodInText: gpTcsFindPeriodInText,
     gpFilterTcsRowsByPeriod: gpFilterTcsRowsByPeriod
   };
 });

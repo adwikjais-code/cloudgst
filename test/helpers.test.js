@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const {
   periodFor, getMonthName, getQuarterForMonth, parseAmt, buildColumnLabels,
   mapTcsColumns, parseTcsTables, parseTcsRecordCount, parseNoticeTables, tcsTaxPeriodToFp,
-  filterTcsRowsByPeriod,
+  filterTcsRowsByPeriod, findTcsPeriodInCells, findTcsPeriodInText,
   summarizeGstr2B, safeFileName, readJsonFilesFromBuffer, buildB2bSellers,
   normalizePeriod, partialOutcome, ERR_TEXT_RE, OK_TEXT_RE
 } = require("../server.js");
@@ -197,22 +197,99 @@ test("parseTcsTables: net column na ho to gross - returned", () => {
   assert.equal(out.rows[0].netValueSupplies, 800);
 });
 
+test("parseTcsTables: unlabeled row period is still verified when table headers exist", () => {
+  const tables = [{
+    head: [row("GSTIN/UIN", "Trade Name", "Gross Taxable Value", "Returned Value", "Net Taxable Value", "Integrated Tax", "Central Tax", "State/UT Tax", "Other")],
+    body: [["09EMJPB3234G1Z8", "E-COMMERCE OPERATOR", "1,22,500.00", "0.00", "1,22,500.00", "613.00", "0.00", "0.00", "Nov-2026"]]
+  }];
+  const out = parseTcsTables(tables, "112026");
+  assert.equal(out.mode, "header");
+  assert.equal(out.rows.length, 1);
+  assert.equal(out.rows[0].taxPeriod, "Nov-2026");
+  assert.equal(out.rows[0].grossTaxableAmount, 122500);
+  assert.equal(out.totals.totalTcs, 613);
+  assert.equal(out.taxPeriodUnverified, 0);
+});
+
+test("parseTcsTables: semantic headers survive an extra serial/period cell in the portal row", () => {
+  const tables = [{
+    head: [row("GSTIN/UIN", "Trade Name", "Gross Taxable Value", "Returned Value", "Net Taxable Value", "Integrated Tax", "Central Tax", "State/UT Tax")],
+    body: [["1", "09EMJPB3234G1Z8", "E-COMMERCE OPERATOR", "1,22,500.00", "0.00", "1,22,500.00", "613.00", "0.00", "0.00", "Nov-2026"]]
+  }];
+  const out = parseTcsTables(tables, "112026");
+  assert.equal(out.mode, "fallback");
+  assert.equal(out.rows.length, 1);
+  assert.equal(out.rows[0].ecoName, "E-COMMERCE OPERATOR");
+  assert.equal(out.rows[0].taxPeriod, "Nov-2026");
+  assert.equal(out.rows[0].grossTaxableAmount, 122500);
+  assert.equal(out.rows[0].netValueSupplies, 122500);
+  assert.equal(out.rows[0].tcsIgst, 613);
+  assert.equal(out.totals.totalTcs, 613);
+});
+
 test("parseTcsTables: thead na ho (fallback) to anuman se padhe par warning de", () => {
   const tables = [{
     head: [],
     body: [["1", "29AABCU9603R1ZM", "FLAIPKART", "1,00,000.00", "10,000.00", "90,000.00", "2,000.00", "1,000.00", "1,000.00", "102026"]]
   }];
-  const out = parseTcsTables(tables);
+  const out = parseTcsTables(tables, "102026");
   assert.equal(out.mode, "fallback");
   assert.equal(out.rows.length, 1);
   assert.equal(out.rows[0].ecoGstin, "29AABCU9603R1ZM");
   assert.equal(out.rows[0].ecoName, "FLAIPKART");
+  assert.equal(out.rows[0].taxPeriod, "102026");
   assert.equal(out.rows[0].grossTaxableAmount, 100000);
   assert.equal(out.rows[0].returnedValue, 10000);
   assert.equal(out.rows[0].netValueSupplies, 90000);
   assert.equal(out.rows[0].tcsIgst, 2000);
   assert.equal(out.rows[0].lowConfidence, true);
+  assert.equal(out.taxPeriodUnverified, 0);
   assert.equal(out.warnings.length, 1);
+});
+
+test("parseTcsTables: Nov-2026 portal row stays verified in headerless fallback (screenshot regression)", () => {
+  const row = [
+    "1", "09EMJPB3234G1Z8", "E-COMMERCE OPERATOR",
+    "1,22,500.00", "0.00", "1,22,500.00", "613.00", "0.00", "0.00", "Nov-2026"
+  ];
+  const out = parseTcsTables([{ head: [], body: [row] }], "112026");
+  assert.equal(out.mode, "fallback");
+  assert.equal(out.taxPeriodUnverified, 0);
+  assert.equal(out.taxPeriodMismatch, false);
+  assert.equal(out.rows.length, 1);
+  assert.equal(out.rows[0].taxPeriod, "Nov-2026");
+  assert.equal(out.rows[0].grossTaxableAmount, 122500);
+  assert.equal(out.rows[0].returnedValue, 0);
+  assert.equal(out.rows[0].netValueSupplies, 122500);
+  assert.equal(out.rows[0].tcsIgst, 613);
+  assert.equal(out.totals.totalGrossTaxable, 122500);
+  assert.equal(out.totals.totalTcs, 613);
+});
+
+test("parseTcsTables: visible summary period can verify rows that omit a period cell", () => {
+  const row = ["1", "09EMJPB3234G1Z8", "E-COMMERCE OPERATOR", "1,22,500.00", "0.00", "1,22,500.00", "613.00", "0.00", "0.00"];
+  assert.equal(findTcsPeriodInCells(["GSTIN", "Nov-2026"]), "Nov-2026");
+  const visiblePeriod = findTcsPeriodInText("TCS Credit Received - Summary Tax Period: Nov-2026");
+  assert.equal(visiblePeriod, "Nov-2026");
+  assert.equal(findTcsPeriodInText("TCS Credit Received - Summary Nov-2026 Oct-2026"), "", "ambiguous summary must not infer a period");
+  const out = parseTcsTables([{ head: [], body: [row] }], "112026", visiblePeriod);
+  assert.equal(out.rows.length, 1);
+  assert.equal(out.rows[0].taxPeriod, "112026");
+  assert.equal(out.rows[0].grossTaxableAmount, 122500);
+  assert.equal(out.totals.totalTcs, 613);
+  assert.equal(out.taxPeriodUnverified, 0);
+
+  const wrongPeriod = parseTcsTables([{ head: [], body: [row] }], "112026", "Oct-2026");
+  assert.equal(wrongPeriod.rows.length, 0);
+  assert.equal(wrongPeriod.taxPeriodUnverified, 1);
+});
+
+test("parseTcsTables: unknown period in fallback remains failed closed", () => {
+  const row = ["1", "09EMJPB3234G1Z8", "E-COMMERCE OPERATOR", "1,22,500.00", "0.00", "1,22,500.00", "613.00", "0.00", "0.00"];
+  const out = parseTcsTables([{ head: [], body: [row] }], "112026");
+  assert.equal(out.rows.length, 0);
+  assert.equal(out.taxPeriodUnverified, 1);
+  assert.equal(out.totals.totalGrossTaxable, 0);
 });
 
 test("parseTcsTables: koi GSTIN row nahi -> khaali result, mode none", () => {
