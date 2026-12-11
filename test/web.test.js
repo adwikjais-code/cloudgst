@@ -307,7 +307,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.3\.68'/);
+  assert.match(gradle, /versionName\s+'6\.3\.72'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -596,7 +596,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.68/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.72/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -698,7 +698,7 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
     assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
     assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
   }
-  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.68/, "index.html must load js/wa-queue.js");
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.72/, "index.html must load js/wa-queue.js");
   assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
   assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
   assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
@@ -809,9 +809,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.68"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"156"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.68/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.72"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"160"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.72/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -861,14 +861,22 @@ test("gstr2b-parser: gpTcsTaxPeriodToFp handles mmYYYY, separators, yyyy-mm and 
   assert.equal(gpTcsTaxPeriodToFp("Total"), "");
 });
 
-test("gstr2b-parser: gpFilterTcsRowsByPeriod keeps requested-period + unparseable rows, drops other months", () => {
+test("gstr2b-parser: gpFilterTcsRowsByPeriod fail-closed — unverified-period rows par poora result khaali (galat month kabhi save nahi)", () => {
   const { gpFilterTcsRowsByPeriod } = gstr2bParser;
   const mk = (taxPeriod) => ({ ecoGstin: "29AABCU9603R1ZM", taxPeriod, grossTaxableAmount: 100 });
   const rows = [mk("092026"), mk("112026"), mk("October 2026"), mk("Unknown"), mk(""), mk("112026")];
   const out = gpFilterTcsRowsByPeriod(rows, "112026");
-  assert.equal(out.rows.length, 4); // 2x 112026 + unparseable + empty
-  assert.equal(out.dropped, 2);
-  assert.equal(out.mismatchAll, false);
+  // "Unknown" + "" unverified hain → fail-closed: rows poora khaali (caller failure maane)
+  assert.equal(out.rows.length, 0);
+  assert.equal(out.kept, 0);
+  assert.equal(out.dropped, 2);      // 092026 + October 2026
+  assert.equal(out.unverified, 2);   // "Unknown" + ""
+  assert.equal(out.mismatchAll, false); // unverified case mismatchAll nahi
+  // Sab rows parseable + requested month ke hon to normal keep
+  const clean = gpFilterTcsRowsByPeriod([mk("112026"), mk("Nov 2026"), mk("11/2026")], "112026");
+  assert.equal(clean.rows.length, 3);
+  assert.equal(clean.kept, 3);
+  assert.equal(clean.unverified, 0);
 });
 
 test("gstr2b-parser: gpFilterTcsRowsByPeriod flags mismatchAll when everything belongs to other periods", () => {
@@ -878,9 +886,24 @@ test("gstr2b-parser: gpFilterTcsRowsByPeriod flags mismatchAll when everything b
   assert.equal(out.rows.length, 0);
   assert.equal(out.dropped, 2);
   assert.equal(out.mismatchAll, true);
+  // Sirf unparseable period wali rows → unverified count, fail-closed empty (pehle "keep all" hota tha)
   const keepAll = gpFilterTcsRowsByPeriod([{ taxPeriod: "" }], "112026");
-  assert.equal(keepAll.rows.length, 1);
+  assert.equal(keepAll.rows.length, 0);
+  assert.equal(keepAll.unverified, 1);
   assert.equal(keepAll.mismatchAll, false);
+  // want hi missing ho to bhi fail-closed (sab rows unverified)
+  const noWant = gpFilterTcsRowsByPeriod([{ taxPeriod: "112026" }, { taxPeriod: "" }], "");
+  assert.equal(noWant.rows.length, 0);
+  assert.equal(noWant.unverified, 2);
+  assert.equal(noWant.want, "");
+});
+
+test("gstr2b-parser: gpTcsFindPeriodInCells/gpTcsFindPeriodInText — row se period detect (cells vs free text)", () => {
+  const { gpTcsFindPeriodInCells, gpTcsFindPeriodInText } = gstr2bParser;
+  assert.equal(gpTcsFindPeriodInCells(["29AABCU9603R1ZM", "Operator", "112026", "100"]), "112026");
+  assert.equal(gpTcsFindPeriodInCells(["29AABCU9603R1ZM", "Operator", "100"]), ""); // koi period nahi
+  assert.equal(gpTcsFindPeriodInText("Summary page for Nov 2026 — 2 rows"), "Nov 2026");
+  assert.equal(gpTcsFindPeriodInText("some random chunk 100 200"), ""); // free-form chunk period NAHI
 });
 
 test("gstr2b-parser: FY-wide table rows are cut down to the requested month (identical-ecom regression)", () => {

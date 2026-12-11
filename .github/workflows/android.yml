@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.68
+  RELEASE_TAG: android-v6.3.72
 
 jobs:
   build:
@@ -120,13 +120,19 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.68 — 🪪 Aadhaar front/back overwrite fix)
+          ## CloudGST Android APK (v6.3.72 — 🔄 Drive iOS build sync + GSTR-2B/TCS fixes)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.68.apk** download karein.
+          1. Neeche **CloudGST-v6.3.72.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
+
+          Naya v6.3.72 Update (🔄 Drive iOS build 6.3.72 se sync — sare platforms):
+          - 📊 **GSTR-2B/E-Com (TCS):** period detection fail-closed — galat mahine ya unknown-period wali rows kabhi save nahi hoti (`unverified`/`dropped` accounting); period ab cells/text dono se detect hota hai; column-mapping (shift) robust.
+          - 🪪 **PAN/Aadhaar Saved Records ab aur majboot:** records union-by-id merge (stale load se kabhi nahi mit-ti), browser-session backup (page reload par data wapas), typed values bhi save se pehle auto-capture.
+          - 📦 **Bundled vendor files:** pdf.min.js + pdf.worker.min.js + tailwind.min.css ab app ke saath (offline bhi PDF/Tailwind chalte hain).
+          - 🧰 kul 259 tests pass.
 
           Naya v6.3.68 Update (🪪 Aadhaar dual-scan fix):
           - 🔧 **FRONT+BACK ek saath select karne par "front par back overwrite" fix:** do photos ka slot ab content ke **strong/weak markers + score** se decide hota hai — gallery picker ka order nahi. Letter-ka-front (footer me `uidai.gov.in`/`1947`) ab 'back' nahi banta; garbled photos me bhi sabse "front-like" photo front slot leti hai.
@@ -184,13 +190,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.68.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_68.zip" app)
-          ls -lh "CloudGST-v6.3.68.apk" "CloudGST_web_v6_3_68.zip"
+          cp CloudGST.apk CloudGST-v6.3.72.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_72.zip" app)
+          ls -lh "CloudGST-v6.3.72.apk" "CloudGST_web_v6_3_72.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.68.apk" "CloudGST.apk" "CloudGST_web_v6_3_68.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.72.apk" "CloudGST.apk" "CloudGST_web_v6_3_72.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.68 (Aadhaar front/back overwrite fix)" \
+            --title "CloudGST Android v6.3.72 (Drive iOS sync — GSTR-2B/TCS + saved-records hardening)" \
             --notes-file notes.md

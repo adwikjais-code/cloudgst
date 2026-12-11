@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.68
+  RELEASE_TAG: windows-v6.3.72
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,13 +105,16 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.68)
+          ## CloudGST Windows PC App (v6.3.72)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
              *(Agar Windows SmartScreen "Windows protected your PC" dikhaye to **More info** → **Run anyway** par click karein — yeh app aapke khud ke repo se bana hai).*
           2. 5 second me install hokar **Desktop** par **J&A (CloudGST)** icon aa jayega aur app khud khul jayega!
           3. *(Agar bina install kiye seedha chalana ho to **`CloudGST-Portable.exe`** download karke double-click karein).*
+
+          ### v6.3.72 — 🔄 Drive iOS build sync (web layer, Windows me bhi)
+          - GSTR-2B/E-Com (TCS) fail-closed period filter; Saved Records union-merge + session backup + typed-value capture; vendor me pdf/tailwind bundled.
 
           ### v6.3.68 — 🪪 Aadhaar front/back overwrite fix (web layer, Windows me bhi)
           - FRONT+BACK ek saath select par back, front fields ko kharab nahi karta — slot ab content scoring se (picker order nahi); back text se naam/DOB/gender nahi bharte.
@@ -180,5 +183,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.68" \
+            --title "CloudGST Windows PC v6.3.72" \
             --notes-file notes_win.md
