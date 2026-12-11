@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.72
+  RELEASE_TAG: android-v6.3.73
 
 jobs:
   build:
@@ -120,13 +120,19 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.72 — 🔄 Drive iOS build sync + GSTR-2B/TCS fixes)
+          ## CloudGST Android APK (v6.3.73 — ✨ Liquid Glass redesign + 📸 Photo/Vault)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.72.apk** download karein.
+          1. Neeche **CloudGST-v6.3.73.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
+
+          Naya v6.3.73 Update (✨ Apple Liquid Glass + Drive v33 sync):
+          - 🎨 **Poora app Apple iPadOS "Liquid Glass" design me redesign:** translucent glass navigation, floating glass tab pills, frosted cards/panels, glass buttons (glossy highlights + press animations), glass forms/tables/dialogs/toasts, layered depth + light diffusion, SF Pro typography, **Light + Dark mode** (system ke saath automatic), iPad sizes/orientations ke liye tuned. **Functionality/business logic bilkul unchanged.**
+          - 📸 **Photo box (Drive v33 se):** GST portal photo select → crop → 100 KB ke andar compress → save (record ke saath safe) → ek click me portal me use. Saara kaam device par.
+          - 🗄️ **Vault box (Drive v33 se):** documents device database me safe.
+          - 🧰 kul 260 tests pass.
 
           Naya v6.3.72 Update (🔄 Drive iOS build 6.3.72 se sync — sare platforms):
           - 📊 **GSTR-2B/E-Com (TCS):** period detection fail-closed — galat mahine ya unknown-period wali rows kabhi save nahi hoti (`unverified`/`dropped` accounting); period ab cells/text dono se detect hota hai; column-mapping (shift) robust.
@@ -190,13 +196,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.72.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_72.zip" app)
-          ls -lh "CloudGST-v6.3.72.apk" "CloudGST_web_v6_3_72.zip"
+          cp CloudGST.apk CloudGST-v6.3.73.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_73.zip" app)
+          ls -lh "CloudGST-v6.3.73.apk" "CloudGST_web_v6_3_73.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.72.apk" "CloudGST.apk" "CloudGST_web_v6_3_72.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.73.apk" "CloudGST.apk" "CloudGST_web_v6_3_73.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.72 (Drive iOS sync — GSTR-2B/TCS + saved-records hardening)" \
+            --title "CloudGST Android v6.3.73 (Liquid Glass redesign + Photo/Vault)" \
             --notes-file notes.md

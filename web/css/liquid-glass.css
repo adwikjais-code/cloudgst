@@ -1,0 +1,531 @@
+/* ==========================================================================
+   CloudGST — Apple "Liquid Glass" Design System (iPadOS 26 style)
+   --------------------------------------------------------------------------
+   Poore app ke liye translucent glass materials: background blur, light
+   diffusion, floating nav/tab bars, frosted cards/panels, glass buttons,
+   forms, tables, dialogs, menus, toasts — Light + Dark dono modes, iPad
+   sizes/orientations, SF Pro typography, smooth fluid animations.
+
+   Ye layer design-system.css ke BAAD load hoti hai aur existing markup ko
+   retarget karti hai — functionality/business logic bilkul unchanged.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Design tokens — glass materials (UIKit-inspired: regular / thick / clear)
+   -------------------------------------------------------------------------- */
+:root {
+  /* Typography — Apple SF Pro first (system fonts, koi external CDN nahi) */
+  --lg-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "SF Pro", "Helvetica Neue", Inter, "Segoe UI", Roboto, sans-serif;
+
+  /* Material: light mode */
+  --lg-glass: rgba(255, 255, 255, 0.62);
+  --lg-glass-thick: rgba(255, 255, 255, 0.78);
+  --lg-glass-thin: rgba(255, 255, 255, 0.42);
+  --lg-glass-tint: rgba(244, 246, 252, 0.58);
+  --lg-glass-nav: rgba(250, 252, 255, 0.66);
+  --lg-scrim: rgba(15, 23, 42, 0.38);
+  --lg-hairline: rgba(255, 255, 255, 0.65);       /* upar ki specular line */
+  --lg-edge: rgba(148, 163, 184, 0.34);           /* halka slate border */
+  --lg-text: #0f172a;
+  --lg-text-2: #334155;
+  --lg-text-3: #64748b;
+  --lg-blur: saturate(190%) blur(26px);
+  --lg-blur-thick: saturate(200%) blur(42px);
+  --lg-blur-thin: saturate(180%) blur(16px);
+  --lg-radius-xl: 26px;
+  --lg-radius-lg: 18px;
+  --lg-radius-md: 13px;
+  --lg-radius-sm: 10px;
+  --lg-shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 16px -6px rgba(15, 23, 42, 0.10);
+  --lg-shadow-2: 0 2px 6px rgba(15, 23, 42, 0.06), 0 18px 44px -12px rgba(15, 23, 42, 0.16);
+  --lg-shadow-3: 0 4px 12px rgba(15, 23, 42, 0.08), 0 32px 80px -18px rgba(15, 23, 42, 0.26);
+  --lg-shadow-press: 0 1px 3px rgba(15, 23, 42, 0.10);
+  --lg-inset: inset 0 1px 0 rgba(255, 255, 255, 0.72), inset 0 -1px 0 rgba(255, 255, 255, 0.18);
+  --lg-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 38%, rgba(255, 255, 255, 0) 100%);
+  --lg-ease: cubic-bezier(0.32, 0.72, 0, 1);      /* Apple spring-ish */
+  --lg-aurora:
+    radial-gradient(1200px 800px at 8% -10%, rgba(99, 102, 241, 0.16), transparent 60%),
+    radial-gradient(1000px 700px at 95% 8%, rgba(56, 189, 248, 0.14), transparent 55%),
+    radial-gradient(1100px 900px at 55% 115%, rgba(168, 85, 247, 0.12), transparent 60%),
+    linear-gradient(180deg, #eef2fb 0%, #f6f8fc 42%, #eef1fa 100%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lg-glass: rgba(30, 32, 42, 0.60);
+    --lg-glass-thick: rgba(24, 26, 34, 0.76);
+    --lg-glass-thin: rgba(38, 40, 52, 0.42);
+    --lg-glass-tint: rgba(34, 38, 52, 0.55);
+    --lg-glass-nav: rgba(22, 24, 32, 0.62);
+    --lg-scrim: rgba(2, 4, 12, 0.58);
+    --lg-hairline: rgba(255, 255, 255, 0.16);
+    --lg-edge: rgba(148, 163, 184, 0.18);
+    --lg-text: #eef1f8;
+    --lg-text-2: #c6cddd;
+    --lg-text-3: #8b95ab;
+    --lg-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 20px -8px rgba(0, 0, 0, 0.5);
+    --lg-shadow-2: 0 2px 8px rgba(0, 0, 0, 0.40), 0 22px 50px -14px rgba(0, 0, 0, 0.62);
+    --lg-shadow-3: 0 6px 16px rgba(0, 0, 0, 0.48), 0 40px 90px -20px rgba(0, 0, 0, 0.78);
+    --lg-inset: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+    --lg-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.03) 42%, rgba(255, 255, 255, 0) 100%);
+    --lg-aurora:
+      radial-gradient(1200px 800px at 8% -10%, rgba(99, 102, 241, 0.22), transparent 60%),
+      radial-gradient(1000px 700px at 95% 8%, rgba(56, 189, 248, 0.13), transparent 55%),
+      radial-gradient(1100px 900px at 55% 115%, rgba(168, 85, 247, 0.16), transparent 60%),
+      linear-gradient(180deg, #0b1020 0%, #101528 45%, #0b0f1e 100%);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   2. Canvas + SF Pro typography
+   -------------------------------------------------------------------------- */
+html {
+  font-family: var(--lg-font);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-family: var(--lg-font) !important;
+  background: var(--lg-aurora) !important;
+  background-attachment: fixed !important;
+  color: var(--lg-text) !important;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+h1, h2, h3, h4, h5, h6, .font-bold, .font-extrabold, .font-semibold {
+  letter-spacing: -0.018em;
+}
+
+::selection {
+  background: rgba(99, 102, 241, 0.30);
+  color: var(--lg-text);
+}
+
+/* Apple-style glass scrollbars */
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.38);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.62); background-clip: padding-box; border: 2px solid transparent; }
+
+/* --------------------------------------------------------------------------
+   3. Floating Liquid Glass navigation bar
+   -------------------------------------------------------------------------- */
+nav.sticky, nav[class*="sticky"] {
+  background: var(--lg-glass-nav) !important;
+  -webkit-backdrop-filter: var(--lg-blur-thick) !important;
+  backdrop-filter: var(--lg-blur-thick) !important;
+  border-bottom: 1px solid var(--lg-edge) !important;
+  box-shadow: 0 1px 0 var(--lg-hairline), var(--lg-shadow-1) !important;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+nav.sticky::after {
+  /* neeche light-diffusion strip */
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: -14px;
+  height: 14px;
+  background: linear-gradient(180deg, rgba(120, 135, 180, 0.10), transparent);
+  pointer-events: none;
+}
+
+/* Top page-tabs — glass segmented pills */
+.app-page-tab-btn {
+  border-radius: 999px !important;
+  border: 1px solid transparent;
+  background: transparent !important;
+  color: var(--lg-text-2) !important;
+  box-shadow: none !important;
+  transition: all 0.32s var(--lg-ease) !important;
+  position: relative;
+  overflow: hidden;
+}
+.app-page-tab-btn::before {
+  content: "";
+  position: absolute; inset: 0;
+  background: var(--lg-sheen);
+  opacity: 0;
+  transition: opacity 0.3s var(--lg-ease);
+  pointer-events: none;
+}
+.app-page-tab-btn:hover {
+  background: var(--lg-glass-thin) !important;
+  border-color: var(--lg-edge);
+  transform: translateY(-1px);
+}
+.app-page-tab-btn.bg-slate-900, .app-page-tab-btn[class*="bg-slate-900"] {
+  background: var(--lg-glass-thick) !important;
+  color: var(--lg-text) !important;
+  border-color: var(--lg-edge);
+  box-shadow: var(--lg-shadow-1), var(--lg-inset) !important;
+}
+.app-page-tab-btn.bg-slate-900::before { opacity: 1; }
+
+/* JSON section sub-tabs */
+.json-sec-tab-btn {
+  border-radius: 999px !important;
+  transition: all 0.3s var(--lg-ease) !important;
+}
+.json-sec-tab-btn.bg-white {
+  background: var(--lg-glass-thin) !important;
+  border-color: var(--lg-edge) !important;
+  color: var(--lg-text-2) !important;
+}
+.json-sec-tab-btn.bg-indigo-600 {
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.92), rgba(79, 70, 229, 0.92)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: var(--lg-shadow-1), var(--lg-inset) !important;
+}
+.json-sec-tab-btn:hover { transform: translateY(-1px); }
+
+/* --------------------------------------------------------------------------
+   4. Frosted cards & panels (Tailwind surface utilities retarget)
+   -------------------------------------------------------------------------- */
+.bg-white {
+  background: var(--lg-glass) !important;
+  -webkit-backdrop-filter: var(--lg-blur) !important;
+  backdrop-filter: var(--lg-blur) !important;
+}
+.bg-slate-50 { background: var(--lg-glass-tint) !important; -webkit-backdrop-filter: var(--lg-blur-thin) !important; backdrop-filter: var(--lg-blur-thin) !important; }
+.bg-slate-100 { background: var(--lg-glass-thin) !important; -webkit-backdrop-filter: var(--lg-blur-thin) !important; backdrop-filter: var(--lg-blur-thin) !important; }
+
+/* Card containers ko layered glass depth */
+.shadow-sm, .shadow-md, .shadow-lg, .shadow-xl {
+  border: 1px solid var(--lg-edge) !important;
+}
+.shadow-sm { box-shadow: var(--lg-shadow-1), var(--lg-inset) !important; }
+.shadow-md { box-shadow: var(--lg-shadow-2), var(--lg-inset) !important; }
+.shadow-lg, .shadow-xl { box-shadow: var(--lg-shadow-3), var(--lg-inset) !important; }
+
+.rounded-2xl, .rounded-xl, .rounded-lg {
+  /* Apple continuous-corner feel — halka highlight ring */
+  position: relative;
+}
+
+[class*="rounded-2xl"], [class*="rounded-xl"] {
+  transition: box-shadow 0.35s var(--lg-ease), transform 0.35s var(--lg-ease);
+}
+
+/* Light-mode readability: tables/lists ke andar glass thoda zyada opaque */
+table .bg-white, .bg-white table { background: transparent !important; }
+
+/* --------------------------------------------------------------------------
+   5. Glass buttons — rounded, glossy highlights, fluid press
+   -------------------------------------------------------------------------- */
+button {
+  font-family: var(--lg-font);
+  transition: transform 0.22s var(--lg-ease), box-shadow 0.28s var(--lg-ease),
+    filter 0.22s var(--lg-ease), background-color 0.22s var(--lg-ease) !important;
+  -webkit-tap-highlight-color: transparent;
+}
+button:active:not(:disabled) {
+  transform: scale(0.965) !important;
+  filter: brightness(0.96) saturate(1.05);
+}
+button:disabled { opacity: 0.55; }
+
+/* Har colored button par glass sheen + edge (bg-color safe: sirf image/border) */
+button, .btn {
+  background-image: var(--lg-sheen);
+  background-blend-mode: soft-light;
+  border-radius: max(12px, inherit);
+}
+button:not([class*="rounded"]):not([class*="border-0"]) {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+/* Slate/indigo/emerald jaise solid buttons → glass-boosted glossy */
+button[class*="bg-indigo-600"], button[class*="bg-blue-600"], button[class*="bg-emerald-600"],
+button[class*="bg-emerald-800"], button[class*="bg-slate-800"], button[class*="bg-slate-900"],
+button[class*="bg-red-600"], button[class*="bg-amber-500"], button[class*="bg-amber-600"] {
+  box-shadow: var(--lg-shadow-1), var(--lg-inset) !important;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+}
+button:hover:not(:disabled) { filter: brightness(1.04) saturate(1.06); }
+
+/* Ghost/outline buttons → thin glass */
+button[class*="border-slate-200"], button[class*="border-slate-300"] {
+  background-color: var(--lg-glass-thin);
+  -webkit-backdrop-filter: var(--lg-blur-thin);
+  backdrop-filter: var(--lg-blur-thin);
+}
+
+/* --------------------------------------------------------------------------
+   6. Glass forms — inputs, selects, textareas
+   -------------------------------------------------------------------------- */
+input[type="text"], input[type="number"], input[type="url"], input[type="password"],
+input[type="date"], input[type="email"], input[type="tel"], input[type="search"],
+input[type="month"], select, textarea {
+  font-family: var(--lg-font);
+  background: var(--lg-glass-thin) !important;
+  -webkit-backdrop-filter: var(--lg-blur-thin) !important;
+  backdrop-filter: var(--lg-blur-thin) !important;
+  border: 1px solid var(--lg-edge) !important;
+  border-radius: var(--lg-radius-md) !important;
+  box-shadow: var(--lg-inset) !important;
+  color: var(--lg-text) !important;
+  transition: border-color 0.22s var(--lg-ease), box-shadow 0.26s var(--lg-ease),
+    background 0.22s var(--lg-ease) !important;
+}
+input:focus, select:focus, textarea:focus {
+  outline: none !important;
+  border-color: rgba(99, 102, 241, 0.62) !important;
+  box-shadow: 0 0 0 3.5px rgba(99, 102, 241, 0.20), var(--lg-inset) !important;
+  background: var(--lg-glass) !important;
+}
+input::placeholder, textarea::placeholder { color: var(--lg-text-3) !important; opacity: 0.85; }
+select option { color: var(--lg-text); background: rgba(255, 255, 255, 0.96); }
+@media (prefers-color-scheme: dark) {
+  select option { background: #1c2030; color: var(--lg-text); }
+}
+
+/* --------------------------------------------------------------------------
+   7. Glass tables
+   -------------------------------------------------------------------------- */
+table { border-collapse: separate; border-spacing: 0; }
+thead th {
+  background: var(--lg-glass-thick) !important;
+  -webkit-backdrop-filter: var(--lg-blur) !important;
+  backdrop-filter: var(--lg-blur) !important;
+  border-bottom: 1px solid var(--lg-edge) !important;
+  box-shadow: inset 0 1px 0 var(--lg-hairline);
+  color: var(--lg-text-2);
+  letter-spacing: -0.01em;
+}
+tbody td {
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  transition: background 0.25s var(--lg-ease);
+}
+tbody tr:hover td {
+  background: rgba(99, 102, 241, 0.07);
+}
+tbody tr:active td { background: rgba(99, 102, 241, 0.12); }
+
+/* --------------------------------------------------------------------------
+   8. Liquid Glass dialogs / modal overlays
+   -------------------------------------------------------------------------- */
+[id$="ModalOverlay"], [id$="Overlay"].fixed, .fixed.inset-0 {
+  background: var(--lg-scrim) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(140%) !important;
+  backdrop-filter: blur(14px) saturate(140%) !important;
+}
+[id$="ModalOverlay"] > div, [id$="Overlay"].fixed > div, .fixed.inset-0 > div {
+  animation: lg-modal-in 0.42s var(--lg-ease) both;
+  background: var(--lg-glass-thick) !important;
+  -webkit-backdrop-filter: var(--lg-blur-thick) !important;
+  backdrop-filter: var(--lg-blur-thick) !important;
+  border: 1px solid var(--lg-edge) !important;
+  border-radius: var(--lg-radius-xl) !important;
+  box-shadow: var(--lg-shadow-3), var(--lg-inset) !important;
+  overflow: hidden;
+}
+@keyframes lg-modal-in {
+  from { opacity: 0; transform: translateY(22px) scale(0.94); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* --------------------------------------------------------------------------
+   9. Toast — floating glass pill
+   -------------------------------------------------------------------------- */
+#toast, [id="toast"] {
+  background: var(--lg-glass-thick) !important;
+  -webkit-backdrop-filter: var(--lg-blur-thick) !important;
+  backdrop-filter: var(--lg-blur-thick) !important;
+  border: 1px solid var(--lg-edge) !important;
+  border-radius: 999px !important;
+  box-shadow: var(--lg-shadow-2), var(--lg-inset) !important;
+  color: var(--lg-text) !important;
+  animation: lg-toast-in 0.5s var(--lg-ease) both;
+}
+@keyframes lg-toast-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.92); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* --------------------------------------------------------------------------
+   10. Badges / chips / kbd / progress — frosted accents
+   -------------------------------------------------------------------------- */
+.badge, [class*="rounded-full"] {
+  box-shadow: var(--lg-inset);
+}
+
+/* --------------------------------------------------------------------------
+   11. details/summary (raw OCR, sections) — glass disclosure
+   -------------------------------------------------------------------------- */
+details {
+  background: var(--lg-glass-thin);
+  -webkit-backdrop-filter: var(--lg-blur-thin);
+  backdrop-filter: var(--lg-blur-thin);
+  border: 1px solid var(--lg-edge);
+  border-radius: var(--lg-radius-md);
+}
+details > summary {
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--lg-radius-md);
+  transition: background 0.22s var(--lg-ease);
+}
+details > summary:hover { background: rgba(99, 102, 241, 0.08); }
+details[open] > summary { border-bottom: 1px solid rgba(148, 163, 184, 0.18); }
+
+/* --------------------------------------------------------------------------
+   12. 🪪 PAN/Aadhaar Scan panel (reg-scan.js) + Photo/Vault/Crop — glass
+       (inline styles hain isliye !important se override)
+   -------------------------------------------------------------------------- */
+#__cgRSCard, [id^="__cgRS"] {
+  font-family: var(--lg-font);
+}
+#__cgRSCard {
+  background: var(--lg-glass-thick) !important;
+  -webkit-backdrop-filter: var(--lg-blur-thick) !important;
+  backdrop-filter: var(--lg-blur-thick) !important;
+  border: 1px solid var(--lg-edge) !important;
+  border-radius: var(--lg-radius-xl) !important;
+  box-shadow: var(--lg-shadow-3), var(--lg-inset) !important;
+}
+#__cgRSBody {
+  background: transparent !important;
+}
+#__cgRSBody .__cgRSGroup {
+  background: var(--lg-glass-thin) !important;
+  border: 1px solid var(--lg-edge) !important;
+  border-radius: var(--lg-radius-md) !important;
+}
+#__cgRSBody input, #__cgRSBody select, #__cgRSBody textarea {
+  background: rgba(255, 255, 255, 0.30) !important;
+}
+@media (prefers-color-scheme: dark) {
+  #__cgRSBody input, #__cgRSBody select, #__cgRSBody textarea {
+    background: rgba(20, 22, 32, 0.42) !important;
+  }
+}
+/* panel ke chhote buttons — glass pills */
+#__cgRSBody button, #__cgRSCard button {
+  border-radius: var(--lg-radius-sm) !important;
+}
+[id^="__cgRSRecRow"], .__cgRSRecRow {
+  background: var(--lg-glass-thin) !important;
+  border: 1px solid var(--lg-edge) !important;
+  border-radius: var(--lg-radius-md) !important;
+}
+/* Photo box + Vault box cards */
+#__cgRSPhotoBox, #__cgRSVaultBox {
+  background: var(--lg-glass-thin) !important;
+  border: 1px solid var(--lg-edge) !important;
+  border-radius: var(--lg-radius-lg) !important;
+  box-shadow: var(--lg-inset) !important;
+}
+/* FAB */
+#__cgRSFab {
+  background: var(--lg-glass-thick) !important;
+  -webkit-backdrop-filter: var(--lg-blur-thick) !important;
+  backdrop-filter: var(--lg-blur-thick) !important;
+  border: 1px solid var(--lg-edge) !important;
+  box-shadow: var(--lg-shadow-2), var(--lg-inset) !important;
+}
+/* Crop overlay (photo crop stage) */
+[id^="__cgCr"] {
+  font-family: var(--lg-font);
+}
+#__cgCrStage, #__cgCrCanvas {
+  border-radius: var(--lg-radius-md);
+  box-shadow: var(--lg-shadow-2);
+}
+[id^="__cgCr"]:where(button) {
+  background-image: var(--lg-sheen);
+}
+
+/* --------------------------------------------------------------------------
+   13. Dark Mode — Tailwind utility text/surfaces flip (system-wide theme)
+       (app me 500+ utility usages hain — unhe theme-level par retarget)
+   -------------------------------------------------------------------------- */
+@media (prefers-color-scheme: dark) {
+  .text-slate-900, .text-slate-800, .text-slate-700 { color: var(--lg-text) !important; }
+  .text-slate-600, .text-slate-500, .text-slate-400 { color: var(--lg-text-2) !important; }
+  .text-indigo-950, .text-indigo-900 { color: #c7d2fe !important; }
+  .text-indigo-700, .text-indigo-600, .text-indigo-500 { color: #a5b4fc !important; }
+  .text-emerald-900, .text-emerald-800, .text-emerald-700 { color: #6ee7b7 !important; }
+  .text-emerald-100, .text-emerald-200 { color: #a7f3d0 !important; }
+  .text-amber-800, .text-amber-700, .text-amber-600 { color: #fcd34d !important; }
+  .text-amber-100, .text-amber-200 { color: #fde68a !important; }
+  .text-red-700, .text-red-600, .text-red-500 { color: #fca5a5 !important; }
+  .text-rose-100, .text-rose-200, .text-red-100 { color: #fecaca !important; }
+  .text-blue-800, .text-blue-700, .text-blue-600 { color: #93c5fd !important; }
+  .text-cyan-800, .text-cyan-700 { color: #67e8f9 !important; }
+  .text-purple-800, .text-purple-700, .text-purple-600 { color: #d8b4fe !important; }
+  .text-white { color: #f8fafc !important; }
+
+  .border-slate-200, .border-slate-300, .divide-slate-200 { border-color: rgba(148, 163, 184, 0.22) !important; }
+  .divide-y-2 > :not([hidden]) ~ :not([hidden]) { border-color: rgba(148, 163, 184, 0.18) !important; }
+
+  .bg-indigo-50 { background: rgba(99, 102, 241, 0.14) !important; }
+  .bg-emerald-50 { background: rgba(16, 185, 129, 0.12) !important; }
+  .bg-amber-50 { background: rgba(245, 158, 11, 0.12) !important; }
+  .bg-red-50, .bg-rose-50 { background: rgba(244, 63, 94, 0.12) !important; }
+  .bg-blue-50 { background: rgba(59, 130, 246, 0.12) !important; }
+  .bg-slate-200, .bg-slate-300 { background: rgba(148, 163, 184, 0.16) !important; }
+  .bg-slate-800, .bg-slate-900 { background: rgba(15, 23, 42, 0.55) !important; -webkit-backdrop-filter: var(--lg-blur-thin); backdrop-filter: var(--lg-blur-thin); }
+  .bg-slate-900\/60, .bg-slate-900\/70 { background: rgba(2, 6, 18, 0.62) !important; }
+}
+
+/* Kuch fixed-color panels (headers) dark mode me bhi padhne layak rakhna */
+@media (prefers-color-scheme: dark) {
+  .bg-emerald-800, .bg-emerald-900 { filter: brightness(1.12) saturate(1.05); }
+  .bg-indigo-700, .bg-indigo-800, .bg-indigo-900 { filter: brightness(1.12) saturate(1.05); }
+  .bg-amber-500, .bg-amber-600 { filter: brightness(1.06) saturate(1.02); }
+}
+
+/* --------------------------------------------------------------------------
+   14. iPad adaptation, hover lift, reduced-motion, blur fallback
+   -------------------------------------------------------------------------- */
+@media (min-width: 1024px) {
+  :root {
+    --lg-radius-xl: 30px;
+    --lg-radius-lg: 22px;
+  }
+  /* iPad landscape/regular width — cards ko zyada floating feel */
+  .shadow-md, .shadow-lg, .shadow-xl { --lg-float: 1; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) { transform: translateY(-1px); }
+  button:active:not(:disabled) { transform: scale(0.965); }
+  .shadow-sm:hover, .shadow-md:hover {
+    box-shadow: var(--lg-shadow-2), var(--lg-inset) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001s !important;
+    transition-duration: 0.001s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* backdrop-filter na ho (purane engines) — glass zyada opaque ho jaye */
+@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  :root {
+    --lg-glass: rgba(255, 255, 255, 0.92);
+    --lg-glass-thick: rgba(255, 255, 255, 0.96);
+    --lg-glass-thin: rgba(255, 255, 255, 0.82);
+    --lg-glass-nav: rgba(255, 255, 255, 0.95);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --lg-glass: rgba(30, 32, 42, 0.94);
+      --lg-glass-thick: rgba(24, 26, 34, 0.97);
+      --lg-glass-thin: rgba(38, 40, 52, 0.86);
+      --lg-glass-nav: rgba(22, 24, 32, 0.95);
+    }
+  }
+}
