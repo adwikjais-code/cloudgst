@@ -307,7 +307,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.3\.74'/);
+  assert.match(gradle, /versionName\s+'6\.3\.75'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -365,9 +365,29 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(etsyJs, /shareInboxEtsyBtn/, "Share inbox modal must provide Etsy CSV (Master + Doc) upload option");
   assert.match(etsyJs, /shareInboxAddClientBtn/, "Share inbox modal must provide Add New Client from GST Paper option");
   assert.match(etsyJs, /runShareAddNewClient/, "Share inbox must parse shared GST PDF and open pre-filled Add Client modal");
-  // v6.3.74: WhatsApp share photos -> New Registration "upload hone wale photos"
+  // v6.3.75: WhatsApp share photos -> New Registration "upload hone wale photos"
   assert.match(etsyJs, /shareInboxRegBtn/, "Share inbox must provide New Registration photos upload option");
   assert.match(etsyJs, /openRegWithFiles/, "Share inbox must route shared photos via CloudGSTNative.openRegWithFiles");
+  // v6.3.75: GST Registration workbench — WhatsApp Quick Import + Part A/B + sticky autofill bar
+  assert.match(etsyJs, /shareInboxRegDataBtn/, "Share inbox must provide Registration Form data-fill option");
+  assert.match(etsyJs, /__cgRegWorkbenchFill/, "Share inbox must push extracted data to the reg workbench");
+  const regWorkbenchJs = fs.readFileSync(path.join(WEB_DIR, "js", "reg-workbench.js"), "utf8");
+  assert.match(regWorkbenchJs, /extractFromText/, "reg-workbench must provide Smart Extract parser");
+  assert.match(regWorkbenchJs, /regSmartExtractBtn/, "reg-workbench must wire the Smart Extract button");
+  assert.match(regWorkbenchJs, /regReadyPill/, "reg-workbench must show the N/14 fields readiness pill");
+  assert.match(regWorkbenchJs, /regRunPartABtn/, "reg-workbench must provide Run Part A Autofill");
+  assert.match(regWorkbenchJs, /regRunPartBBtn/, "reg-workbench must provide Run Part B Autofill");
+  assert.match(regWorkbenchJs, /regRule14AYes/, "reg-workbench must provide the Rule 14A (Aadhaar auth) toggle");
+  assert.match(regWorkbenchJs, /openRegWithData/, "reg-workbench must trigger portal autofill via openRegWithData");
+  const regAutofillJsSrc = fs.readFileSync(path.join(WEB_DIR, "js", "reg-autofill.js"), "utf8");
+  assert.match(regAutofillJsSrc, /__cgRegApplyRegDataRaw/, "reg-autofill must expose __cgRegApplyRegDataRaw for workbench payloads");
+  assert.match(regAutofillJsSrc, /PART_A_MATCHERS/, "reg-autofill must fill Part A portal fields");
+  assert.match(regAutofillJsSrc, /PART_B_MATCHERS/, "reg-autofill must fill Part B portal fields");
+  assert.match(regAutofillJsSrc, /applyRule14a/, "reg-autofill must apply the Rule 14A toggle to the portal");
+  const idxHtmlV6375 = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  assert.match(idxHtmlV6375, /id="pageNewRegMain"/, "index.html must keep pageNewRegMain");
+  assert.match(idxHtmlV6375, /regImportText/, "New Registration page must have the WhatsApp Quick Import box");
+  assert.match(idxHtmlV6375, /regPartB/, "New Registration page must have collapsible Part B");
   const regScanJsSrc = fs.readFileSync(path.join(WEB_DIR, "js", "reg-scan.js"), "utf8");
   assert.match(regScanJsSrc, /__cgRegShareImport/, "reg-scan must expose __cgRegShareImport for shared photos");
   assert.match(regScanJsSrc, /__cgRSShareBox/, "reg-scan panel must render the Shared Photos (upload hone wale) box");
@@ -375,6 +395,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const uiHelpersJs = fs.readFileSync(path.join(WEB_DIR, "js", "ui-helpers.js"), "utf8");
   assert.match(uiHelpersJs, /__cgCancelGuardInstalled/, "ui-helpers must guard accidental Cancel clicks in app modals");
   assert.match(mainAct, /public void openRegWithFiles\(/, "Android MainActivity must expose openRegWithFiles bridge");
+  assert.match(mainAct, /public void openRegWithData\(/, "Android MainActivity must expose openRegWithData bridge");
   const trackerSyncJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
   assert.match(trackerSyncJs, /__cloudGstPendingNewClientDocs/, "Adding a client from shared GST paper must also upload the paper to Drive Documents");
 
@@ -425,11 +446,13 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(iosMain, /C\.staging\[id\]/, "iOS MainViewController must stage multi-chunk payloads atomically before committing");
   assert.match(iosMain, /HTMLAnchorElement\.prototype\.click/, "iOS MainViewController must bridge detached a.click() blob/data downloads");
   assert.match(iosMain, /phoneCancelSlot/, "iOS MainViewController must expose phoneCancelSlot()");
-  // v6.3.74: share-inbox photos -> reg panel (upload hone wale photos) + Cancel Yes/No guard
+  // v6.3.75: share-inbox photos -> reg panel (upload hone wale photos) + Cancel Yes/No guard
   assert.match(iosMain, /openRegWithFiles/, "iOS MainViewController must expose openRegWithFiles bridge");
+  assert.match(iosMain, /openRegWithData/, "iOS MainViewController must expose openRegWithData bridge");
   const iosRegBc = fs.readFileSync(path.join(ROOT, "ios", "CloudGST", "RegBrowserViewController.swift"), "utf8");
   assert.match(iosRegBc, /flushRegImports/, "iOS RegBrowserViewController must flush shared imports into the reg panel");
   assert.match(iosRegBc, /__cgRegShareImport/, "iOS RegBrowserViewController must inject __cgRegShareImport calls");
+  assert.match(iosRegBc, /applyRegData/, "iOS RegBrowserViewController must apply workbench Part A/B data");
   assert.match(iosFetch, /WKUIDelegate/, "iOS PhoneFetch must implement WKUIDelegate for target=_blank / window.open");
   assert.match(iosFetch, /loadFreshDashboard/, "iOS PhoneFetch must wipe stale DOM before loading authDashboard");
   assert.match(iosFetch, /runSeq/, "iOS PhoneFetch must guard async callbacks with runSeq");
@@ -495,6 +518,8 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(deskPreload, /phoneCancelSlot/, "desktop preload must expose phoneCancelSlot");
   assert.match(deskPreload, /openRegWithFiles/, "desktop preload must expose openRegWithFiles");
   assert.match(deskMain, /cg:openRegWithFiles/, "desktop main must handle cg:openRegWithFiles and flush shared photos into reg panel");
+  assert.match(deskPreload, /openRegWithData/, "desktop preload must expose openRegWithData");
+  assert.match(deskMain, /cg:openRegWithData/, "desktop main must handle cg:openRegWithData workbench payloads");
   assert.match(deskLogin, /gst_slot_/, "desktop login must isolate slots via gst_slot_ partitions");
   assert.match(deskLogin, /reset-stale-in/, "desktop login must reject stale IN outside Phase 2");
   assert.match(deskFetch, /loadFreshDashboard/, "desktop fetch must blank stale DOM before dashboard load");
@@ -613,7 +638,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.74/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.75/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -715,7 +740,7 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
     assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
     assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
   }
-  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.74/, "index.html must load js/wa-queue.js");
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.75/, "index.html must load js/wa-queue.js");
   assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
   assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
   assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
@@ -826,9 +851,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.74"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"162"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.74/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.75"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"163"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.75/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {

@@ -6,10 +6,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#12265C" />
   <title>GST Client &amp; Filing Tracker</title>
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.74" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.3.74" />
-  <link rel="stylesheet" href="css/liquid-glass.css?v=6.3.74" />
-  <script src="vendor/pdf.min.js?v=6.3.74"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.75" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.3.75" />
+  <link rel="stylesheet" href="css/liquid-glass.css?v=6.3.75" />
+  <script src="vendor/pdf.min.js?v=6.3.75"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -115,40 +115,112 @@
     </div>
   </nav>
 
-  <!-- NEW GST REGISTRATION — in-app page; tab dabte hi reg.gst.gov.in khulta hai -->
-  <section id="pageNewRegMain" aria-label="New GST Registration" class="hidden max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-    <div class="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-8 text-center space-y-5">
-      <div class="text-5xl">🆕</div>
-      <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">New GST Registration</h1>
-      <p class="text-sm text-slate-600 leading-relaxed">
-        Button dabte hi <b>reg.gst.gov.in</b> ka official naya GST registration page <b>isi app ke andar</b> khulega
-        (Android/iOS/Windows pe built-in browser, web pe naya tab). Koi login nahi chahiye.
-      </p>
-      <div class="inline-flex flex-col sm:flex-row items-center gap-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-        <span>✓ Auto-fill: "I am a" = Taxpayer • State = Uttar Pradesh • Email pre-filled</span>
-        <span class="text-emerald-600 font-normal">(clear karke apni values bhi bhar sakte hain)</span>
+  <!-- NEW GST REGISTRATION — workbench (v6.3.75): WhatsApp Import + Part A/B + Autofill bar -->
+  <section id="pageNewRegMain" aria-label="New GST Registration" class="hidden max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28">
+    <style>
+      .reg-field label { display:block; font-size:11px; font-weight:800; color:#475569; margin-bottom:3px; letter-spacing:.02em; }
+      .reg-field input, .reg-field select { width:100%; border:1.5px solid #cbd5e1; border-radius:10px; padding:8px 10px; font-size:13px; font-weight:600; background:#fff; outline:none; transition:border-color .15s, background .3s; }
+      .reg-field input:focus, .reg-field select:focus { border-color:#6366f1; }
+      .reg-field.reg-missing input, .reg-field.reg-missing select { background:#fffbeb; border-color:#fcd34d; }
+      .reg-14a-on { background:#16a34a !important; color:#fff !important; border-color:#16a34a !important; }
+      .reg-14a-off { background:#f1f5f9 !important; color:#64748b !important; border-color:#cbd5e1 !important; }
+      #regBottomBar { position:fixed; left:0; right:0; bottom:0; z-index:60; background:rgba(255,255,255,.92); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border-top:1px solid #e2e8f0; box-shadow:0 -6px 24px rgba(2,6,23,.10); }
+    </style>
+
+    <!-- header -->
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div>
+        <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">🆕 New GST Registration</h1>
+        <p class="text-[11px] text-slate-500 font-semibold mt-0.5">WhatsApp se data lo → Smart Extract → check karein → portal me 1-click autofill</p>
       </div>
-      <div class="inline-flex flex-col sm:flex-row items-center gap-1.5 text-[11px] font-semibold text-sky-900 bg-sky-50 border border-sky-200 rounded-xl px-3 py-2">
-        <span>🪪 PAN / Aadhaar Scanner (नया): registration window me upar-right 🪪 panel — card scan/upload karein</span>
-        <span class="text-sky-700 font-normal">QR seedha read ho jata hai; baaki text on-device OCR se; image kisi server pe nahi jati; GST field me cursor rakhke ⤵ se fill karein</span>
-      </div>
-      <button type="button" onclick="window.openNewRegistration && window.openNewRegistration()" class="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[.98] text-white text-base font-extrabold shadow-md transition">
-        <span>🆕</span><span>GST New Registration kholein</span>
+      <button type="button" onclick="window.openNewRegistration && window.openNewRegistration()" class="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[.98] text-white text-sm font-extrabold shadow-md transition">
+        <span>🌐</span><span>GST Portal kholein</span>
       </button>
-      <p class="text-[11px] text-slate-400">
-        Khud se khulna ho to yeh link bhi kaam karega:
-        <a class="text-indigo-600 hover:underline font-semibold break-all" href="https://reg.gst.gov.in/registration/" target="_blank" rel="noopener noreferrer">https://reg.gst.gov.in/registration/</a>
-      </p>
-      <div class="text-left bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-2">
-        <div class="text-xs font-extrabold text-slate-700 uppercase tracking-wide">Registration ke liye ready rakhein:</div>
-        <ul class="text-xs text-slate-600 list-disc pl-5 space-y-1">
-          <li>Promoter/Authorized Signatory ka <b>PAN</b> + <b>Aadhaar</b> (OTP verify hota hai)</li>
-          <li>Business address <b>proof</b> (rent agreement / electricity bill) + photo</li>
-          <li>Bank account details (account no. + IFSC) ya cancelled cheque</li>
-          <li>Business constitution proof (partnership deed / COI / HOD letter, jo apply ho)</li>
-          <li>Mobile number + email (OTP in dono par aata hai)</li>
-        </ul>
+    </div>
+
+    <!-- 1) WhatsApp Quick Import -->
+    <div id="regImportBox" class="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 mb-4">
+      <div class="flex flex-wrap items-center gap-2 mb-2">
+        <div class="text-sm font-extrabold text-slate-800">📥 WhatsApp Quick Import</div>
+        <span class="text-[10px] font-semibold text-slate-500 bg-slate-100 rounded-lg px-2 py-0.5">paste ya share — dono chalte hain</span>
       </div>
+      <textarea id="regImportText" rows="4" spellcheck="false" placeholder="WhatsApp se client ka message yahan paste karein — jaise:&#10;Name: ADWIK JAISWAL&#10;Firm: Jaiswal &amp; Associates&#10;PAN: ABCDE1234F&#10;Mobile: 98765 43210&#10;Address: 12 Gandhi Nagar, Makrana&#10;Pincode: 341304" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-[13px] font-medium text-slate-800 leading-relaxed outline-none focus:border-indigo-500 resize-y"></textarea>
+      <div class="flex flex-wrap items-center gap-2 mt-2.5">
+        <button id="regSmartExtractBtn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-xs transition">✨ Smart Extract</button>
+        <button id="regPasteClearBtn" type="button" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold transition">🗑️ Clear</button>
+        <span class="text-[10px] text-slate-500 font-semibold">Share-inbox se bhi: WhatsApp → Share → CloudGST → <b>“📋 Registration Form me data bharo”</b> (PDF/text auto-read)</span>
+      </div>
+    </div>
+
+    <!-- 2) Part A — TRN Generation (hamesha khula) -->
+    <div id="regPartA" class="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 mb-4">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+        <div class="text-sm font-extrabold text-slate-800">🅰️ Part A — TRN Generation</div>
+        <span class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5">Step 1 — OTP ke baad TRN milta hai</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div class="reg-field"><label for="regLegalName">Legal Name</label><input id="regLegalName" type="text" autocomplete="off" spellcheck="false" placeholder="PAN ke hisaab se naam" /></div>
+        <div class="reg-field"><label for="regTradeName">Trade / Business Name</label><input id="regTradeName" type="text" autocomplete="off" spellcheck="false" placeholder="Firm / dukaan ka naam" /></div>
+        <div class="reg-field"><label for="regPanNo">PAN</label><input id="regPanNo" type="text" autocomplete="off" spellcheck="false" maxlength="10" placeholder="ABCDE1234F" /></div>
+        <div class="reg-field"><label for="regEmail">Email</label><input id="regEmail" type="email" autocomplete="off" spellcheck="false" placeholder="client@email.com" /></div>
+        <div class="reg-field"><label for="regMobile">Mobile</label><input id="regMobile" type="tel" autocomplete="off" spellcheck="false" maxlength="10" placeholder="10-digit mobile" /></div>
+        <div class="reg-field"><label for="regDob">DOB (PAN)</label><input id="regDob" type="text" autocomplete="off" spellcheck="false" placeholder="DD/MM/YYYY" /></div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5 mt-3.5 pt-3 border-t border-slate-100">
+        <div class="text-[11px] font-extrabold text-slate-700">🔘 Rule 14A — Aadhaar Authentication:</div>
+        <button id="regRule14AYes" type="button" class="px-3.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition">✅ Haan (OTP se auth)</button>
+        <button id="regRule14ANo" type="button" class="px-3.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition">❌ Nahi (EVC/other)</button>
+        <span class="text-[10px] text-slate-400 font-semibold">Part B autofill ise portal me apply karega</span>
+      </div>
+    </div>
+
+    <!-- 3) Part B — Business / Address / HSN (collapsible) -->
+    <details id="regPartB" class="bg-white rounded-2xl border border-slate-200 shadow-xs mb-4 overflow-hidden">
+      <summary class="cursor-pointer select-none px-4 sm:px-5 py-4 flex flex-wrap items-center gap-2 hover:bg-slate-50 transition">
+        <div class="text-sm font-extrabold text-slate-800">🅱️ Part B — Business Details, Address, HSN/SAC</div>
+        <span class="text-[10px] font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-2 py-0.5">TRN ke baad — tap karke kholein</span>
+        <span class="ml-auto text-[11px] font-bold text-slate-400">▼</span>
+      </summary>
+      <div class="px-4 sm:px-5 pb-5 pt-1">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div class="reg-field"><label for="regConstitution">Constitution of Business</label>
+            <select id="regConstitution">
+              <option value="">— chunein —</option>
+              <option>Proprietorship</option><option>Partnership</option><option>Private Limited Company</option>
+              <option>Public Limited Company</option><option>LLP</option><option>HUF</option>
+              <option>Society / Trust / Club</option><option>Government Department</option><option>Others</option>
+            </select>
+          </div>
+          <div class="reg-field"><label for="regPincode">PIN Code</label><input id="regPincode" type="text" inputmode="numeric" maxlength="6" placeholder="341304" /></div>
+          <div class="reg-field"><label for="regState">State / UT</label><input id="regState" type="text" placeholder="Rajasthan / Uttar Pradesh..." /></div>
+          <div class="reg-field sm:col-span-2"><label for="regAddr1">Address Line 1</label><input id="regAddr1" type="text" placeholder="Building / street / area" /></div>
+          <div class="reg-field"><label for="regDistrict">District</label><input id="regDistrict" type="text" placeholder="Nagaur..." /></div>
+          <div class="reg-field sm:col-span-2"><label for="regAddr2">Address Line 2</label><input id="regAddr2" type="text" placeholder="City / landmark (optional)" /></div>
+          <div class="reg-field"><label for="regHsnGoods">HSN/SAC — Goods</label><input id="regHsnGoods" type="text" placeholder="jaise: 9503, 9504" /></div>
+          <div class="reg-field"><label for="regHsnServices">HSN/SAC — Services</label><input id="regHsnServices" type="text" placeholder="jaise: 998314" /></div>
+        </div>
+      </div>
+    </details>
+
+    <!-- help checklist (collapsed) -->
+    <details class="bg-slate-50 rounded-2xl border border-slate-200 mb-4">
+      <summary class="cursor-pointer select-none px-4 py-3 text-xs font-extrabold text-slate-600 uppercase tracking-wide">📋 Registration ke liye documents checklist</summary>
+      <ul class="text-xs text-slate-600 list-disc pl-9 pr-4 pb-4 space-y-1">
+        <li>Promoter/Authorized Signatory ka <b>PAN</b> + <b>Aadhaar</b> (OTP verify hota hai)</li>
+        <li>Business address <b>proof</b> (rent agreement / electricity bill) + photo</li>
+        <li>Bank account details (account no. + IFSC) ya cancelled cheque</li>
+        <li>Business constitution proof (partnership deed / COI / HOD letter, jo apply ho)</li>
+        <li>Mobile number + email (OTP in dono par aata hai)</li>
+      </ul>
+    </details>
+
+    <p class="text-[10px] text-slate-400 text-center">Official portal: <a class="text-indigo-600 hover:underline font-semibold break-all" href="https://reg.gst.gov.in/registration/" target="_blank" rel="noopener noreferrer">https://reg.gst.gov.in/registration/</a> — 🪪 PAN/Aadhaar Scanner panel registration window me upar-right milta hai</p>
+
+    <!-- 4) Sticky bottom autofill bar -->
+    <div id="regBottomBar" class="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+      <div id="regReadyPill" class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-slate-100 text-slate-600">0/14 fields ready</div>
+      <button id="regRunPartABtn" type="button" class="px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold shadow-sm transition active:scale-[.98]">▶ Run Part A Autofill</button>
+      <button id="regRunPartBBtn" type="button" class="px-4 sm:px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-extrabold shadow-sm transition active:scale-[.98]">▶ Run Part B Autofill</button>
     </div>
   </section>
 
@@ -7152,16 +7224,17 @@ function removeNoticeTrigger() {
   </div>
 
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/jna-pdf.js?v=6.3.74"></script>
-  <script src="js/initial-data.js?v=6.3.74"></script>
-  <script src="js/tracker-and-sync.js?v=6.3.74"></script>
-  <script src="js/etsy-parser.js?v=6.3.74"></script>
-  <script src="js/fee-module.js?v=6.3.74"></script>
-  <script src="js/wa-queue.js?v=6.3.74"></script>
-  <script src="js/json-generator.js?v=6.3.74"></script>
-  <script src="js/master-etsy.js?v=6.3.74"></script>
-  <script src="js/ui-helpers.js?v=6.3.74"></script>
-  <script src="js/gstr2b-parser.js?v=6.3.74"></script>
-  <script src="js/portal-module.js?v=6.3.74"></script>
+  <script src="js/reg-workbench.js?v=6.3.75"></script>
+  <script src="js/jna-pdf.js?v=6.3.75"></script>
+  <script src="js/initial-data.js?v=6.3.75"></script>
+  <script src="js/tracker-and-sync.js?v=6.3.75"></script>
+  <script src="js/etsy-parser.js?v=6.3.75"></script>
+  <script src="js/fee-module.js?v=6.3.75"></script>
+  <script src="js/wa-queue.js?v=6.3.75"></script>
+  <script src="js/json-generator.js?v=6.3.75"></script>
+  <script src="js/master-etsy.js?v=6.3.75"></script>
+  <script src="js/ui-helpers.js?v=6.3.75"></script>
+  <script src="js/gstr2b-parser.js?v=6.3.75"></script>
+  <script src="js/portal-module.js?v=6.3.75"></script>
 </body>
 </html>

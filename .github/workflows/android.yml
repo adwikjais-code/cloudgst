@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.3.74
+  RELEASE_TAG: android-v6.3.75
 
 jobs:
   build:
@@ -120,15 +120,15 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.3.74 — 📥 WhatsApp Photos + Cancel Guard)
+          ## CloudGST Android APK (v6.3.75 — 📥 WhatsApp Photos + Cancel Guard)
 
           Install kaise karein:
-          1. Neeche **CloudGST-v6.3.74.apk** download karein.
+          1. Neeche **CloudGST-v6.3.75.apk** download karein.
           2. Phone me kholein — "Unknown sources / Install anyway" allow karein.
           3. Icon **J&A (CloudGST)** kholein. Pehle se install hai to seedha update ho jayega
              (data/settings safe rahenge).
 
-          Naya v6.3.74 Update (📥 WhatsApp Photos → New Registration + Cancel guard):
+          Naya v6.3.75 Update (📥 WhatsApp Photos → New Registration + Cancel guard):
           - 🪪 WhatsApp share → app → "New Registration — Photos Upload Karein" → 📥 Shared Photos box → ⤵ Form me lagao.
           - 🧹 PAN/Aadhaar photo-upload rows hata diye — sirf data-fill section.
           - 🛑 Cancel par Yes/No confirm (form + modals).
@@ -201,13 +201,13 @@ jobs:
           - 🗂️ **Portal History Sync** + ✅ **Doc Collected Fix** + ⬇️ **GSTR-1 JSON Save Fix**
           - 🔋 **Battery-Saver OTP Lifecycle** + 🚫 **`W ROV` Filter**
           EOF
-          cp CloudGST.apk CloudGST-v6.3.74.apk
+          cp CloudGST.apk CloudGST-v6.3.75.apk
           (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_3_74.zip" app)
-          ls -lh "CloudGST-v6.3.74.apk" "CloudGST_web_v6_3_74.zip"
+          ls -lh "CloudGST-v6.3.75.apk" "CloudGST_web_v6_3_74.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.3.74.apk" "CloudGST.apk" "CloudGST_web_v6_3_74.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.3.75.apk" "CloudGST.apk" "CloudGST_web_v6_3_74.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.3.74 (WhatsApp Photos → New Registration + Cancel guard)" \
+            --title "CloudGST Android v6.3.75 (WhatsApp Photos → New Registration + Cancel guard)" \
             --notes-file notes.md

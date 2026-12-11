@@ -149,6 +149,9 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     // MARK: - WebView Setup & Synchronous JS Bridge Shim
 
+    /// Kaam chal raha reg.gst.gov.in window — openRegWithData seedha isme inject karta hai
+    private weak var activeRegBrowser: RegBrowserViewController?
+
     private func setupWebView() {
         let ucc = WKUserContentController()
         ucc.add(MainScriptWeakProxy(self), name: "cloudgst")
@@ -266,6 +269,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             },
             openReg: function() { post({ cmd: 'openReg' }); },
             openRegWithFiles: function(filesJson) { post({ cmd: 'openRegWithFiles', files: String(filesJson || '[]') }); },
+            openRegWithData: function(dataJson) { post({ cmd: 'openRegWithData', data: String(dataJson || '{}') }); },
             phoneMaxParallel: function() { return \(Self.maxSlots); },
             phoneLoginAvailable: function() { return true; },
             phoneFetchAvailable: function() { return true; },
@@ -564,6 +568,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             // In-app browser (WKWebView): reg.gst.gov.in andar hi khulta hai,
             // "I am a" -> Taxpayer, State -> Uttar Pradesh, Email pre-filled (user badal sakta hai)
             let reg = RegBrowserViewController()
+            activeRegBrowser = reg
             topMostPresenter().present(reg, animated: true)
 
         case "openRegWithFiles":
@@ -574,7 +579,19 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 importFiles = arr
             }
             let regWithFiles = RegBrowserViewController(importFiles: importFiles)
+            activeRegBrowser = regWithFiles
             topMostPresenter().present(regWithFiles, animated: true)
+
+        case "openRegWithData":
+            // Workbench (pageNewRegMain) -> Part A/B autofill: data portal page me inject
+            let dataStr = body["data"] as? String ?? "{}"
+            if let active = activeRegBrowser, active.view.window != nil {
+                active.applyRegData(dataStr)
+            } else {
+                let regData = RegBrowserViewController(importFiles: [], pendingRegData: dataStr)
+                activeRegBrowser = regData
+                topMostPresenter().present(regData, animated: true)
+            }
 
         case "saveBase64":
             presentShareFile(name: body["name"] as? String ?? "CloudGST_file", b64: body["b64"] as? String ?? "", text: nil)
