@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.72
+  RELEASE_TAG: ios-v6.3.73
 
 jobs:
   build:
@@ -123,12 +123,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.72 — 🔄 Drive build sync + GSTR-2B/TCS fixes)
+          ## CloudGST iPad / iPhone IPA (v6.3.73 — ✨ Liquid Glass redesign + 📸 Photo/Vault)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### ✨ Liquid Glass Redesign (v6.3.73 — Apple iPadOS design language):
+          - 🎨 **System-wide Apple "Liquid Glass":** translucent blur materials, floating glass nav bar, glass tab pills, frosted cards, glossy glass buttons with smooth press animations, glass forms/tables/dialogs/toasts, subtle reflections + depth layers, **SF Pro typography**, **Light & Dark Mode** (iPad ke system setting ke saath), iPad screen sizes/orientations ke liye tuned. Har screen redesign — **sare features/ logic unchanged.**
+          - 📸 **Photo box (v33 sync):** portal photo select → crop → <100 KB compress → record ke saath save → ek tap me use.
+          - 🗄️ **Vault box (v33 sync):** documents local database me.
+          - 🧰 kul 260 tests pass.
 
           ### 🔄 Sync (v6.3.72 — Google Drive wale iOS build 6.3.72 se repo update):
           - 📊 **GSTR-2B/E-Com (TCS):** period fail-closed filter (galat month kabhi save nahi), cells/text se period detect, column-shift safe mapping.
@@ -215,5 +221,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.72 (Drive build sync — GSTR-2B/TCS + saved-records)" \
+            --title "CloudGST iPad / iPhone v6.3.73 (Liquid Glass redesign + Photo/Vault)" \
             --notes-file notes_ios.md

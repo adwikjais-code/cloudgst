@@ -21,13 +21,13 @@
 
     html {
       scroll-behavior: smooth;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Pro", "Helvetica Neue", Inter, "Segoe UI", Roboto, sans-serif;
       color: var(--text-primary);
       background-color: var(--bg-canvas);
     }
 
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Pro", "Helvetica Neue", Inter, "Segoe UI", Roboto, sans-serif !important;
       background-color: #f4f6fb !important;
       background-image: radial-gradient(at 50% 0%, rgba(79, 70, 229, 0.05) 0px, transparent 60%) !important;
       color: #0f172a !important;
