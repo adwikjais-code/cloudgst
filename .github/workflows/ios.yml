@@ -229,3 +229,15 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "CloudGST iPad / iPhone v6.3.74 (WhatsApp Photos → New Registration + Cancel guard)" \
             --notes-file notes_ios.md
+
+      - name: Save latest IPA to repo (raw download link)
+        continue-on-error: true
+        run: |
+          cp CloudGST.ipa ios/prebuilt/CloudGST_Latest.ipa
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ios/prebuilt/CloudGST_Latest.ipa
+          git commit -m "ios/prebuilt: CloudGST_Latest.ipa = $RELEASE_TAG build (auto-saved raw download)" || true
+          git pull --rebase origin main || true
+          git push origin HEAD:main || true
+          echo "Raw download: https://raw.githubusercontent.com/adwikjais-code/cloudgst/main/ios/prebuilt/CloudGST_Latest.ipa"
