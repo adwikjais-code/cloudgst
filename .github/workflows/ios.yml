@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.73
+  RELEASE_TAG: ios-v6.3.74
 
 jobs:
   build:
@@ -123,12 +123,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.73 — ✨ Liquid Glass redesign + 📸 Photo/Vault)
+          ## CloudGST iPad / iPhone IPA (v6.3.74 — 📥 WhatsApp Photos + Cancel Guard)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
           3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+
+          ### 📥 WhatsApp Photos + Cancel Guard (v6.3.74):
+          - 🪪 **WhatsApp share photos → New Registration:** share button → CloudGST app chunein → **"🪪 New Registration — Photos Upload Karein"** option — photos seedha panel ke **📥 Shared Photos ("upload hone wale")** box me, **⤵ Form me lagao** se ek tap me form ke upload box me. (Share inbox me photos ka option ab aa jayega.)
+          - 🧹 **PAN/Aadhaar photo-upload rows hata diye:** Documents box me sirf data-fill ka **🪪 PAN / 🪪 Aadhaar section** rahega (fields) — photos ke liye Shared Photos box + 📸 Photo box.
+          - 🛑 **Cancel guard:** form bharte waqt galti se **Cancel** dabne par ab pehle **Yes/No (✅ Haan / ❌ Nahi)** aayega — bina confirm ke cancel nahi hoga (registration form + app modals dono).
+          - 🧰 kul 260 tests pass.
 
           ### ✨ Liquid Glass Redesign (v6.3.73 — Apple iPadOS design language):
           - 🎨 **System-wide Apple "Liquid Glass":** translucent blur materials, floating glass nav bar, glass tab pills, frosted cards, glossy glass buttons with smooth press animations, glass forms/tables/dialogs/toasts, subtle reflections + depth layers, **SF Pro typography**, **Light & Dark Mode** (iPad ke system setting ke saath), iPad screen sizes/orientations ke liye tuned. Har screen redesign — **sare features/ logic unchanged.**
@@ -221,5 +227,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.73 (Liquid Glass redesign + Photo/Vault)" \
+            --title "CloudGST iPad / iPhone v6.3.74 (WhatsApp Photos → New Registration + Cancel guard)" \
             --notes-file notes_ios.md

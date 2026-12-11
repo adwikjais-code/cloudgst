@@ -337,7 +337,9 @@ function registerIpc() {
   };
   const REG_SCAN_STORE_FILE = () => path.join(app.getPath("userData"), "cg-reg-scan.json");
 
-  ipcMain.on("cg:openReg", () => {
+  // Share inbox (WhatsApp photos) -> New Registration window: files [{name,mime,b64}]
+  let pendingRegImports = [];
+  const openRegWindow = () => {
     try {
       const regWin = new BrowserWindow({
         width: 1150,
@@ -369,17 +371,45 @@ function registerIpc() {
       regWin.webContents.on("did-finish-load", () => {
         injectRegAutofill(regWin.webContents);
         injectRegScan(regWin.webContents);
+        flushRegImports(regWin.webContents);
       });
       regWin.webContents.on("did-navigate-in-page", () => {
         injectRegAutofill(regWin.webContents);
         injectRegScan(regWin.webContents);
+        flushRegImports(regWin.webContents);
       });
       regWin.loadURL("https://reg.gst.gov.in/registration/").catch(() => {});
     } catch (e) {
       // Last resort: system browser me khol do
       try { shell.openExternal("https://reg.gst.gov.in/registration/"); } catch (_) {}
     }
+  };
+  ipcMain.on("cg:openReg", openRegWindow);
+  ipcMain.on("cg:openRegWithFiles", (_ev, arg) => {
+    try {
+      const arr = JSON.parse(String(arg || "[]"));
+      pendingRegImports = Array.isArray(arr) ? arr : [];
+    } catch (_) { pendingRegImports = []; }
+    openRegWindow();
   });
+  // Share-inbox photos -> reg panel "Shared Photos" box (upload hone wale)
+  const flushRegImports = (target) => {
+    try {
+      if (!target || target.isDestroyed()) return;
+      const files = pendingRegImports;
+      pendingRegImports = [];
+      for (const f of files) {
+        const name = String((f && f.name) || "document");
+        const mime = String((f && f.mime) || "");
+        const b64 = String((f && f.b64) || "");
+        if (!b64) continue;
+        target.executeJavaScript(
+          `window.__cgRegShareImport&&window.__cgRegShareImport(${JSON.stringify(name)},${JSON.stringify(mime)},${JSON.stringify(b64)});`,
+          true
+        ).catch(() => {});
+      }
+    } catch (_) {}
+  };
 
   // ---- New Registration PAN/Aadhaar scanner bridge (sirf reg window ke liye) ----
   ipcMain.on("cg:regToast", (_ev, msg) => {

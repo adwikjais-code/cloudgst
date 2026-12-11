@@ -37,6 +37,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
@@ -61,6 +64,9 @@ public class RegBrowserActivity extends Activity {
     private static final String REG_URL = "https://reg.gst.gov.in/registration/";
     private static final int FILE_CHOOSER_REQ = 4210;
     private static final int REG_CAMERA_REQ = 4211;
+
+    /** Share inbox (WhatsApp photos) se aaye files ka JSON [{name,mime,b64}] — page load par inject hote hain */
+    static volatile String pendingImportFiles = null;
 
     private WebView web;
     private ValueCallback<Uri[]> fileChooserCallback = null;
@@ -143,6 +149,7 @@ public class RegBrowserActivity extends Activity {
                     if (jsqr != null) view.evaluateJavascript(jsqr, null);
                     String scan = loadAssetUtf8("app/js/reg-scan.js");
                     if (scan != null) view.evaluateJavascript(scan, null);
+                    flushRegImports(view);
                 } catch (Throwable ignored) { }
             }
 
@@ -374,6 +381,50 @@ public class RegBrowserActivity extends Activity {
     /** app bundle ke web assets (app/js/reg-autofill.js) se shared autofill script padhta hai. */
     private String loadRegAutofillJS() {
         return loadAssetUtf8("app/js/reg-autofill.js");
+    }
+
+    /**
+     * Share-inbox se aaye photos panel ke "Shared Photos" box me inject karta hai —
+     * bade base64 payloads 200k chunks me (Binder size limit se safe).
+     */
+    private void flushRegImports(WebView view) {
+        try {
+            String json = pendingImportFiles;
+            pendingImportFiles = null;
+            if (json == null || json.isEmpty() || "[]".equals(json) || view == null) return;
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String name = o.optString("name", "document");
+                String mime = o.optString("mime", "");
+                String b64 = o.optString("b64", "");
+                if (b64.isEmpty()) continue;
+                view.evaluateJavascript("window.__cgRegShareTmp='';", null);
+                for (int off = 0; off < b64.length(); off += 200000) {
+                    String part = b64.substring(off, Math.min(b64.length(), off + 200000));
+                    view.evaluateJavascript("window.__cgRegShareTmp+=" + jsQuote(part) + ";", null);
+                }
+                view.evaluateJavascript("window.__cgRegShareImport&&window.__cgRegShareImport("
+                        + jsQuote(name) + "," + jsQuote(mime)
+                        + ",window.__cgRegShareTmp||'');window.__cgRegShareTmp='';", null);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static String jsQuote(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' || c == '"') sb.append('\\');
+            if (c == '\n') { sb.append("\\n"); continue; }
+            if (c == '\r') { sb.append("\\r"); continue; }
+            sb.append(c);
+        }
+        sb.append('"');
+        return sb.toString();
     }
 
     private String loadAssetUtf8(String assetPath) {

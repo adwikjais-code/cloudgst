@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.3.73
+  RELEASE_TAG: windows-v6.3.74
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.3.73)
+          ## CloudGST Windows PC App (v6.3.74 — 📥 WhatsApp Photos + Cancel Guard)
 
           ### Install kaise karein (1-Click):
           1. Neeche **`CloudGST-Setup.exe`** download karein aur double-click karein.
@@ -115,6 +115,11 @@ jobs:
 
           ### v6.3.73 — ✨ Apple Liquid Glass redesign + 📸 Photo/Vault (web layer, Windows me bhi)
           - Poora app translucent glass design me (nav/tabs/cards/buttons/forms/tables/dialogs), SF Pro typography, Light+Dark mode, smooth animations. Photo box (crop+compress+save) + Vault box. Functionality unchanged.
+
+          ### v6.3.74 — 📥 WhatsApp Photos → New Registration + Cancel Guard (web layer)
+          - 🪪 Share-inbox photos → 📥 Shared Photos box → ⤵ Form me lagao.
+          - 🧹 PAN/Aadhaar photo-upload rows hata diye — sirf data-fill section.
+          - 🛑 Cancel par Yes/No confirm (form + modals).
 
           ### v6.3.72 — 🔄 Drive iOS build sync (web layer, Windows me bhi)
           - GSTR-2B/E-Com (TCS) fail-closed period filter; Saved Records union-merge + session backup + typed-value capture; vendor me pdf/tailwind bundled.
@@ -186,5 +191,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.3.73" \
+            --title "CloudGST Windows PC v6.3.74" \
             --notes-file notes_win.md

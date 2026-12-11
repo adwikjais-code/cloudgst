@@ -265,6 +265,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
               post({ cmd: 'openPortal', u: String(u || ''), p: String(p || ''), g: String(g || ''), fp: String(fp || ''), per: String(per || '') });
             },
             openReg: function() { post({ cmd: 'openReg' }); },
+            openRegWithFiles: function(filesJson) { post({ cmd: 'openRegWithFiles', files: String(filesJson || '[]') }); },
             phoneMaxParallel: function() { return \(Self.maxSlots); },
             phoneLoginAvailable: function() { return true; },
             phoneFetchAvailable: function() { return true; },
@@ -564,6 +565,16 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             // "I am a" -> Taxpayer, State -> Uttar Pradesh, Email pre-filled (user badal sakta hai)
             let reg = RegBrowserViewController()
             topMostPresenter().present(reg, animated: true)
+
+        case "openRegWithFiles":
+            // Share inbox (WhatsApp photos) -> New Registration panel: photos "upload hone wale" box me
+            var importFiles: [[String: String]] = []
+            if let s = body["files"] as? String, let data = s.data(using: .utf8),
+               let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: String]] {
+                importFiles = arr
+            }
+            let regWithFiles = RegBrowserViewController(importFiles: importFiles)
+            topMostPresenter().present(regWithFiles, animated: true)
 
         case "saveBase64":
             presentShareFile(name: body["name"] as? String ?? "CloudGST_file", b64: body["b64"] as? String ?? "", text: nil)
