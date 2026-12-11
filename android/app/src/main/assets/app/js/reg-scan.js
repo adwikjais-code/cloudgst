@@ -1902,9 +1902,10 @@
   // ───────── 📁 Documents vault: Aadhaar/PAN/Bijli bill/Khatauni/Consent/Rent/Passbook — ek baar chuno, form me ek tap ─────────
   // Files sirf is browser ke storage (IndexedDB) me device par rehti hain, kahin upload nahi hotin (jab tak aap "⤵ Form me lagao" na dabayein).
   // Native/Share-sheet se aane wali files ke liye hook: window.__cgRegVaultImport(typeId, name, mime, base64)
+  // NOTE (v6.3.74): PAN/Aadhaar photo-upload rows hata diye — inke liye ab sirf
+  // "data fill" section (🪪 PAN / 🪪 Aadhaar fields) hai + WhatsApp/share se aaye
+  // photos 📥 Shared Photos box me aate hain (wahan se seedha form me lagte hain).
   var VAULT_TYPES = [
-    { id: 'aadhaar',  label: '🪪 Aadhaar',        kw: /aadh?a+r|uidai|आधार/ },
-    { id: 'pan',      label: '🪪 PAN',            kw: /\bpan\b|पैन/ },
     { id: 'light',    label: '💡 Bijli bill',     kw: /electric|bijli|बिजली|power|discom|utility/ },
     { id: 'khatauni', label: '📜 Khatauni',       kw: /khatauni|khasra|khata|खतौनी|property|municipal|tax receipt|नगर/ },
     { id: 'consent',  label: '✍️ Consent / NOC',  kw: /consent|noc|no.?objection|सहमति/ },
@@ -2124,14 +2125,161 @@
       toast('File seedhi nahi lagi');
     }
   }
-  if (typeof window !== 'undefined') {
-  window.__cgRegVaultImport = function (typeId, name, mime, b64) {   // native/share-sheet ke liye
+  // ── 📥 Shared Photos box — WhatsApp/share se aaye photos "upload hone wale" yahan dikhte hain ──
+  // (v6.3.74: PAN/Aadhaar typed photo-upload rows hata diye — shared photos se hi form me lagta hai)
+  var sharedItems = [];        // {name, mime, size, data} — data = base64 (bina data: prefix)
+  var sharedReady = false;
+  var pendingSharedDelete = -1;
+  var pendingSharedClearAll = false;
+
+  function sharedDataUrl(it) { return 'data:' + (it.mime || 'application/octet-stream') + ';base64,' + (it.data || ''); }
+  function isImageMime(m) { return /^image\//i.test(String(m || '')); }
+  function isImageName(n) { return /\.(jpe?g|png|webp|heic|gif|bmp)$/i.test(String(n || '')); }
+
+  function persistShared() {
+    return vaultTx('readwrite', function (st) { st.put({ type: '_shared', items: sharedItems }); });
+  }
+  function loadShared() {
+    vaultDb().then(function (db) {
+      var tx = db.transaction('docs', 'readonly'), rq = tx.objectStore('docs').get('_shared');
+      rq.onsuccess = function () {
+        var rec = rq.result;
+        if (rec && Array.isArray(rec.items)) sharedItems = rec.items;
+        try { db.close(); } catch (_) {}
+        sharedReady = true; renderSharedBox();
+      };
+      rq.onerror = function () { try { db.close(); } catch (_) {} sharedReady = true; renderSharedBox(); };
+    }).catch(function () { sharedReady = true; renderSharedBox(); });
+  }
+
+  function addSharedDoc(name, mime, b64) {
     try {
+      var it = { name: String(name || 'photo'), mime: String(mime || 'image/jpeg'), size: 0, data: String(b64 || '') };
+      try { it.size = Math.round((it.data.length * 3) / 4); } catch (_) {}
+      sharedItems.push(it);
+      renderSharedBox();
+      persistShared().catch(function () {});
+      setStatus('📥 ' + it.name + ' Shared Photos me aa gaya — "⤵ Form me lagao" se form ke upload box me lagayein.');
+      try { setPanelCollapsed(false); } catch (_) {}
+      return true;
+    } catch (_) { return false; }
+  }
+
+  function useSharedDoc(idx) {
+    var it = sharedItems[idx];
+    if (!it) return;
+    if (it.size > VAULT_PDF_LIMIT + 50000) {
+      setStatus(it.name + ' ' + photoKB(it.size) + ' hai — portal 500 KB tak hi leta hai. Chhoti file chunein.');
+      toast('File 500 KB se badi hai');
+      return;
+    }
+    var input = findDocFileInput(null);
+    if (!input) {
+      setStatus('Form me jis upload box me file lagani hai uska "Choose file" button ek baar tap karein (picker aaye to cancel kar dein), phir ⤵ Form me lagao dabayein.');
+      toast('Pehle form ke upload box par tap karein');
+      return;
+    }
+    if (!vaultAcceptOk(input, it)) {
+      setStatus('Is upload box me ' + (it.mime === 'application/pdf' ? 'PDF' : 'yeh file type') + ' allowed nahi dikh raha — doosra box dekhein.');
+      toast('Is box me yeh file type nahi chalega');
+      return;
+    }
+    try {
+      var file = vaultB64ToFile(it), dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      if (!input.files || input.files.length !== 1) throw new Error('set');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      lastFileTarget = null;
+      setStatus('✓ ' + it.name + ' form me laga diya (' + photoKB(it.size) + ') — portal par file ka naam/preview check karein.');
+      toast('✓ Form me lag gaya');
+    } catch (e) {
+      setStatus('Is page par file seedhi nahi lag payi — "Choose file" se Files/Photos se chunein.');
+      toast('File seedhi nahi lagi');
+    }
+  }
+
+  function renderSharedBox() {
+    var box = panelEl && panelEl.querySelector && panelEl.querySelector('#__cgRSShareBox');
+    if (!box) return;
+    var bs = 'border:none;border-radius:7px;font-size:10.5px;font-weight:800;padding:5px 8px;cursor:pointer;color:#fff;';
+    var html = '';
+    if (!sharedItems.length) {
+      html = '<div style="font-size:10px;color:#64748b;padding:4px 2px;">WhatsApp se share karke app chunein — photos yahan aayengi. Ya neeche "＋ Chunein" se files add karein.</div>';
+    }
+    sharedItems.forEach(function (it, i) {
+      var isImg = isImageMime(it.mime) || isImageName(it.name);
+      html += '<div style="padding:5px 0;border-bottom:1px solid #e2e8f0;">' +
+        '<div style="display:flex;align-items:center;gap:6px;">' +
+        (isImg ? '<img alt="" src="' + esc(sharedDataUrl(it)) + '" style="width:38px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;background:#fff;flex:0 0 auto;"/>' : '<span style="font-size:18px;flex:0 0 auto;">📄</span>') +
+        '<div style="flex:1 1 auto;min-width:0;"><div style="font-size:10.5px;font-weight:800;color:#0f172a;word-break:break-all;">' + esc(it.name) + '</div>' +
+        '<div style="font-size:9.5px;color:#64748b;">' + esc(photoKB(it.size)) + '</div></div></div>' +
+        '<div style="display:flex;gap:4px;margin-top:3px;flex-wrap:wrap;">' +
+        '<button type="button" data-act="use" data-i="' + i + '" style="' + bs + 'background:#0ea5e9;flex:1 1 auto;">⤵ Form me lagao</button>' +
+        (isImg ? '<button type="button" data-act="photo" data-i="' + i + '" style="' + bs + 'background:#7c3aed;">📸 Photo me</button>' : '') +
+        '<button type="button" data-act="del" data-i="' + i + '" style="' + bs + 'background:' + (pendingSharedDelete === i ? '#b91c1c' : '#dc2626') + ';">' + (pendingSharedDelete === i ? 'Pakka?' : '🗑️') + '</button>' +
+        '</div></div>';
+    });
+    html += '<div style="display:flex;gap:4px;margin-top:6px;">' +
+      '<button type="button" data-act="add" style="' + bs + 'background:#7c3aed;flex:1 1 auto;\">＋ Chunein / add karein</button>' +
+      (sharedItems.length ? '<button type="button" data-act="clearall" style="' + bs + 'background:' + (pendingSharedClearAll ? '#b91c1c' : '#64748b') + ';\">' + (pendingSharedClearAll ? 'Pakka? Sab hatao' : '🧹 Sab hatao') + '</button>' : '') +
+      '</div>';
+    box.innerHTML = html;
+  }
+
+  function onSharedClick(ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('button[data-act]') : null;
+    if (!b) return;
+    ev.preventDefault(); ev.stopPropagation();
+    var act = b.getAttribute('data-act'), i = parseInt(b.getAttribute('data-i'), 10);
+    if (act === 'add') {
+      var f = panelEl.querySelector('#__cgRSShareFile'); if (f) f.click();
+    } else if (act === 'use') {
+      useSharedDoc(i);
+    } else if (act === 'photo') {
+      var it = sharedItems[i];
+      if (it) startPhotoCrop(sharedDataUrl(it));
+    } else if (act === 'del') {
+      if (pendingSharedDelete !== i) {
+        pendingSharedDelete = i; renderSharedBox();
+        setTimeout(function () { if (pendingSharedDelete === i) { pendingSharedDelete = -1; renderSharedBox(); } }, 3000);
+        return;
+      }
+      pendingSharedDelete = -1;
+      sharedItems.splice(i, 1); renderSharedBox();
+      persistShared().catch(function () {});
+      setStatus('Shared photo hata di.');
+    } else if (act === 'clearall') {
+      if (!pendingSharedClearAll) {
+        pendingSharedClearAll = true; renderSharedBox();
+        setTimeout(function () { if (pendingSharedClearAll) { pendingSharedClearAll = false; renderSharedBox(); } }, 3500);
+        return;
+      }
+      pendingSharedClearAll = false;
+      sharedItems = []; renderSharedBox();
+      persistShared().catch(function () {});
+      setStatus('Sab shared photos hata diye ✓');
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+  window.__cgRegVaultImport = function (typeId, name, mime, b64) {   // native/share-sheet ke liye (legacy hook)
+    try {
+      var id = String(typeId || '');
+      // v6.3.74: PAN/Aadhaar typed rows hata diye — ye files Shared Photos box me jaati hain
+      if (!id || id === 'aadhaar' || id === 'pan' || !vaultTypeById(id)) {
+        return Promise.resolve(addSharedDoc(name, mime, b64));
+      }
       var u = atob(String(b64 || '')), a = new Uint8Array(u.length);
       for (var i = 0; i < u.length; i++) a[i] = u.charCodeAt(i);
       var f; try { f = new File([a], String(name || 'document'), { type: String(mime || '') }); } catch (_) { f = new Blob([a], { type: String(mime || '') }); f.name = String(name || 'document'); }
-      return addVaultDoc(String(typeId || ''), f);
+      return addVaultDoc(id, f);
     } catch (_) { return Promise.resolve(false); }
+  };
+  // WhatsApp/share → New Registration: naya hook — photos seedha "upload hone wale" box me
+  window.__cgRegShareImport = function (name, mime, b64) {
+    try { return addSharedDoc(name, mime, b64); } catch (_) { return false; }
   };
   }
 
@@ -2309,6 +2457,7 @@
           '<input type="file" accept="image/*" id="__cgRSAadDualFile" multiple style="display:none" />' +
           '<input type="file" accept="image/*" id="__cgRSPhotoFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSDocFile" style="display:none" />' +
+          '<input type="file" accept="image/*,application/pdf" id="__cgRSShareFile" multiple style="display:none" />' +
           '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
           '<div class="__cgRSGroup">📁 Saved Records <span style="font-weight:600;color:#64748b;font-size:9px;">— PAN naam se save, tap se pura data wapas</span></div>' +
           '<div style="display:flex;gap:4px;margin:0 2px 5px;">' +
@@ -2326,6 +2475,8 @@
           '<div id="__cgRSAadhaarFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
           '<div class="__cgRSGroup">📸 Photo <span style="font-weight:600;color:#64748b;font-size:9px;">— crop karke 100 KB ke andar save, form me ek tap</span></div>' +
           '<div id="__cgRSPhotoBox" style="margin:0 2px 8px;padding:6px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
+          '<div class="__cgRSGroup">📥 Shared Photos <span style="font-weight:600;color:#64748b;font-size:9px;">— WhatsApp/share se aaye photos yahan — "Form me lagao"</span></div>' +
+          '<div id="__cgRSShareBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
           '<div class="__cgRSGroup">📁 Documents <span style="font-weight:600;color:#64748b;font-size:9px;">— photo/PDF chunein, 500 KB me auto-compress, form me ek tap</span></div>' +
           '<div id="__cgRSVaultBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
         '</div>' +
@@ -2416,6 +2567,20 @@
     });
     host.querySelector('#__cgRSVaultBox').addEventListener('click', onVaultClick);
     loadVault();
+    host.querySelector('#__cgRSShareBox').addEventListener('click', onSharedClick);
+    host.querySelector('#__cgRSShareFile').addEventListener('change', function (ev) {
+      var inp = ev.target, files = inp && inp.files ? Array.prototype.slice.call(inp.files) : [];
+      try { if (inp) inp.value = ''; } catch (_) {}
+      files.forEach(function (f) {
+        var r = new FileReader();
+        r.onload = function () {
+          var parts = String(r.result || '').split(',');
+          addSharedDoc(f.name || 'photo', f.type || 'image/jpeg', parts[1] || '');
+        };
+        r.readAsDataURL(f);
+      });
+    });
+    loadShared();
     host.querySelector('#__cgRSRecSave').addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); saveRecord(); });
     host.querySelector('#__cgRSRecName').addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter') { ev.preventDefault(); saveRecord(); }
@@ -2488,6 +2653,70 @@
 
   var __isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
   if (__isBrowser) {
+  // v6.3.74: form bharte waqt galti se "Cancel" dab jata hai — ab pehle Yes/No aayega,
+  // tabhi cancel chalega (jaldi se data khatam na ho).
+  (function installCancelGuard() {
+    try {
+      if (window.__cgCancelGuardInstalled) return;
+      window.__cgCancelGuardInstalled = true;
+      var bar = null, hideT = null, bypass = false;
+      function isCancelEl(el) {
+        try {
+          if (!el || el.nodeType !== 1) return false;
+          var tag = String(el.tagName || '').toUpperCase();
+          if (tag === 'INPUT') {
+            var typ = String(el.type || '').toLowerCase();
+            if (typ !== 'button' && typ !== 'submit' && typ !== 'reset') return false;
+            if (!/^cancel$/i.test(String(el.value || '').trim())) return false;
+          } else if (tag === 'BUTTON' || tag === 'A' || String(el.getAttribute && el.getAttribute('role') || '') === 'button') {
+            if (!/^cancel$/i.test(String(el.textContent || '').trim())) return false;
+          } else {
+            return false;
+          }
+          if (panelEl && panelEl.contains && panelEl.contains(el)) return false;
+          return true;
+        } catch (_) { return false; }
+      }
+      function hideBar() { try { if (bar) bar.style.display = 'none'; } catch (_) {} clearTimeout(hideT); }
+      function showBar(onYes) {
+        try {
+          if (!bar) {
+            bar = document.createElement('div');
+            bar.id = '__cgCancelGuardBar';
+            bar.style.cssText = 'position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:2147483647;' +
+              'background:#0f172a;color:#fff;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:8px;' +
+              'font:600 13px/1.3 system-ui,-apple-system,sans-serif;box-shadow:0 10px 30px rgba(2,6,23,.45);max-width:92vw;';
+            document.body.appendChild(bar);
+          }
+          bar.innerHTML = '<span>⚠️ Cancel dab gaya — sach me form cancel karna hai?</span>' +
+            '<button type="button" id="__cgCancelYes" style="border:none;border-radius:9px;background:#dc2626;color:#fff;font-weight:800;font-size:12px;padding:7px 12px;cursor:pointer;">✅ Haan</button>' +
+            '<button type="button" id="__cgCancelNo" style="border:none;border-radius:9px;background:#16a34a;color:#fff;font-weight:800;font-size:12px;padding:7px 12px;cursor:pointer;">❌ Nahi</button>';
+          bar.style.display = 'flex';
+          bar.querySelector('#__cgCancelYes').addEventListener('click', function (ev) {
+            ev.preventDefault(); ev.stopPropagation(); hideBar(); onYes();
+          });
+          bar.querySelector('#__cgCancelNo').addEventListener('click', function (ev) {
+            ev.preventDefault(); ev.stopPropagation(); hideBar();
+            try { setStatus('Theek hai — form safe hai, bharne dijiye.'); } catch (_) {}
+          });
+          clearTimeout(hideT); hideT = setTimeout(hideBar, 9000);
+        } catch (_) {}
+      }
+      window.addEventListener('click', function (ev) {
+        if (bypass) return;
+        var el = ev.target;
+        if (!isCancelEl(el)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+        showBar(function () {
+          bypass = true;
+          try { el.click(); } catch (_) {}
+          setTimeout(function () { bypass = false; }, 50);
+        });
+      }, true);
+    } catch (_) {}
+  })();
   function updateRawView(text, qr) {
     var rawView = panelEl && panelEl.querySelector('#__cgRSRawText');
     var rawWrap = panelEl && panelEl.querySelector('#__cgRSRawWrap');

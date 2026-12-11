@@ -1177,6 +1177,9 @@
               <div id="shareInboxStatus" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200"></div>
             </div>
             <div class="p-3.5 border-t border-slate-100 bg-slate-50 space-y-2">
+              <button id="shareInboxRegBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
+                🪪 New Registration — Photos Upload Karein
+              </button>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button id="shareInboxDocBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
                   📎 Client Document me Save
@@ -1205,6 +1208,7 @@
         document.getElementById("shareInboxDocBtn").addEventListener("click", () => runShareUpload("docs"));
         document.getElementById("shareInboxEtsyBtn").addEventListener("click", () => runShareUpload("etsy"));
         document.getElementById("shareInboxAddClientBtn").addEventListener("click", runShareAddNewClient);
+        document.getElementById("shareInboxRegBtn").addEventListener("click", runShareRegPhotos);
         return ov;
       }
 
@@ -1296,10 +1300,43 @@
         const docBtn = document.getElementById("shareInboxDocBtn");
         const etsyBtn = document.getElementById("shareInboxEtsyBtn");
         const addBtn = document.getElementById("shareInboxAddClientBtn");
+        const regBtn = document.getElementById("shareInboxRegBtn");
         const c = (Array.isArray(clients) ? clients : []).find(x => String(x.sr) === String(shareSelectedSr));
         if (docBtn) docBtn.disabled = shareBusy || !c || !shareFiles.length;
         if (etsyBtn) etsyBtn.disabled = shareBusy || !c || !shareFiles.length;
         if (addBtn) addBtn.disabled = shareBusy || !shareFiles.length;
+        const hasImgs = shareFiles.some(isShareImageFile);
+        if (regBtn) regBtn.disabled = shareBusy || !hasImgs;
+      }
+
+      function isShareImageFile(f) {
+        const m = String((f && f.mime) || "").toLowerCase();
+        const n = String((f && f.name) || "").toLowerCase();
+        return m.startsWith("image/") || /\.(jpe?g|png|webp|heic|gif|bmp)$/.test(n);
+      }
+
+      // WhatsApp/share photos -> New Registration panel ("upload hone wale photos" box).
+      // Native bridge (openRegWithFiles) in files ko reg window me forward karta hai.
+      function runShareRegPhotos() {
+        if (shareBusy) return;
+        const imgs = shareFiles.filter(isShareImageFile);
+        if (!imgs.length) {
+          setShareStatus("Koi photo nahi mili — share karne ke liye photos chunein.", "warn");
+          return;
+        }
+        const native = window.CloudGSTNative;
+        if (!native || typeof native.openRegWithFiles !== "function") {
+          setShareStatus("⚠️ App update chahiye (v6.3.74) — tab tak 🪪 panel me " + String("\u0022") + "📥 Shared Photos" + String("\u0022") + " se " + String("\u0022") + "＋ Chunein" + String("\u0022") + " dabakar photos add karein.", "warn");
+          try { if (native && typeof native.openReg === "function") native.openReg(); } catch (_) {}
+          return;
+        }
+        try {
+          native.openRegWithFiles(JSON.stringify(imgs.map(f => ({ name: f.name, mime: f.mime, b64: f.b64 }))));
+          setShareStatus("✅ New Registration khul raha hai — photos " + String("\u0022") + "📥 Shared Photos" + String("\u0022") + " me upload hone ke liye tayyar milengi.", "ok");
+          setTimeout(() => { try { closeShareModal(); } catch (_) {} }, 700);
+        } catch (e) {
+          setShareStatus("❌ Photos bhejne me dikkat aayi — dobara try karein.", "err");
+        }
       }
 
       async function extractGstFromSharedFiles(files) {

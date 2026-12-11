@@ -16,8 +16,11 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
 
     private let topBar = UIView()
     private let webView: WKWebView
+    /// Share inbox (WhatsApp) se aaye photos — page load ke baad panel me inject hote hain
+    private var importFiles: [[String: String]]
 
-    init() {
+    init(importFiles: [[String: String]] = []) {
+        self.importFiles = importFiles
         let cfg = WKWebViewConfiguration()
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         cfg.websiteDataStore = .nonPersistent()
@@ -178,6 +181,38 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         if let scan = Self.loadAppAsset("reg-scan", subdirectory: "app/js") {
             webView.evaluateJavaScript(scan, completionHandler: nil)
         }
+        flushRegImports(webView)
+    }
+
+    /// Share-inbox se aaye photos panel ke "📥 Shared Photos" box me inject karta hai
+    /// (bade base64 payloads 200k chunks me — main app ke share-push pattern jaisa)
+    private func flushRegImports(_ webView: WKWebView) {
+        guard !importFiles.isEmpty else { return }
+        let files = importFiles
+        importFiles.removeAll()
+        let chunkSize = 200_000
+        for f in files {
+            let name = f["name"] ?? "document"
+            let mime = f["mime"] ?? ""
+            let b64 = f["b64"] ?? ""
+            guard !b64.isEmpty else { continue }
+            webView.evaluateJavaScript("window.__cgRegShareTmp='';", completionHandler: nil)
+            var off = b64.startIndex
+            while off < b64.endIndex {
+                let end = b64.index(off, offsetBy: chunkSize, limitedBy: b64.endIndex) ?? b64.endIndex
+                let chunk = String(b64[off..<end])
+                webView.evaluateJavaScript("window.__cgRegShareTmp+=\(jsQuote(chunk));", completionHandler: nil)
+                off = end
+            }
+            webView.evaluateJavaScript("window.__cgRegShareImport&&window.__cgRegShareImport(\(jsQuote(name)),\(jsQuote(mime)),window.__cgRegShareTmp||'');window.__cgRegShareTmp='';", completionHandler: nil)
+        }
+    }
+
+    private func jsQuote(_ s: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [s], options: []),
+              let arr = String(data: data, encoding: .utf8),
+              arr.count >= 2 else { return "\"\"" }
+        return String(arr.dropFirst().dropLast())
     }
 
     // MARK: - WKUIDelegate JS dialogs (reg.gst.gov.in ke alert / confirm / prompt)
