@@ -339,6 +339,8 @@ function registerIpc() {
 
   // Share inbox (WhatsApp photos) -> New Registration window: files [{name,mime,b64}]
   let pendingRegImports = [];
+  // Workbench (pageNewRegMain) -> Part A/B autofill payload
+  let pendingRegData = null;
   const openRegWindow = () => {
     try {
       const regWin = new BrowserWindow({
@@ -372,11 +374,13 @@ function registerIpc() {
         injectRegAutofill(regWin.webContents);
         injectRegScan(regWin.webContents);
         flushRegImports(regWin.webContents);
+        flushRegData(regWin.webContents);
       });
       regWin.webContents.on("did-navigate-in-page", () => {
         injectRegAutofill(regWin.webContents);
         injectRegScan(regWin.webContents);
         flushRegImports(regWin.webContents);
+        flushRegData(regWin.webContents);
       });
       regWin.loadURL("https://reg.gst.gov.in/registration/").catch(() => {});
     } catch (e) {
@@ -408,6 +412,34 @@ function registerIpc() {
           true
         ).catch(() => {});
       }
+    } catch (_) {}
+  };
+  // Workbench Part A/B autofill data -> reg panel fill engine (reg-autofill.js)
+  ipcMain.on("cg:openRegWithData", (_ev, arg) => {
+    const json = String(arg || "{}");
+    const live = regWinRef && !regWinRef.isDestroyed() ? regWinRef : null;
+    if (live) {
+      try {
+        live.webContents.executeJavaScript(
+          `window.__cgRegApplyRegDataRaw&&window.__cgRegApplyRegDataRaw(${JSON.stringify(json)});`,
+          true
+        ).catch(() => {});
+      } catch (_) {}
+      return;
+    }
+    pendingRegData = json;
+    openRegWindow();
+  });
+  const flushRegData = (target) => {
+    try {
+      if (!target || target.isDestroyed()) return;
+      const json = pendingRegData;
+      pendingRegData = null;
+      if (!json) return;
+      target.executeJavaScript(
+        `window.__cgRegApplyRegDataRaw&&window.__cgRegApplyRegDataRaw(${JSON.stringify(json)});`,
+        true
+      ).catch(() => {});
     } catch (_) {}
   };
 

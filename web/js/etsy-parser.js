@@ -1180,6 +1180,9 @@
               <button id="shareInboxRegBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
                 🪪 New Registration — Photos Upload Karein
               </button>
+              <button id="shareInboxRegDataBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
+                📋 Registration Form me data bharo (Smart Extract)
+              </button>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button id="shareInboxDocBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
                   📎 Client Document me Save
@@ -1209,6 +1212,7 @@
         document.getElementById("shareInboxEtsyBtn").addEventListener("click", () => runShareUpload("etsy"));
         document.getElementById("shareInboxAddClientBtn").addEventListener("click", runShareAddNewClient);
         document.getElementById("shareInboxRegBtn").addEventListener("click", runShareRegPhotos);
+        document.getElementById("shareInboxRegDataBtn").addEventListener("click", runShareRegData);
         return ov;
       }
 
@@ -1307,6 +1311,8 @@
         if (addBtn) addBtn.disabled = shareBusy || !shareFiles.length;
         const hasImgs = shareFiles.some(isShareImageFile);
         if (regBtn) regBtn.disabled = shareBusy || !hasImgs;
+        const regDataBtn = document.getElementById("shareInboxRegDataBtn");
+        if (regDataBtn) regDataBtn.disabled = shareBusy || !shareFiles.length;
       }
 
       function isShareImageFile(f) {
@@ -1336,6 +1342,43 @@
           setTimeout(() => { try { closeShareModal(); } catch (_) {} }, 700);
         } catch (e) {
           setShareStatus("❌ Photos bhejne me dikkat aayi — dobara try karein.", "err");
+        }
+      }
+
+      function shareB64ToText(b64) {
+        try {
+          const bin = atob(String(b64 || ""));
+          const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+          return new TextDecoder("utf-8").decode(bytes);
+        } catch (_) { return ""; }
+      }
+
+      // WhatsApp shared PDF/text -> New GST Registration form (pageNewRegMain) Smart-Extract fill
+      async function runShareRegData() {
+        if (shareBusy) return;
+        if (!shareFiles.length) return;
+        setShareStatus("📄 Data read ho raha hai...", "");
+        try {
+          let rawText = "";
+          for (const f of shareFiles) {
+            const isTxt = /text\/plain/i.test(String(f.mime || "")) || /\.txt$/i.test(String(f.name || ""));
+            if (isTxt && f.b64) rawText += shareB64ToText(f.b64) + "\n";
+          }
+          let extracted = null;
+          try {
+            const r = await extractGstFromSharedFiles(shareFiles);
+            extracted = (r && r.extracted) || null;
+          } catch (_) { extracted = null; }
+          const payload = Object.assign({}, extracted || {}, rawText.trim() ? { rawText } : {});
+          if (!window.__cgRegWorkbenchFill) {
+            setShareStatus("⚠️ Registration form module abhi load nahi hua — page reload karein.", "warn");
+            return;
+          }
+          window.__cgRegWorkbenchFill(payload);
+          setShareStatus("✅ Data registration form me bhar diya — missing fields check karke Autofill chalayein.", "ok");
+          setTimeout(() => { try { closeShareModal(); } catch (_) {} }, 800);
+        } catch (e) {
+          setShareStatus("❌ Data read nahi ho paya — dobara try karein.", "err");
         }
       }
 

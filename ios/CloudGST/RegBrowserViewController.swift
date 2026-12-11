@@ -18,9 +18,12 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     private let webView: WKWebView
     /// Share inbox (WhatsApp) se aaye photos — page load ke baad panel me inject hote hain
     private var importFiles: [[String: String]]
+    /// Workbench (pageNewRegMain) se Part A/B autofill payload — page load par inject hota hai
+    private var pendingRegData: String?
 
-    init(importFiles: [[String: String]] = []) {
+    init(importFiles: [[String: String]] = [], pendingRegData: String? = nil) {
         self.importFiles = importFiles
+        self.pendingRegData = pendingRegData
         let cfg = WKWebViewConfiguration()
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         cfg.websiteDataStore = .nonPersistent()
@@ -182,6 +185,19 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
             webView.evaluateJavaScript(scan, completionHandler: nil)
         }
         flushRegImports(webView)
+        flushRegData(webView)
+    }
+
+    /// Workbench se aaya Part A/B autofill data — portal page ke fill engine ko do
+    func applyRegData(_ json: String) {
+        let js = "window.__cgRegApplyRegDataRaw&&window.__cgRegApplyRegDataRaw(\(jsQuote(json)));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func flushRegData(_ webView: WKWebView) {
+        guard let json = pendingRegData, !json.isEmpty else { return }
+        pendingRegData = nil
+        applyRegData(json)
     }
 
     /// Share-inbox se aaye photos panel ke "📥 Shared Photos" box me inject karta hai

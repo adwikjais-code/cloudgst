@@ -208,6 +208,115 @@
       }
     }
 
+    // ── v6.3.75: Workbench (app page) se bulk autofill — Part A / Part B ──
+    // __cgRegApplyRegDataRaw(json) — native bridge se; payload: {part, data, rule14a}
+    // Sirf empty fields ya khud ke bhare (data-cgFilled) fields badalte hain —
+    // user ki manually typed values hamesha safe rehti hain.
+
+    function fillOne(el, value) {
+      if (!el || value == null || value === '') return false;
+      var v = String(value).trim();
+      if (!v) return false;
+      var cur = String(el.value || '').trim();
+      if (cur && el.dataset && el.dataset.cgFilled !== '1') return false; // user-typed — respect
+      if (el.tagName === 'SELECT') {
+        var target = findOption(el, new RegExp('^' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'));
+        if (!target) target = findOption(el, new RegExp(v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+        if (!target) return false;
+        setSelect(el, target);
+      } else {
+        setText(el, v);
+      }
+      try { el.dataset.cgFilled = '1'; } catch (_) {}
+      return true;
+    }
+
+    function findControl(matchers) {
+      var cands = document.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"]), select, textarea');
+      var best = null, bestScore = 0;
+      for (var i = 0; i < cands.length; i++) {
+        var el = cands[i];
+        var hint = nearbyText(el);
+        for (var m = 0; m < matchers.length; m++) {
+          if (matchers[m].test(hint)) {
+            var score = matchers[m].source.length;
+            if (score > bestScore) { bestScore = score; best = el; }
+            break;
+          }
+        }
+      }
+      return best;
+    }
+
+    var PART_A_MATCHERS = {
+      legalName: [/legal\s*name/i, /name\s*of\s*(the\s*)?(business|proprietor|applicant)/i, /applicant\s*name/i],
+      tradeName: [/trade\s*name/i, /business\s*name/i, /firm\s*name/i],
+      panNo: [/permanent\s*account/i, /\bpan\s*(number|no|of)/i, /\bpan\b/i],
+      email: [/e-?mail/i],
+      mobile: [/mobile/i, /phone/i],
+      dob: [/date\s*of\s*birth/i, /\bdob\b/i]
+    };
+    var PART_B_MATCHERS = {
+      constitution: [/constitution/i, /type\s*of\s*(business|organisation|organization)/i],
+      addr1: [/address\s*(line\s*)?1/i, /address\s*of\s*(the\s*)?(principal\s*)?place/i, /\baddress\b/i],
+      addr2: [/address\s*(line\s*)?2/i, /building.*number|street/i],
+      pincode: [/pin\s*code/i, /postal/i, /\bpin\b/i],
+      state: [/state\s*\/?\s*ut/i, /\bstate\b/i],
+      district: [/district/i, /city\s*\/?\s*town/i],
+      hsnGoods: [/hsn.*goods/i, /goods.*hsn/i, /commodit/i],
+      hsnServices: [/sac.*service/i, /service.*sac/i, /hsn.*service/i]
+    };
+
+    function applyRule14a(enabled) {
+      try {
+        var cands = document.querySelectorAll('select, input[type="radio"]');
+        for (var i = 0; i < cands.length; i++) {
+          var el = cands[i];
+          var hint = nearbyText(el);
+          if (!/aadhaar\s*auth/i.test(hint)) continue;
+          if (el.tagName === 'SELECT') {
+            var opt = findOption(el, enabled ? /\byes\b/i : /\bno\b/i);
+            if (opt) { setSelect(el, opt); return true; }
+          } else if (el.type === 'radio') {
+            var val = String(el.value || '') + ' ' + String(el.id || '');
+            if (enabled ? /\byes\b/i.test(val) : /\bno\b/i.test(val)) {
+              if (!el.checked) { try { el.click(); } catch (_) {} }
+              return true;
+            }
+          }
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    window.__cgRegApplyRegData = function (part, data, rule14a) {
+      try {
+        data = data || {};
+        var matchers = (String(part).toUpperCase() === 'B') ? PART_B_MATCHERS : PART_A_MATCHERS;
+        var filled = 0, missing = [];
+        Object.keys(matchers).forEach(function (key) {
+          var v = data[key];
+          if (v == null || String(v).trim() === '') { return; }
+          var el = findControl(matchers[key]);
+          if (el && fillOne(el, v)) filled++;
+          else missing.push(key);
+        });
+        if (String(part).toUpperCase() === 'B' && typeof rule14a === 'boolean') {
+          applyRule14a(rule14a);
+        }
+        if (window.CloudGSTNative && window.CloudGSTNative.toast) {
+          window.CloudGSTNative.toast('✅ Part ' + String(part || 'A') + ': ' + filled + ' fields portal me bhar gaye' + (missing.length ? ' — ' + missing.join(', ') + ' portal par mile nahi' : ''));
+        }
+        return { filled: filled, missing: missing };
+      } catch (_) { return { filled: 0, missing: [] }; }
+    };
+    window.__cgRegApplyRegDataRaw = function (json) {
+      try {
+        var payload = JSON.parse(String(json || '{}'));
+        return window.__cgRegApplyRegData(payload.part, payload.data, payload.rule14a);
+      } catch (_) { return { filled: 0, missing: [] }; }
+    };
+
     window.__cgRegStep = step;
     step();
 

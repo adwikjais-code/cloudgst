@@ -1435,6 +1435,39 @@ public class MainActivity extends FragmentActivity {
         }
 
         /**
+         * Workbench (pageNewRegMain) -> Part A/B autofill: data JSON ko portal page ke
+         * fill engine (__cgRegApplyRegDataRaw) me bhejta hai. Reg window khula hai to
+         * seedha usme, warna khol kar load ke baad inject hota hai.
+         */
+        @JavascriptInterface
+        public void openRegWithData(final String dataJson) {
+            act.runOnUiThread(() -> {
+                String json = (dataJson == null || dataJson.isEmpty()) ? "{}" : dataJson;
+                try {
+                    RegBrowserActivity live = RegBrowserActivity.activeInstance == null ? null : RegBrowserActivity.activeInstance.get();
+                    if (live != null) {
+                        live.applyRegData(json);
+                        return;
+                    }
+                } catch (Throwable ignored) { }
+                try {
+                    RegBrowserActivity.pendingRegData = json;
+                } catch (Throwable ignored) { }
+                try {
+                    Intent i = new Intent(act, RegBrowserActivity.class);
+                    act.startActivity(i);
+                } catch (Throwable t) {
+                    try {
+                        act.startActivity(new Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://reg.gst.gov.in/registration/")));
+                    } catch (Exception ignored) {
+                        Toast.makeText(act, "Registration page nahi khul paya", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        }
+
+        /**
          * Portal app ke andar khulta hai (ID/password bhare hue, captcha aap dalte hain).
          * fp = "102026" (MMYYYY), per = "October (2026-27)" -> PORTAL screen ka
          * "📄 GSTR-1" button us month ka Prepare Online page kholta hai.

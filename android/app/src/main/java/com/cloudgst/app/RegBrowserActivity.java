@@ -40,6 +40,8 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.lang.ref.WeakReference;
+
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
@@ -67,6 +69,10 @@ public class RegBrowserActivity extends Activity {
 
     /** Share inbox (WhatsApp photos) se aaye files ka JSON [{name,mime,b64}] — page load par inject hote hain */
     static volatile String pendingImportFiles = null;
+    /** Workbench (pageNewRegMain) se Part A/B autofill payload — page load par inject hota hai */
+    static volatile String pendingRegData = null;
+    /** Live reg window — openRegWithData seedha isme inject karta hai */
+    static volatile WeakReference<RegBrowserActivity> activeInstance = null;
 
     private WebView web;
     private ValueCallback<Uri[]> fileChooserCallback = null;
@@ -81,6 +87,7 @@ public class RegBrowserActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = new WeakReference<>(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -150,6 +157,7 @@ public class RegBrowserActivity extends Activity {
                     String scan = loadAssetUtf8("app/js/reg-scan.js");
                     if (scan != null) view.evaluateJavascript(scan, null);
                     flushRegImports(view);
+                    flushRegData(view);
                 } catch (Throwable ignored) { }
             }
 
@@ -361,6 +369,38 @@ public class RegBrowserActivity extends Activity {
         } else {
             super.onBackPressed();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            if (activeInstance != null && activeInstance.get() == this) activeInstance = null;
+        } catch (Throwable ignored) { }
+        super.onDestroy();
+    }
+
+    /** Workbench se aaya Part A/B autofill data — portal page ke fill engine ko do */
+    void applyRegData(final String json) {
+        try {
+            final WebView v = web;
+            if (v == null) return;
+            runOnUiThread(() -> {
+                try {
+                    v.evaluateJavascript("window.__cgRegApplyRegDataRaw&&window.__cgRegApplyRegDataRaw("
+                            + jsQuote(json == null ? "{}" : json) + ");", null);
+                } catch (Throwable ignored) { }
+            });
+        } catch (Throwable ignored) { }
+    }
+
+    private void flushRegData(WebView view) {
+        try {
+            String json = pendingRegData;
+            pendingRegData = null;
+            if (json == null || json.isEmpty() || view == null) return;
+            view.evaluateJavascript("window.__cgRegApplyRegDataRaw&&window.__cgRegApplyRegDataRaw("
+                    + jsQuote(json) + ");", null);
+        } catch (Throwable ignored) { }
     }
 
     private Button makeBarBtn(String text, String fgHex, String bgHex) {
