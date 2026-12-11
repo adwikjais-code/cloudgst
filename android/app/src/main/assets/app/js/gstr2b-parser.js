@@ -236,23 +236,61 @@
     return "";
   }
 
-  // TCS rows ko requested period (mmYYYY) par filter — portal ka summary page kai baar FY-ke-saare /
-  // hidden tables ke rows bhi dikha deta hai; unhe is month ke saath mat jodo (warna har month me same E-Com save hota hai).
-  // - taxPeriod missing/unparseable wali rows KEEP (portal format pata nahi — galat drop se achha hai risk)
-  // - parsable rows me se sirf requested period wali keep
-  // - agar parsable rows me se EK bhi requested period ka na mile (mismatchAll) tab rows=[] — caller isko
-  //   TCS-fetch-failure jaisa treat kare (missing.tcs), galat figures kabhi chupchap save na hon
+  function gpTcsFindPeriodInCells(cells) {
+    var arr = Array.isArray(cells) ? cells : [];
+    for (var i = 0; i < arr.length; i++) {
+      var value = String(arr[i] == null ? "" : arr[i]).trim();
+      if (value && gpTcsTaxPeriodToFp(value)) return value;
+    }
+    return "";
+  }
+
+  // Extract only recognizable period-shaped substrings from the visible row text fallback.
+  // A free-form chunk is never itself treated as a tax period.
+  function gpTcsFindPeriodInText(text) {
+    var s = String(text == null ? "" : text);
+    var month = "(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)";
+    var patterns = [
+      new RegExp("\\b" + month + "[-\\s,]*\\d{2,4}\\b", "gi"),
+      new RegExp("\\b\\d{1,2}[-\\s,]+" + month + "[-\\s,]+\\d{2,4}\\b", "gi"),
+      /\b(?:0?[1-9]|1[0-2])[-/.]\d{4}\b/g,
+      /\b\d{4}[-/.](?:0?[1-9]|1[0-2])\b/g,
+      /\b(?:0[1-9]|1[0-2])\d{4}\b/g
+    ];
+    var foundFp = "", foundValue = "";
+    for (var p = 0; p < patterns.length; p++) {
+      var matches = s.match(patterns[p]) || [];
+      for (var j = 0; j < matches.length; j++) {
+        var candidate = String(matches[j]).trim();
+        var fp = gpTcsTaxPeriodToFp(candidate);
+        if (!fp) continue;
+        if (foundFp && foundFp !== fp) return "";
+        if (!foundFp) { foundFp = fp; foundValue = candidate; }
+      }
+    }
+    return foundValue;
+  }
+
+  // TCS rows ko requested period (mmYYYY) par fail-closed filter — portal ka summary page kabhi FY-wide /
+  // hidden tables ke rows de deta hai. Galat mahine ka ya period-unknown data kabhi save nahi karna.
+  // - sirf requested period se match rows rakho
+  // - doosre parsable periods ko dropped count karo
+  // - missing/unparseable period ko unverified count karo aur poora result khaali rakho; caller failure maane
   function gpFilterTcsRowsByPeriod(rows, wantFp) {
     var arr = Array.isArray(rows) ? rows : [];
     var want = gpTcsTaxPeriodToFp(wantFp);
-    var kept = [], dropped = 0;
+    var kept = [], dropped = 0, unverified = 0;
+    if (!want) {
+      return { rows: kept, kept: 0, dropped: 0, unverified: arr.length, mismatchAll: false, want: "" };
+    }
     for (var i = 0; i < arr.length; i++) {
       var r = arr[i];
       var p = r && r.taxPeriod ? gpTcsTaxPeriodToFp(r.taxPeriod) : "";
-      if (!want || !p || p === want) kept.push(r);
+      if (!p) unverified++;
+      else if (p === want) kept.push(r);
       else dropped++;
     }
-    return { rows: kept, kept: kept.length, dropped: dropped, mismatchAll: dropped > 0 && kept.length === 0, want: want };
+    return { rows: unverified ? [] : kept, kept: unverified ? 0 : kept.length, dropped: dropped, unverified: unverified, mismatchAll: dropped > 0 && kept.length === 0 && unverified === 0, want: want };
   }
 
   function gpBuildGstr2bStatusToken(flags) {
@@ -282,12 +320,19 @@
     var pt = d.partial || {};
     var g2bSkipped = !!(d.status && d.status.gstr2b && d.status.gstr2b.state === "skipped");
     var tcsSkipped = !!(d.status && d.status.tcs && d.status.tcs.state === "skipped");
+    var tcsFailed = !!(d.status && d.status.tcs && d.status.tcs.state === "failed");
+    var tcsPeriodVerificationFailed = !!(
+      ec.taxPeriodMismatch || ec.taxPeriodUnverified ||
+      (d.status && d.status.tcs && d.status.tcs.periodVerificationFailed)
+    );
 
     var prevHasValid2b = !!(prev && !(prev.missing && prev.missing.gstr2b));
     var prevHasValidTcs = !!(prev && !(prev.missing && prev.missing.tcs));
 
     var keepPrev2b = !!(prevHasValid2b && (pt.gstr2b || g2bSkipped));
-    var keepPrevTcs = !!(prevHasValidTcs && (pt.tcs || tcsSkipped));
+    // Failed fetch ka pichhla amount data-loss se bachane ke liye preserve hota hai;
+    // failed refresh ko missing mark karte hain taaki UI purana amount fresh TCS ke roop me na dikhaye.
+    var keepPrevTcs = !!(prevHasValidTcs && (pt.tcs || tcsFailed || tcsSkipped));
 
     var gstr2bNotGenerated;
     var b2bJsonNoteOverride = "";
@@ -325,7 +370,7 @@
 
     var b2bPack = gpPackB2bJson(b2bSellers);
     var missingGstr2b = !!(pt.gstr2b && !keepPrev2b);
-    var missingTcs = !!(pt.tcs && !keepPrevTcs);
+    var missingTcs = !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs);
     var partialNote = (d.partial && d.partial.text) ? String(d.partial.text) : "";
     var gstr2bStatusToken = gpBuildGstr2bStatusToken({
       gstr2bNotGenerated: gstr2bNotGenerated,
@@ -382,6 +427,8 @@
     gpBuildGstr2bStatusToken: gpBuildGstr2bStatusToken,
     gpMergePortalSaveData: gpMergePortalSaveData,
     gpTcsTaxPeriodToFp: gpTcsTaxPeriodToFp,
+    gpTcsFindPeriodInCells: gpTcsFindPeriodInCells,
+    gpTcsFindPeriodInText: gpTcsFindPeriodInText,
     gpFilterTcsRowsByPeriod: gpFilterTcsRowsByPeriod
   };
 });

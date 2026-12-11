@@ -881,6 +881,20 @@
     return 'Record';
   }
 
+  // Do lists ko id se union karo (same id ho to naya savedAt jeete) — khali/purani list se records kabhi na mite
+  function mergeSavedRecords(a, b) {
+    var byId = {}, order = [];
+    (a || []).concat(b || []).forEach(function (r) {
+      if (!r || !r.id) return;
+      var old = byId[r.id];
+      if (!old) { byId[r.id] = r; order.push(r.id); }
+      else if (String(r.savedAt || '') > String(old.savedAt || '')) byId[r.id] = r;
+    });
+    return order.map(function (id) { return byId[id]; }).sort(function (x, y) {
+      return String(y.savedAt || '').localeCompare(String(x.savedAt || ''));
+    });
+  }
+
   function normalizeSavedRecords(list) {
     if (!Array.isArray(list)) return [];
     return list.filter(function (r) {
@@ -921,7 +935,7 @@
 
   // Dual scan (dono sides ek saath): camera mode = 2 sequential shots; gallery mode = multi-select 2 photos
   var dualScan = { mode: null, results: [], nativeSequence: false };
-  function resetDualScan() { dualScan.mode = null; dualScan.results = []; dualScan.nativeSequence = false; }
+  function resetDualScan() { dualScan.mode = null; dualScan.results = []; dualScan.nativeSequence = false; dualScan.queue = []; }
 
   var PAN_FIELDS = [
     { key: 'panFirst', label: 'First Name (Cardholder)' },
@@ -990,6 +1004,9 @@
     try {
       // Envelope v2: {v:2, current, records} — legacy flat payload se back-compat.
       var json = JSON.stringify(buildScanEnvelope(scanData, savedRecords));
+      // Backup: sirf is browser-session me (sessionStorage) — page/step reload par data wapas aaye,
+      // native save/load na chale tab bhi. Session band hote hi mit jata hai.
+      try { window.sessionStorage.setItem('__cg_reg_scan', json); } catch (_) {}
       if (window.CloudGSTNative && window.CloudGSTNative.regScanSave) {
         window.CloudGSTNative.regScanSave(json);
         return;
@@ -1006,7 +1023,7 @@
     // Native load callback der se aata hai — agar uske baad user ne record save/
     // delete kiya tha, to stale records se current list ko kabhi mat mitao.
     if (!recordsLocalWrites && Array.isArray(parsed.records)) {
-      savedRecords = normalizeSavedRecords(parsed.records);
+      savedRecords = mergeSavedRecords(savedRecords, normalizeSavedRecords(parsed.records));
       renderRecordsList();
     }
     applyScanData(parsed.current);
@@ -1017,10 +1034,25 @@
 
   // ── Saved Records: actions ─────────────────────────────────────────────
 
+  // Panel ke dikhte fields (input) me jo value hai wo scanData me khali jagah le lo — typing/autofill ka event miss ho to bhi Save chale
+  function syncScanDataFromInputs() {
+    try {
+      var nodes = (panelEl && panelEl.querySelectorAll) ? panelEl.querySelectorAll('input[data-cgkey]') : [];
+      Array.prototype.forEach.call(nodes, function (inp) {
+        var k = inp.getAttribute('data-cgkey');
+        var v = typeof inp.value === 'string' ? inp.value.trim() : '';
+        if (k && v && !scanData[k]) scanData[k] = v;
+      });
+    } catch (_) {}
+  }
+
   function saveRecord() {
+    syncScanDataFromInputs();
     var hasAny = PAN_KEYS.concat(AADHAAR_KEYS).some(function (k) { return !!scanData[k]; });
     if (!hasAny) {
+      setPanelCollapsed(false);
       setStatus('Pehle PAN/Aadhaar scan karein ya data bharein — phir 💾 Save dabayein.');
+      toast('Save ke liye pehle data scan karein');
       return;
     }
     var inp = panelEl && panelEl.querySelector('#__cgRSRecName');
@@ -1045,7 +1077,9 @@
     saveScan();
     renderRecordsList();
     if (inp) inp.value = '';
+    setPanelCollapsed(false);
     setStatus('💾 "' + label + '" ' + (existingId ? 'update' : 'save') + ' ho gaya (' + savedRecords.length + ' records).');
+    toast('💾 "' + label + '" ' + (existingId ? 'update' : 'save') + ' ho gaya');
   }
 
   function openRecord(id) {
@@ -1157,6 +1191,9 @@
 
   function loadScanFromStorage() {
     try {
+      var rawSess = null;
+      try { rawSess = window.sessionStorage.getItem('__cg_reg_scan'); } catch (_) {}
+      if (rawSess) { try { absorbLoadedPayload(JSON.parse(rawSess)); } catch (_) {} }
       if (window.CloudGSTNative && window.CloudGSTNative.regScanLoad) {
         window.CloudGSTNative.regScanLoad(); // native wapas window.__cgRegScanLoaded(json) call karega
         return;
@@ -1310,10 +1347,12 @@
     if (panBox) panBox.innerHTML = PAN_FIELDS.map(function (f) { return fieldRow('pan', f); }).join('');
     if (adBox) adBox.innerHTML = AADHAAR_FIELDS.map(function (f) { return fieldRow('aadhaar', f); }).join('');
     panelEl.querySelectorAll('input[data-cgkey]').forEach(function (inp) {
-      inp.addEventListener('input', function () {
+      var onEdit = function () {
         scanData[inp.getAttribute('data-cgkey')] = inp.value;
         saveScan();
-      });
+      };
+      inp.addEventListener('input', onEdit);
+      inp.addEventListener('change', onEdit);
     });
     panelEl.querySelectorAll('.__cgRSFill').forEach(function (btn) {
       btn.addEventListener('click', function (ev) {
@@ -1599,12 +1638,21 @@
         }
         if (dualScan.results.length < 2) {
           setStatus('Photo 1/2 ho gayi — doosri scan ho rahi hai…');
+          if (dualScan.mode === 'gallery' && dualScan.queue && dualScan.queue.length) {
+            processScanFile(dualScan.queue.shift(), 'aadhaar', 'back');
+          }
           return;
         }
         finalizeDualScan();
         return;
       }
       var side = pendingAadhaarSides.length ? pendingAadhaarSides.shift() : null;
+      if (!side && String(kind || '') === 'aadhaar') {
+        try {
+          var sc0 = scoreAadhaarSide(text0, qr0);
+          if ((sc0.label === 'front' || sc0.label === 'back') && Math.abs(sc0.frontScore - sc0.backScore) >= 2) side = sc0.label;
+        } catch (_) {}
+      }
       try { enhanceAadhaarSecureQr(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null); } catch (_) {}
       try { updateRawView(obj && obj.text ? String(obj.text) : '', obj && obj.qr ? String(obj.qr) : null); } catch (_) {}
       applyScanResult(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null, obj && obj.text ? String(obj.text) : null, side);
@@ -1759,7 +1807,18 @@
     resetDualScan();
     if (!res.length) { setStatus('Dono sides scan nahi ho payi — dobara try karein.'); return; }
     var assign = assignDualSides(res);
-    resetKindFields('aadhaar');
+    var single = res.length === 1;
+    var singleQr = single && res[0].qr && parseAadhaarQrXml(res[0].qr);
+    if (singleQr) {
+      assign = [{ side: 'front', idx: 0 }, { side: 'back', idx: 0 }];   // QR me poora data — dono sides bharo
+    }
+    if (assign.length >= 2) {
+      resetKindFields('aadhaar');
+    } else {
+      assign.forEach(function (a) {      // sirf wahi side saaf karo jo ab scan hui; doosri side surakshit
+        (a.side === 'front' ? AADHAAR_FRONT_KEYS : AADHAAR_BACK_KEYS).forEach(function (k) { scanData[k] = ''; });
+      });
+    }
     var parts = [];
     assign.forEach(function (a) {
       var r = applySideValues(a.side, res[a.idx].qr, res[a.idx].text);
@@ -1768,6 +1827,8 @@
     });
     if (assign.length < res.length) parts.push('(1 photo classify nahi hui — order se assign kiya)');
     renderFields(); saveScan();
+    setPanelCollapsed(false);
+    toast('Aadhaar front + back scan ho gaya ✓');
     setStatus('Dono sides merge ho gaya ✓ — ' + parts.join(' | ') + ' — verify karke ⤵ se bharein.');
   }
   // Aadhaar camera (re)open — module scope se callable (openScan sirf ensurePanel ke closure me hai)
@@ -1819,18 +1880,19 @@
     try { if (ev && ev.target) ev.target.value = ''; } catch (_) {}
     if (!files.length) return;
     setPanelCollapsed(false);
-    if (files.length === 1) {   // sirf ek chuni — normal front scan jaisa
-      setPendingAadhaarSide('front');
-      setStatus('Ek photo chuni — Front scan ho raha hai…');
-      processScanFile(files[0], 'aadhaar', 'front');
+    if (files.length === 1) {   // sirf ek chuni — side photo ke content se apne aap pehchani jayegi (front/back)
+      setPendingAadhaarSide(null);
+      setStatus('Ek photo chuni — Front ya Back apne aap pehchan rahe hain…');
+      processScanFile(files[0], 'aadhaar', null);
       return;
     }
     dualScan.mode = 'gallery';
     dualScan.results = [];
-    files.forEach(function (file, i) {
-      processScanFile(file, 'aadhaar', i === 0 ? 'front' : 'back');
-    });
-    setStatus('Dono photos on-device scan ho rahi hain…');
+    dualScan.nativeSequence = false;
+    dualScan.queue = files.slice(1);      // doosri photo pehli ka result aane ke BAAD hi scan hogi
+    setPendingAadhaarSide(null);
+    setStatus('Photo 1/2 scan ho rahi hai…');
+    processScanFile(files[0], 'aadhaar', 'front');
   }
 
   // QR-pan (structured) wins per-field; OCR fills baaki; weak QR panNo sirf tab jab OCR me panNo na ho
@@ -1871,7 +1933,11 @@
       if (dualScan.mode === 'gallery') {          // browser me OCR bridge nahi — QR-only dual
         if (pendingAadhaarSides.length) pendingAadhaarSides.shift();
         dualScan.results.push({ qr: qr || null, text: null });
-        if (dualScan.results.length < 2) { setStatus('Ek photo ho gayi — QR doosri se try ho raha hai…'); return; }
+        if (dualScan.results.length < 2) {
+          setStatus('Ek photo ho gayi — QR doosri se try ho raha hai…');
+          if (dualScan.queue && dualScan.queue.length) processScanFile(dualScan.queue.shift(), 'aadhaar', 'back');
+          return;
+        }
         finalizeDualScan();
         return;
       }
@@ -1897,6 +1963,16 @@
           setStatus('On-device scan chal raha hai…');
           try { if (window.__cgRSWatchdog) clearTimeout(window.__cgRSWatchdog); } catch (_) {}
           window.__cgRSWatchdog = setTimeout(function () {
+            if (dualScan.mode) {
+              if (dualScan.results.length >= 1) {
+                setStatus('Doosri photo ka result nahi aaya — jo photo mili wahi apply kar rahe hain…');
+                finalizeDualScan();
+              } else {
+                resetDualScan();
+                setStatus('Scan timeout — clear/seedhi photo ke saath dobara try karein.');
+              }
+              return;
+            }
             setStatus('Scan timeout — clear/seedhi photo ke saath dobara try karein.');
           }, 45000);
           return;

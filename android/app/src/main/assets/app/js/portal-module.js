@@ -602,7 +602,7 @@
         const q = (document.getElementById("gpSearchInp")?.value || "").trim().toLowerCase();
         return all.filter(c => {
           const pd = gpGetActivePortalData(c);
-          const hasEcom = !!(pd && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
+          const hasEcom = !!(pd && !(pd.missing && pd.missing.tcs) && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
           if (gpCategoryFilter === "PAID CLINTS" && c.category !== "PAID CLINTS") return false;
           if (gpCategoryFilter === "Apne" && c.category !== "Apne") return false;
           if (gpCategoryFilter === "FETCHED" && !pd) return false;
@@ -631,7 +631,7 @@
 
         const ecomClients = activeFetched.filter(c => {
           const pd = gpGetActivePortalData(c);
-          return Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0;
+          return !(pd.missing && pd.missing.tcs) && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0);
         });
         const docPend = ecomClients.filter(c => !gpGetActivePortalData(c).docCollected).length;
 
@@ -969,7 +969,7 @@
               const ready = !!(c.portalId && c.rawPassword);
               const isExp = !!pd && gpExpanded.has(c.clientKey);
               const itcSum = pd ? (Number(pd.igst || 0) + Number(pd.cgst || 0) + Number(pd.sgst || 0) + Number(pd.cess || 0)) : 0;
-              const hasEcom = !!(pd && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
+              const hasEcom = !!(pd && !(pd.missing && pd.missing.tcs) && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
 
               let docCellHtml = '<span class="text-slate-300">—</span>';
               if (hasEcom) {
@@ -1502,10 +1502,14 @@
           st.cooldownUntil = 0;
           st.phase = "loading_cap";
           gpRenderSerialList();
-          gpPhoneDbg("login start: " + (c.clientName || "") + " (" + (c.gstin || c.portalId || "") + ")");
+          gpPhoneDbg("login start: T" + ((Number(st.phoneSlot) || 0) + 1));
           try {
             const pres = await gpPhoneLoginStart(c, (pwCheck && pwCheck.pw) || "", st.phoneSlot || 0, st);
-            gpPhoneDbg("login reply: " + JSON.stringify(pres).slice(0, 200));
+            gpPhoneDbg("login reply: " + JSON.stringify({
+              ok: !!(pres && pres.ok), loggedIn: !!(pres && pres.loggedIn),
+              stage: String((pres && pres.stage) || ""), code: String((pres && pres.code) || ""),
+              hasCaptcha: !!(pres && pres.captchaBase64)
+            }));
             if (pres && pres.loggedIn) {          // session pehle se zinda hai -> seedha fetch ya upload
               st.phase = "idle";
               gpRenderSerialList();
@@ -1610,10 +1614,14 @@
           if (_phoneMode) {
             const monDisp = (typeof gpGetSelectedMonthDisplay === "function" ? gpGetSelectedMonthDisplay() : "");
             const parseTcsFromPhone = (tcsResp, wantFp) => {
-              const outTcs = { rows: [], totalGrossTaxable: 0, totalReturned: 0, totalNetValue: 0, totalTcs: 0, mode: "none", taxPeriodMismatch: "" };
+              const outTcs = { rows: [], totalGrossTaxable: 0, totalReturned: 0, totalNetValue: 0, totalTcs: 0, mode: "none", taxPeriodMismatch: "", taxPeriodUnverified: "" };
               try {
                 const b64 = tcsResp && tcsResp.gstr2b && tcsResp.gstr2b.jsonBase64;
-                if (!b64) return outTcs;
+                if (!b64) {
+                  outTcs.taxPeriodUnverified = wantFp || "requested period missing";
+                  outTcs._dbg = "phone TCS payload missing";
+                  return outTcs;
+                }
                 const rawObj = JSON.parse(decodeURIComponent(escape(atob(b64))));
                 const GSTIN_RE = /^[0-9]{2}[A-Z0-9]{13}$/i;
                 const parseAmt = (v) => {
@@ -1626,7 +1634,19 @@
                   return neg ? -n : n;
                 };
                 const amt0 = (v) => { const n = parseAmt(v); return isNaN(n) ? 0 : n; };
-                const looksLikePeriod = (v) => { const s = String(v).trim(); return /^\d{6}$/.test(s) || /^\d{2}[-\/]\d{4}$/.test(s) || /^[A-Za-z]{3,9}[-\s,]*\d{2,4}$/.test(s); };
+                const periodApi = window.Gstr2bParser || {};
+                const periodFromCells = (cells) => typeof periodApi.gpTcsFindPeriodInCells === "function" ? periodApi.gpTcsFindPeriodInCells(cells) : "";
+                const periodFromText = (text) => typeof periodApi.gpTcsFindPeriodInText === "function" ? periodApi.gpTcsFindPeriodInText(text) : "";
+                const looksLikePeriod = (v) => {
+                  const normalizer = periodApi.gpTcsTaxPeriodToFp;
+                  if (typeof normalizer === "function" && normalizer(v)) return true;
+                  const s = String(v).trim();
+                  return /^\d{6}$/.test(s) || /^\d{2}[-\/]\d{4}$/.test(s) || /^[A-Za-z]{3,9}[-\s,]*\d{2,4}$/.test(s);
+                };
+                const normalizePeriod = periodApi.gpTcsTaxPeriodToFp;
+                const wantedPeriod = typeof normalizePeriod === "function" ? normalizePeriod(wantFp) : "";
+                const pagePeriod = periodFromText(rawObj.context || rawObj.b || "");
+                const contextPeriod = wantedPeriod && typeof normalizePeriod === "function" && normalizePeriod(pagePeriod) === wantedPeriod ? wantedPeriod : "";
                 const buildColumnLabels = (head) => {
                   const labels = [], occupied = [];
                   (head || []).forEach((row, r) => {
@@ -1653,9 +1673,10 @@
                   return { gstin, name, gross, ret, net, igst, cgst, sgst, period };
                 };
                 const tables = Array.isArray(rawObj.tables) ? rawObj.tables : [];
-                outTcs._dbg = "tbl:" + tables.length + " | " + String(rawObj.b || "").slice(0, 80);
+                let tableGstinRows = 0;
                 for (const tbl of tables) {
                   const body = (tbl.body || []).filter(r => r.some(v => GSTIN_RE.test(String(v).trim())));
+                  tableGstinRows += body.length;
                   if (!body.length) continue;
                   const labels = buildColumnLabels(tbl.head);
                   const m = mapTcsColumns(labels);
@@ -1670,7 +1691,7 @@
                       outTcs.rows.push({
                         ecoGstin: gstin.toUpperCase(),
                         ecoName: (m.name >= 0 && String(r[m.name] || "").trim()) || "E-Commerce Operator",
-                        taxPeriod: m.period >= 0 ? String(r[m.period] || "").trim() : "",
+                        taxPeriod: (m.period >= 0 ? String(r[m.period] || "").trim() : "") || periodFromCells(r) || contextPeriod,
                         grossTaxableAmount: gross, returnedValue: returned, netValueSupplies: net,
                         tcsIgst: m.igst >= 0 ? amt0(r[m.igst]) : 0,
                         tcsCgst: m.cgst >= 0 ? amt0(r[m.cgst]) : 0,
@@ -1682,36 +1703,67 @@
                     for (const r of body) {
                       const gi = r.findIndex(v => GSTIN_RE.test(String(v).trim()));
                       const gstin = String(r[gi]).trim();
-                      const name = r.find((v, i) => i !== gi && isNaN(parseAmt(v)) && !looksLikePeriod(v) && String(v).trim().length > 2) || "E-Commerce Operator";
-                      const a = r.slice(gi + 1).filter(v => !/^\d{6}$/.test(String(v).trim()) && !looksLikePeriod(v)).map(parseAmt).filter(n => !isNaN(n));
-                      let gross = a[0] || 0, returned = 0, net, igst, cgst, sgst;
-                      if (a.length >= 6) { returned = a[1]; net = a[2]; igst = a[3]; cgst = a[4]; sgst = a[5]; }
-                      else { net = a.length > 1 ? a[1] : gross; igst = a[2] || 0; cgst = a[3] || 0; sgst = a[4] || 0; }
-                      outTcs.rows.push({ ecoGstin: gstin.toUpperCase(), ecoName: name, grossTaxableAmount: gross, returnedValue: returned, netValueSupplies: net, tcsIgst: igst || 0, tcsCgst: cgst || 0, tcsSgst: sgst || 0 });
+                      const shift = m.gstin >= 0 ? gi - m.gstin : 0;
+                      const atColumn = (index) => index >= 0 && index + shift >= 0 && index + shift < r.length ? r[index + shift] : "";
+                      const name = (m.name >= 0 ? String(atColumn(m.name) || "").trim() : "")
+                        || r.find((v, i) => i !== gi && isNaN(parseAmt(v)) && !looksLikePeriod(v) && String(v).trim().length > 2)
+                        || "E-Commerce Operator";
+                      const mappedGross = m.gross >= 0 ? parseAmt(atColumn(m.gross)) : NaN;
+                      let gross, returned, net, igst, cgst, sgst;
+                      if (!isNaN(mappedGross)) {
+                        gross = mappedGross;
+                        returned = m.ret >= 0 ? amt0(atColumn(m.ret)) : 0;
+                        net = m.net >= 0 ? amt0(atColumn(m.net)) : (m.ret >= 0 ? gross - returned : gross);
+                        igst = m.igst >= 0 ? amt0(atColumn(m.igst)) : 0;
+                        cgst = m.cgst >= 0 ? amt0(atColumn(m.cgst)) : 0;
+                        sgst = m.sgst >= 0 ? amt0(atColumn(m.sgst)) : 0;
+                      } else {
+                        const a = r.slice(gi + 1).filter(v => !/^\d{6}$/.test(String(v).trim()) && !looksLikePeriod(v)).map(parseAmt).filter(n => !isNaN(n));
+                        gross = a[0] || 0;
+                        returned = 0;
+                        if (a.length >= 6) { returned = a[1]; net = a[2]; igst = a[3]; cgst = a[4]; sgst = a[5]; }
+                        else { net = a.length > 1 ? a[1] : gross; igst = a[2] || 0; cgst = a[3] || 0; sgst = a[4] || 0; }
+                      }
+                      const headerPeriod = m.period >= 0 ? String(atColumn(m.period) || "").trim() : "";
+                      outTcs.rows.push({ ecoGstin: gstin.toUpperCase(), ecoName: name, taxPeriod: headerPeriod || periodFromCells(r) || contextPeriod, grossTaxableAmount: gross, returnedValue: returned, netValueSupplies: net, tcsIgst: igst || 0, tcsCgst: cgst || 0, tcsSgst: sgst || 0 });
                     }
                   }
                 }
+                outTcs._dbg = "tables:" + tables.length + " tableRows:" + tableGstinRows + " context:" + (contextPeriod ? "match" : "none");
                 if (!outTcs.rows.length && rawObj.b) {
+                  outTcs._dbg += " | textFallback";
                   const txt = String(rawObj.b || "");
                   const ms = Array.from(txt.matchAll(/\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3})\b/gi));
                   for (let i = 0; i < ms.length; i++) {
                     const gstin = ms[i][1].toUpperCase();
                     const ch = txt.slice(ms[i].index + 15, i + 1 < ms.length ? ms[i + 1].index : txt.length).split(/\b(?:BACK|REJECT|ACCEPT|Total)\b/i)[0].trim();
                     const nm = Array.from(ch.matchAll(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g)).map(x => parseFloat(x[0].replace(/,/g, "")));
+                    const taxPeriod = periodFromText(ch) || contextPeriod;
                     const ecoName = (ch.split(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[-\s]20\d{2}\b|\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/i)[0] || "").replace(/\s+/g, " ").trim() || "E-Commerce Operator";
                     let gross = nm[0] || 0, ret = 0, net = gross, igst = 0, cgst = 0, sgst = 0;
                     if (nm.length >= 6) { ret = nm[1]; net = nm[2]; igst = nm[3]; cgst = nm[4]; sgst = nm[5]; }
                     else if (nm.length >= 4) { net = nm[1]; igst = nm[2]; cgst = nm[3]; sgst = nm[4] || 0; }
-                    outTcs.rows.push({ ecoGstin: gstin, ecoName, grossTaxableAmount: gross, returnedValue: ret, netValueSupplies: net, tcsIgst: igst, tcsCgst: cgst, tcsSgst: sgst });
+                    outTcs.rows.push({ ecoGstin: gstin, ecoName, taxPeriod, grossTaxableAmount: gross, returnedValue: ret, netValueSupplies: net, tcsIgst: igst, tcsCgst: cgst, tcsSgst: sgst });
                   }
                 }
-                // Portal ka TCS Summary kai baar FY/hidden tables ke rows bhi bheje deta hai —
-                // unhe is month ke totals me shamil mat karo. Koi row requested period se match na ho to
-                // galat figures save karne ke bajaye TCS ko fetch-failure jaisa treat karo (caller handle karega).
-                if (typeof gpFilterTcsRowsByPeriod === "function" && wantFp) {
-                  const filt = gpFilterTcsRowsByPeriod(outTcs.rows, wantFp);
-                  if (filt.dropped) outTcs._dbg = (outTcs._dbg || "") + " | taxPeriod dropped " + filt.dropped + "/" + (filt.kept + filt.dropped);
-                  if (filt.mismatchAll) {
+                // Period ko namespace se lo: filter `Gstr2bParser` API par hai, direct global nahi.
+                // Filter unavailable/period missing/unknown ho to phone se mila TCS fail-closed rahega.
+                const periodFilter = window.Gstr2bParser && window.Gstr2bParser.gpFilterTcsRowsByPeriod;
+                if (!wantFp) {
+                  outTcs.taxPeriodUnverified = "requested period missing";
+                  outTcs.rows = [];
+                } else if (typeof periodFilter !== "function") {
+                  outTcs.taxPeriodUnverified = wantFp;
+                  outTcs._dbg = (outTcs._dbg || "") + " | period filter unavailable";
+                  outTcs.rows = [];
+                } else {
+                  const filt = periodFilter(outTcs.rows, wantFp);
+                  if (filt.dropped) outTcs._dbg = (outTcs._dbg || "") + " | taxPeriod dropped " + filt.dropped + "/" + (filt.kept + filt.dropped + (filt.unverified || 0));
+                  if (filt.unverified) {
+                    outTcs.taxPeriodUnverified = filt.want || wantFp;
+                    outTcs._dbg = (outTcs._dbg || "") + " | taxPeriod unverified " + filt.unverified;
+                    outTcs.rows = [];
+                  } else if (filt.mismatchAll) {
                     outTcs.taxPeriodMismatch = filt.want || wantFp;
                     outTcs.rows = [];
                   } else {
@@ -1722,7 +1774,18 @@
                 outTcs.totalReturned = outTcs.rows.reduce((s, r) => s + (r.returnedValue || 0), 0);
                 outTcs.totalNetValue = outTcs.rows.reduce((s, r) => s + (r.netValueSupplies || 0), 0);
                 outTcs.totalTcs = outTcs.rows.reduce((s, r) => s + (r.tcsIgst || 0) + (r.tcsCgst || 0) + (r.tcsSgst || 0), 0);
-              } catch (e) { gpPhoneDbg("tcs parse err: " + (e && e.message)); }
+                outTcs._dbg += " | mode:" + outTcs.mode + " kept:" + outTcs.rows.length;
+              } catch (e) {
+                // Error text JSON/payload ka snippet expose kar sakta hai; sirf generic parse state rakhein.
+                outTcs._dbg = "parse-error";
+                outTcs.rows = [];
+                outTcs.totalGrossTaxable = 0;
+                outTcs.totalReturned = 0;
+                outTcs.totalNetValue = 0;
+                outTcs.totalTcs = 0;
+                outTcs.taxPeriodMismatch = "";
+                outTcs.taxPeriodUnverified = wantFp || "requested period missing";
+              }
               return outTcs;
             };
             let res2b = null;
@@ -1742,11 +1805,24 @@
               try {
                 const tcsRaw = await gpPhoneFetch2b("TCS|" + fy, monDisp, st.phoneSlot || 0, ctrl.signal);
                 const parsedTcs = parseTcsFromPhone(tcsRaw, wantFp);
+                const tcsParseState = parsedTcs.taxPeriodUnverified ? "period-unverified"
+                  : parsedTcs.taxPeriodMismatch ? "period-mismatch"
+                  : (parsedTcs.rows || []).length ? "rows-found" : "empty";
+                const tcsHasAmounts = Number(parsedTcs.totalGrossTaxable || 0) > 0 || Number(parsedTcs.totalTcs || 0) > 0;
+                gpPhoneDbg("TCS parse: " + tcsParseState + " period=" + wantFp + " mode=" + (parsedTcs.mode || "none")
+                  + " rows=" + ((parsedTcs.rows || []).length) + " amounts=" + (tcsHasAmounts ? "yes" : "no")
+                  + (parsedTcs._dbg ? " | " + parsedTcs._dbg : ""));
                 res2b.ecommerceTcs = parsedTcs;
-                if (parsedTcs.taxPeriodMismatch) {
-                  // Portal ne dusre period ka TCS diya — galat figures kabhi save na hon; is month ka purana valid data merge hoga
-                  res2b.status.tcs = { state: "failed", message: "Portal ne is month (" + wantFp + ") ka TCS nahi diya — dusre period ka data dikh raha tha. Galat number save NAHI kiya. Dobara try karein." };
-                  res2b.partial = { tcs: true, text: "E-Com/TCS: portal ne requested period ka TCS nahi diya — galat figure save nahi kiya, dobara try karein." };
+                if (parsedTcs.taxPeriodMismatch || parsedTcs.taxPeriodUnverified) {
+                  // Mismatch ya period unverified — galat/andaza lagaya hua data save NAHI karna.
+                  const periodUnknown = !!parsedTcs.taxPeriodUnverified;
+                  const message = periodUnknown
+                    ? "Portal ke TCS rows ka period verify nahi ho saka (" + wantFp + ") — galat number save NAHI kiya. Dobara try karein."
+                    : "Portal ne is month (" + wantFp + ") ka TCS nahi diya — dusre period ka data dikh raha tha. Galat number save NAHI kiya. Dobara try karein.";
+                  res2b.status.tcs = { state: "failed", message };
+                  res2b.partial = { tcs: true, text: periodUnknown
+                    ? "E-Com/TCS: requested period verify nahi ho saka — galat figure save nahi kiya, dobara try karein."
+                    : "E-Com/TCS: portal ne requested period ka TCS nahi diya — galat figure save nahi kiya, dobara try karein." };
                 } else {
                   res2b.status.tcs = { state: parsedTcs.rows.length ? "ok" : "empty", message: parsedTcs.rows.length ? (parsedTcs.rows.length + " ECO row mili") : "Is month koi TCS record nahi hai." };
                   if ((!parsedTcs.rows.length) && parsedTcs._dbg) {
@@ -1755,7 +1831,7 @@
                 }
               } catch (te) {
                 if (te && te.aborted) throw te;
-                gpPhoneDbg("tcs fetch err: " + (te && te.message));
+                gpPhoneDbg("TCS fetch failed: code=" + gpPhoneDebugErrorCode(te));
                 if (te && te.code === "login_required") throw te;
                 if (!options.gstr2b) throw te;
                 res2b.status.tcs = { state: "failed", message: (te && te.message) || "TCS fetch fail" };
@@ -1832,7 +1908,7 @@
                 : (_needLogin
                   ? `🔐 ${c.clientName}: ${err.message}`
                   : `❌ ${c.clientName}: ${err.message} — 90s baad dobara try karein.`));
-              gpPhoneDbg("fetch error: " + (err && err.message));
+              gpPhoneDbg("fetch failed: code=" + gpPhoneDebugErrorCode(err));
               if (_needLogin) {
                 gpPhoneLoginClient("");
                 // phone mode: captcha/OTP wala card khud khul jata hai (portal screen nahi)
@@ -2381,7 +2457,8 @@
         const rows = [["Sr", "Category", "Client", "GSTIN", "Period", "IGST", "CGST", "SGST", "Cess", "Suppliers", "ECom_Gross", "ECom_TCS", "ECO_Platforms", "Drive_Link", "Updated"]];
         gpGetAppClients().forEach(c => {
           const pd = gpGetActivePortalData(c) || {};
-          rows.push([c.sheetSr, c.category, c.clientName, c.gstin, pd.period || "", pd.igst || 0, pd.cgst || 0, pd.sgst || 0, pd.cess || 0, pd.suppliers || 0, pd.ecomGross || 0, pd.ecomTcs || 0, pd.ecomPlatforms || "", pd.driveLink || "", pd.updatedAt || ""]);
+          const tcsVerified = !(pd.missing && pd.missing.tcs);
+          rows.push([c.sheetSr, c.category, c.clientName, c.gstin, pd.period || "", pd.igst || 0, pd.cgst || 0, pd.sgst || 0, pd.cess || 0, pd.suppliers || 0, tcsVerified ? (pd.ecomGross || 0) : "", tcsVerified ? (pd.ecomTcs || 0) : "", tcsVerified ? (pd.ecomPlatforms || "") : "", pd.driveLink || "", pd.updatedAt || ""]);
         });
         const csv = rows.map(r => r.map(v => '"' + String(v ?? "").replace(/"/g, '""') + '"').join(",")).join("\n");
         const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -2498,10 +2575,22 @@
         return "phone";
       }
       // 📱 Phone-mode debug log (ek tap me copy karke bhej sakte hain)
-      const GP_DBG_KEY = "gst_phone_debug_v1";
+      const GP_DBG_KEY = "gst_phone_debug_v2";
+      try { localStorage.removeItem("gst_phone_debug_v1"); } catch (_) { }
+      function gpPhoneDebugErrorCode(error) {
+        const code = String(error && error.code || "").toLowerCase();
+        return /^[a-z][a-z0-9_-]{0,39}$/.test(code) ? code : "unknown";
+      }
+      function gpPhoneDebugStage(stage) {
+        return String(stage || "-").split(":").slice(0, 2).join(":").replace(/\b[0-9]{2}[A-Z0-9]{13}\b/gi, "[GSTIN]").slice(0, 80);
+      }
       function gpPhoneDbg(msg) {
         try {
-          const line = new Date().toLocaleTimeString("en-IN") + " • " + String(msg).slice(0, 300);
+          const safeMsg = String(msg)
+            .replace(/\b[0-9]{2}[A-Z0-9]{13}\b/gi, "[GSTIN]")
+            .replace(/(captchaBase64\s*[:=]\s*["']?)[A-Za-z0-9+/=_-]{16,}["']?/gi, "$1[redacted]")
+            .slice(0, 300);
+          const line = new Date().toLocaleTimeString("en-IN") + " • " + safeMsg;
           const arr = JSON.parse(localStorage.getItem(GP_DBG_KEY) || "[]");
           arr.push(line);
           while (arr.length > 60) arr.shift();
@@ -2515,7 +2604,7 @@
             + " | source: " + gpDataSource()
             + " | phone api: " + (gpPhoneAvailable() ? "yes" : "no")
             + " | login api: " + (gpPhoneLoginAvailable() ? "yes" : "no");
-          base += "\nstage: " + String(window.CloudGSTNative.phoneStage ? window.CloudGSTNative.phoneStage() : "-");
+          base += "\nstage: " + gpPhoneDebugStage(window.CloudGSTNative.phoneStage ? window.CloudGSTNative.phoneStage() : "-");
         } catch (_) { }
         let lines = [];
         try { lines = JSON.parse(localStorage.getItem(GP_DBG_KEY) || "[]"); } catch (_) { }
@@ -2682,7 +2771,7 @@
           if (!id) return reject(new Error("Phone login start nahi ho paya."));
           gpPhoneLoginId = id;
           if (stRef) stRef._phoneLoginId = id;
-          const onStage = (stage) => { if (stage) gpPhoneDbg("T" + (s + 1) + " " + stage); };
+          const onStage = (stage) => { if (stage) gpPhoneDbg("T" + (s + 1) + " " + gpPhoneDebugStage(stage)); };
           gpNativePoll(id, "Phone login (Tab " + (s + 1) + ")", 320000, onStage).then(resolve, reject);
         });
       }
@@ -2727,7 +2816,7 @@
           if (!id) return reject(new Error("Phone mode start nahi ho paya — app dobara khol kar try karein."));
           gpPhoneDbg("T" + (s + 1) + " fetch start (" + fy + ")");
           gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 200000, null, signal).then((r) => { gpPhoneDbg("T" + (s + 1) + " ok"); resolve(r); },
-            (e) => { gpPhoneDbg("T" + (s + 1) + " fail: " + (e && e.message)); reject(e); });
+            (e) => { gpPhoneDbg("T" + (s + 1) + " fail code=" + gpPhoneDebugErrorCode(e)); reject(e); });
         });
       }
 
@@ -2765,7 +2854,7 @@
           gpPhoneDbg("T" + (s + 1) + " gstr1 upload start (" + fy + ")");
           gpNativePoll(id, "Phone GSTR-1 Upload (Tab " + (s + 1) + ")", 200000, null, signal).then(
             (r) => { gpPhoneDbg("T" + (s + 1) + " gstr1 upload ok"); resolve(r); },
-            (e) => { gpPhoneDbg("T" + (s + 1) + " gstr1 upload fail: " + (e && e.message)); reject(e); }
+            (e) => { gpPhoneDbg("T" + (s + 1) + " gstr1 upload fail code=" + gpPhoneDebugErrorCode(e)); reject(e); }
           );
         });
       }
