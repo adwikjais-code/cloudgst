@@ -215,6 +215,11 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
 
     /// Share-inbox se aaye photos panel ke "📥 Shared Photos" box me inject karta hai
     /// (bade base64 payloads 200k chunks me — main app ke share-push pattern jaisa)
+    func appendDocuments(_ files: [[String: String]]) {
+        importFiles.append(contentsOf: files)
+        if !webView.isLoading { flushRegImports(webView) }
+    }
+
     private func flushRegImports(_ webView: WKWebView) {
         guard !importFiles.isEmpty else { return }
         let files = importFiles

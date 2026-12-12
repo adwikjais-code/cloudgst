@@ -1065,7 +1065,7 @@
   }
 
   // ── Record ke saath Documents (v6.3.85) ─────────────────────────────────
-  // Saved Record save hote waqt abhi ke Documents + Shared Photos ka snapshot IndexedDB me "_rec:<id>" naam se rakha jata hai.
+  // Saved Record save hote waqt abhi ke Documents + Shared Documents ka snapshot IndexedDB me "_rec:<id>" naam se rakha jata hai.
   // Record "Kholein" par form ke saath wahi documents wapas aa jate hain.
   var loadedRecordId = null;     // jis record ke documents abhi panel me hain
   var docsBaseSig = '';          // last save/load ke waqt documents ka nishan (badlav pehchanne ke liye)
@@ -1186,7 +1186,7 @@
         docsBaseSig = docsSig(docsSnapshot());
         var n = docsCount(docsSnapshot());
         setPanelCollapsed(false);
-        setStatus('📂 "' + rec.label + '" ka form + ' + n + ' document(s) niche Documents/Shared Photos me aa gaye.');
+        setStatus('📂 "' + rec.label + '" ka form + ' + n + ' document(s) niche Documents/Shared Documents me aa gaye.');
       } else {
         setStatus(baseMsg + ' (is record ke saath documents save nahi the — Documents jaise the waise hain.)');
       }
@@ -2004,7 +2004,7 @@
   // Native/Share-sheet se aane wali files ke liye hook: window.__cgRegVaultImport(typeId, name, mime, base64)
   // NOTE (v6.3.74): PAN/Aadhaar photo-upload rows hata diye — inke liye ab sirf
   // "data fill" section (🪪 PAN / 🪪 Aadhaar fields) hai + WhatsApp/share se aaye
-  // photos 📥 Shared Photos box me aate hain (wahan se seedha form me lagte hain).
+  // photos 📥 Shared Documents box me aate hain (wahan se seedha form me lagte hain).
   var VAULT_TYPES = [
     { id: 'light',    label: '💡 Bijli bill',     kw: /electric|bijli|बिजली|power|discom|utility/ },
     { id: 'khatauni', label: '📜 Khatauni',       kw: /khatauni|khasra|khata|खतौनी|property|municipal|tax receipt|नगर/ },
@@ -2226,7 +2226,7 @@
       toast('File seedhi nahi lagi');
     }
   }
-  // ── 📥 Shared Photos box — WhatsApp/share se aaye photos "upload hone wale" yahan dikhte hain ──
+  // ── 📥 Shared Documents box — WhatsApp/share se aaye photos "upload hone wale" yahan dikhte hain ──
   // (v6.3.74: PAN/Aadhaar typed photo-upload rows hata diye — shared photos se hi form me lagta hai)
   var sharedItems = [];        // {name, mime, size, data} — data = base64 (bina data: prefix)
   var sharedReady = false;
@@ -2263,12 +2263,13 @@
 
   function addSharedDoc(name, mime, b64) {
     try {
+      if (!b64) return false;
       var it = { name: String(name || 'photo'), mime: String(mime || 'image/jpeg'), size: 0, data: String(b64 || '') };
-      try { it.size = Math.round((it.data.length * 3) / 4); } catch (_) {}
+      it.size = it.data.length * 3 / 4 - (it.data.endsWith('==') ? 2 : it.data.endsWith('=') ? 1 : 0);
       sharedItems.push(it);
       renderSharedBox();
       if (sharedReady) persistShared().catch(function () {});   // load se pehle save nahi — loadShared merge karke khud save karega
-      setStatus('📥 ' + it.name + ' Shared Photos me aa gaya — "⤵ Form me lagao" se form ke upload box me lagayein.');
+      setStatus('📥 ' + it.name + ' Shared Documents me aa gaya — "⤵ Form me lagao" se form ke upload box me lagayein.');
       try { setPanelCollapsed(false); } catch (_) {}
       try {
         var bodyEl = panelEl && panelEl.querySelector('#__cgRSBody');
@@ -2322,7 +2323,7 @@
     var bs = 'border:none;border-radius:7px;font-size:10.5px;font-weight:800;padding:5px 8px;cursor:pointer;color:#fff;';
     var html = '';
     if (!sharedItems.length) {
-      html = '<div style="font-size:10px;color:#64748b;padding:4px 2px;">WhatsApp se share karke app chunein — photos yahan aayengi. Ya neeche "＋ Chunein" se files add karein.</div>';
+      html = '<div style="font-size:10px;color:#64748b;padding:4px 2px;">WhatsApp से शेयर करें या कई फाइलें एक साथ चुनें।</div>';
     }
     sharedItems.forEach(function (it, i) {
       var isImg = isImageMime(it.mime) || isImageName(it.name);
@@ -2332,7 +2333,7 @@
         '<div style="flex:1 1 auto;min-width:0;"><div style="font-size:10.5px;font-weight:800;color:#0f172a;word-break:break-all;">' + esc(it.name) + '</div>' +
         '<div style="font-size:9.5px;color:#64748b;">' + esc(photoKB(it.size)) + '</div></div></div>' +
         '<div style="display:flex;gap:4px;margin-top:3px;flex-wrap:wrap;">' +
-        '<button type="button" data-act="addto" data-i="' + i + '" style="' + bs + 'background:' + (sharedMenuIdx === i ? '#4c1d95' : '#7c3aed') + ';">📁 Kisme add</button>' +
+        '<button type="button" data-act="addto" data-i="' + i + '" style="' + bs + 'background:' + (sharedMenuIdx === i ? '#4c1d95' : '#7c3aed') + ';">📁 प्रकार चुनें</button>' +
         '<button type="button" data-act="use" data-i="' + i + '" style="' + bs + 'background:#0ea5e9;flex:1 1 auto;">⤵ Form me lagao</button>' +
         (isImg ? '<button type="button" data-act="photo" data-i="' + i + '" style="' + bs + 'background:#7c3aed;">📸 Photo me</button>' : '') +
         '<button type="button" data-act="del" data-i="' + i + '" style="' + bs + 'background:' + (pendingSharedDelete === i ? '#b91c1c' : '#dc2626') + ';">' + (pendingSharedDelete === i ? 'Pakka?' : '🗑️') + '</button>' +
@@ -2343,7 +2344,7 @@
             '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;">' +
             VAULT_TYPES.map(function (ty) {
               var occ = vaultCache[ty.id];
-              return '<button type="button" data-act="addtype" data-i="' + i + '" data-t="' + ty.id + '" style="' + bs + 'background:' + (occ ? '#64748b' : '#7c3aed') + ';padding:8px 4px;">' + ty.label + (occ ? ' (badlegi)' : '') + '</button>';
+              return '<button type="button" data-act="addtype" data-i="' + i + '" data-t="' + ty.id + '" style="' + bs + 'background:' + (occ ? '#64748b' : '#7c3aed') + ';padding:8px 4px;">' + ty.label + (occ ? ' (पहले से है)' : '') + '</button>';
             }).join('') +
             '</div>' +
             (isImg
@@ -2360,16 +2361,21 @@
         '</div>';
     });
     html += '<div style="display:flex;gap:4px;margin-top:6px;">' +
-      '<button type="button" data-act="add" style="' + bs + 'background:#7c3aed;flex:1 1 auto;\">＋ Chunein / add karein</button>' +
+      '<button type="button" data-act="add" style="' + bs + 'background:#7c3aed;flex:1 1 auto;\">＋ और फाइलें जोड़ें</button>' +
       (sharedItems.length ? '<button type="button" data-act="clearall" style="' + bs + 'background:' + (pendingSharedClearAll ? '#b91c1c' : '#64748b') + ';\">' + (pendingSharedClearAll ? 'Pakka? Sab hatao' : '🧹 Sab hatao') + '</button>' : '') +
       '</div>';
-    box.innerHTML = html;
+    box.innerHTML = '<button type="button" data-act="add" style="' + bs + 'background:#6d28d9;width:100%;padding:10px;font-size:12px;">＋ Photos / PDF एक साथ चुनें</button>' +
+      '<div style="font-size:11px;font-weight:700;padding:6px 0;">' + sharedItems.length + ' files · Bijli Bill / Khatauni / NOC / Bank</div>' + html;
   }
 
-  // Shared Photos ki file ko Documents ke kisi type (Bijli bill, Khatauni, Consent…) me daalo
+  // Shared Documents ki file ko Documents ke kisi type (Bijli bill, Khatauni, Consent…) me daalo
   function moveSharedToVault(i, typeId) {
     var it = sharedItems[i], vt = vaultTypeById(typeId);
-    if (!it || !vt) return;
+    if (!it || !vt || vaultClaim[typeId]) return;
+    if (vaultCache[typeId]) {
+      setStatus(vt.label + ' पहले से है। बदलने के लिए पहले Documents में पुरानी फाइल हटाएँ।');
+      return;
+    }
     setStatus('⏳ ' + vt.label + ' me add ho raha hai…');
     var u, bytes;
     try {
@@ -2380,7 +2386,9 @@
     var f;
     try { f = new File([bytes], String(it.name || 'document'), { type: String(it.mime || '') }); }
     catch (_) { f = new Blob([bytes], { type: String(it.mime || '') }); f.name = String(it.name || 'document'); }
+    vaultClaim[typeId] = true;
     addVaultDoc(typeId, f).then(function (ok) {
+      delete vaultClaim[typeId];
       if (!ok) return;   // compress fail/error ka message addVaultDoc ne de diya, file Shared me rahegi
       var idx = sharedItems.indexOf(it);
       if (idx >= 0) sharedItems.splice(idx, 1);
@@ -2462,7 +2470,7 @@
   window.__cgRegVaultImport = function (typeId, name, mime, b64) {   // native/share-sheet ke liye (legacy hook)
     try {
       var id = String(typeId || '');
-      // v6.3.74: PAN/Aadhaar typed rows hata diye — ye files Shared Photos box me jaati hain
+      // v6.3.74: PAN/Aadhaar typed rows hata diye — ye files Shared Documents box me jaati hain
       if (!id || id === 'aadhaar' || id === 'pan' || !vaultTypeById(id)) {
         return Promise.resolve(addSharedDoc(name, mime, b64));
       }
@@ -2495,16 +2503,16 @@
               var done = function () { delete vaultClaim[tid]; };
               Promise.resolve(window.__cgRegVaultImport(tid, real, mime, b64)).then(done, done);
             } else {
-              // is type ki file pehle se hai — purani na hate, nayi Shared Photos me rakho
+              // is type ki file pehle se hai — purani na hate, nayi Shared Documents me rakho
               var short = String(vt.label || tid).replace(/^[^A-Za-z]+/, '');
               addSharedDoc(short + ' - ' + real, mime, b64);
-              setStatus('ℹ ' + short + ' pehle se save hai — nayi file Shared Photos me rakhi hai (purani nahi hati).');
+              setStatus('ℹ ' + short + ' pehle se save hai — nayi file Shared Documents me rakhi hai (purani nahi hati).');
             }
           });
           return true;
         }
         var lbl = { aadhaar: 'Aadhaar', pan: 'PAN', photo: 'Photo' }[tid];
-        name = lbl ? (lbl + ' - ' + real) : real;   // Shared Photos box me label ke saath
+        name = lbl ? (lbl + ' - ' + real) : real;   // Shared Documents box me label ke saath
       }
       return addSharedDoc(name, mime, b64);
     } catch (_) { return false; }
@@ -2688,7 +2696,7 @@
           '<input type="file" accept="image/*,application/pdf" id="__cgRSDocFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSShareFile" multiple style="display:none" />' +
           '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
-          '<div class="__cgRSGroup">📥 Shared Photos <span style="font-weight:600;color:#64748b;font-size:9px;">— WhatsApp/share se aaye photos yahan — "Form me lagao"</span></div>' +
+          '<div class="__cgRSGroup">📥 Shared Documents <span style="font-weight:600;color:#64748b;font-size:9px;">— Photo / PDF चुनें, फिर हर फाइल का प्रकार चुनें</span></div>' +
           '<div id="__cgRSShareBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
           '<div class="__cgRSGroup">📁 Saved Records <span style="font-weight:600;color:#64748b;font-size:9px;">— PAN naam se save, tap se pura data wapas</span></div>' +
           '<div style="display:flex;gap:4px;margin:0 2px 5px;">' +
@@ -2797,17 +2805,19 @@
     host.querySelector('#__cgRSVaultBox').addEventListener('click', onVaultClick);
     loadVault();
     host.querySelector('#__cgRSShareBox').addEventListener('click', onSharedClick);
-    host.querySelector('#__cgRSShareFile').addEventListener('change', function (ev) {
+    host.querySelector('#__cgRSShareFile').addEventListener('change', async function (ev) {
       var inp = ev.target, files = inp && inp.files ? Array.prototype.slice.call(inp.files) : [];
       try { if (inp) inp.value = ''; } catch (_) {}
-      files.forEach(function (f) {
-        var r = new FileReader();
-        r.onload = function () {
-          var parts = String(r.result || '').split(',');
-          addSharedDoc(f.name || 'photo', f.type || 'image/jpeg', parts[1] || '');
-        };
-        r.readAsDataURL(f);
-      });
+      var added = 0;
+      for (var f of files) {
+        if (!f.size || f.size > 20 * 1024 * 1024) continue;
+        try {
+          var b64 = (await blobToDataUrl(f)).split(',')[1];
+          if (b64 && addSharedDoc(f.name || 'document', f.type || 'application/octet-stream', b64)) added++;
+        } catch (_) { /* keep the remaining selections */ }
+      }
+      if (files.length) setStatus(added + '/' + files.length + ' files जोड़ी गईं। ' +
+        (added < files.length ? 'बाकी फाइलें पढ़ नहीं सके। सीमा 20 MB प्रति फाइल।' : 'हर फाइल पर 📁 प्रकार चुनें।'));
     });
     loadShared();
     host.querySelector('#__cgRSRecSave').addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); saveRecord(); });

@@ -43,6 +43,8 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private var phoneFetches: [PhoneFetch?] = Array(repeating: nil, count: maxSlots)
     private var uploadBuffers: [String] = Array(repeating: "", count: maxSlots)
     private var pendingShares: [PendingShareFile] = []
+    private let shareReader = DispatchQueue(label: "CloudGST.ShareReader", qos: .userInitiated)
+    private var shareFlush: DispatchWorkItem?
 
     deinit {
         if let obs = otpStateObserver { NotificationCenter.default.removeObserver(obs) }
@@ -92,6 +94,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     func onAppDidBecomeActive() {
         guard lockView == nil else { return }
+        receiveExtensionBatches()
         server?.ensureRunning(forceRestart: false) { [weak self] indexURL in
             self?.verifyWebViewHealth(indexURL: indexURL)
             // Re-check shortly after activation in case WKWebView was mid-reload on foreground transition
@@ -578,6 +581,10 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: String]] {
                 importFiles = arr
             }
+            if let active = activeRegBrowser, active.viewIfLoaded?.window != nil {
+                active.appendDocuments(importFiles)
+                return
+            }
             let regWithFiles = RegBrowserViewController(importFiles: importFiles)
             activeRegBrowser = regWithFiles
             topMostPresenter().present(regWithFiles, animated: true)
@@ -614,7 +621,8 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             setBioLock(en)
 
         case "clearPendingShare":
-            pendingShares.removeAll()
+            // JS already cleared its delivered snapshot. New files may be waiting for unlock.
+            break
 
         case "toast":
             if let msg = body["msg"] as? String, !msg.isEmpty {
@@ -701,22 +709,48 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     // MARK: - Incoming Shared / Open-In Files (WhatsApp / Files / Mail / Safari -> CloudGST)
 
-    func handleIncomingShareURLs(_ urls: [URL]) {
+    private func receiveExtensionBatches() {
+        guard let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.cloudgst.app") else { return }
+        shareReader.async { [weak self] in
+            let fm = FileManager.default
+            let batches = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            for batch in batches {
+                let name = batch.lastPathComponent
+                guard name.hasPrefix("incoming-") || name.hasPrefix(".import-") else { continue }
+                if let date = try? batch.resourceValues(forKeys: [.creationDateKey]).creationDate,
+                   date.timeIntervalSinceNow < -86400 {
+                    try? fm.removeItem(at: batch)
+                    continue
+                }
+                guard name.hasPrefix("incoming-"), let files = try? fm.contentsOfDirectory(at: batch, includingPropertiesForKeys: nil),
+                      (1...Self.maxShareFiles).contains(files.count) else { continue }
+                let claimed = root.appendingPathComponent(".import-" + UUID().uuidString)
+                do { try fm.moveItem(at: batch, to: claimed) } catch { continue }
+                let urls = files.map { claimed.appendingPathComponent($0.lastPathComponent) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+                DispatchQueue.main.async { self?.handleIncomingShareURLs(urls, importedFolder: claimed) }
+            }
+        }
+    }
+
+    func handleIncomingShareURLs(_ urls: [URL], importedFolder: URL? = nil) {
         guard !urls.isEmpty else { return }
         let limited = Array(urls.prefix(Self.maxShareFiles))
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        if limited.count < urls.count { showToast("एक बार में 10 फाइलें। बाकी अगली बार जोड़ें।") }
+        shareReader.async { [weak self] in
             guard let self = self else { return }
+            defer { if let folder = importedFolder { try? FileManager.default.removeItem(at: folder) } }
             var loaded: [PendingShareFile] = []
             var skippedLarge = 0
             for url in limited {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url) else { continue }
+                guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
                 if data.count > Self.maxShareBytes {
                     skippedLarge += 1
                     continue
                 }
-                let name = url.lastPathComponent.isEmpty ? "Shared_\(Int(Date().timeIntervalSince1970))" : url.lastPathComponent
+                let filename = importedFolder == nil ? url.lastPathComponent : String(url.lastPathComponent.dropFirst(3))
+                let name = filename.isEmpty ? "Shared_\(Int(Date().timeIntervalSince1970))" : filename
                 let mime = Self.guessMime(fileName: name)
                 loaded.append(PendingShareFile(name: name, mime: mime, size: data.count, b64: data.base64EncodedString()))
             }
@@ -725,11 +759,15 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                     self.showToast(skippedLarge > 0 ? "⚠️ Shared file 20 MB se badi hai — upload nahi ho sakti." : "⚠️ Shared file padh nahi paye.")
                     return
                 }
-                self.pendingShares = loaded
+                self.pendingShares.append(contentsOf: loaded)
                 if skippedLarge > 0 {
                     self.showToast("⚠️ \(skippedLarge) file 20 MB se badi thi, skip kar di gayi.")
                 }
-                self.flushPendingSharesToWeb()
+                // WhatsApp may open each attachment in a separate URL callback.
+                self.shareFlush?.cancel()
+                let flush = DispatchWorkItem { [weak self] in self?.flushPendingSharesToWeb() }
+                self.shareFlush = flush
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: flush)
             }
         }
     }
@@ -883,6 +921,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                     self.bioUnlocked = true
                     self.lockView?.removeFromSuperview()
                     self.lockView = nil
+                    self.receiveExtensionBatches()
                     self.startServerAndLoad()
                     GstOtpImapMonitor.shared.startIfEnabled()
                     if self.pageFinished {

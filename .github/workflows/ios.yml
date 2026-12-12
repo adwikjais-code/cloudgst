@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.92
+  RELEASE_TAG: ios-v6.3.93
 
 jobs:
   build:
@@ -99,8 +99,15 @@ jobs:
           rm -rf Payload CloudGST.ipa
           mkdir -p Payload
           cp -R ios/build/Build/Products/Release-iphoneos/CloudGST.app Payload/CloudGST.app
-          zip -r9 CloudGST.ipa Payload
           APP_PATH="Payload/CloudGST.app"
+          EXT="$APP_PATH/PlugIns/CloudGSTShare.appex"
+          test -f "$EXT/CloudGSTShare"
+          # Also ship a normal standalone IPA for signers without App Groups / extensions.
+          zip -qr9 CloudGST-Direct.ipa Payload -x 'Payload/CloudGST.app/PlugIns/*'
+          # Preserve App Group metadata for signing tools. Device provisioning is still required.
+          codesign --force --sign - --timestamp=none --entitlements ios/ShareGroup.entitlements "$EXT"
+          codesign --force --sign - --timestamp=none --entitlements ios/ShareGroup.entitlements "$APP_PATH"
+          zip -qr9 CloudGST.ipa Payload
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = "${RELEASE_TAG#ios-v}"
           test -f "$APP_PATH/app/index.html"
           test -f "$APP_PATH/app/js/portal-module.js"
@@ -123,7 +130,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.92 — Registration window close confirmation)
+          ## CloudGST iPad / iPhone IPA (v6.3.93 — Multi-file registration documents)
+
+          - CloudGST.ipa: Keep CloudGST Share and provision the same App Group for both targets. Share up to 10 photos/PDFs, tap Done, then open CloudGST.
+          - CloudGST-Direct.ipa: No extension required. Use New GST Reg → Photos / PDF to select multiple documents.
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
@@ -225,13 +235,13 @@ jobs:
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST.ipa" \
+          gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.92 (Registration window close confirmation)" \
+            --title "CloudGST iPad / iPhone v6.3.93 (Multi-file registration documents)" \
             --notes-file notes_ios.md
 
       - name: Save latest IPA to repo (raw download link)
-        if: env.RELEASE_TAG != 'ios-v6.3.92'
+        if: env.RELEASE_TAG != 'ios-v6.3.93'
         continue-on-error: true
         run: |
           cp CloudGST.ipa ios/prebuilt/CloudGST_Latest.ipa

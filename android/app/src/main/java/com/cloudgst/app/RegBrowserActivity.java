@@ -222,6 +222,13 @@ public class RegBrowserActivity extends Activity {
                     } else {
                         try { gallery.addCategory(Intent.CATEGORY_OPENABLE); } catch (Throwable ignored) { }
                     }
+                    if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        gallery.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                        if (params.getAcceptTypes().length > 1) {
+                            gallery.setType("*/*");
+                            gallery.putExtra(Intent.EXTRA_MIME_TYPES, params.getAcceptTypes());
+                        }
+                    }
                     // Camera option bhi chooser me dikhao ("Take photo")
                     try {
                         cameraOutputFile = newCameraOutputFile("chooser-");
@@ -248,6 +255,13 @@ public class RegBrowserActivity extends Activity {
                     try {
                         Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
                         fallback.setType("image/*");
+                        if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                            fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                            if (params.getAcceptTypes().length > 1) {
+                                fallback.setType("*/*");
+                                fallback.putExtra(Intent.EXTRA_MIME_TYPES, params.getAcceptTypes());
+                            }
+                        }
                         fallback.addCategory(Intent.CATEGORY_OPENABLE);
                         startActivityForResult(fallback, FILE_CHOOSER_REQ);
                         return true;
