@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { gpMergePortalSaveData: merge } = require('../web/js/gstr2b-parser');
-const source = name => fs.readFileSync(path.join(__dirname, '../web/js', name), 'utf8');
+const source = name => fs.readFileSync(path.join(__dirname, '../web/js', name), 'utf8').replace(/\r\n/g, '\n');
 const portal = source('portal-module.js');
 const period = '2026-27 / 05';
 const gstin = '27ABCDE1234F1Z5';
