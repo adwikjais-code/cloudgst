@@ -61,6 +61,7 @@ public class PhoneFetch {
     private String monShort = "";
     private int ticks = 0;
     private boolean clicked = false;
+    private boolean downloadStarted = false;
     private boolean finished = false;
     private boolean retriedDirect = false;
     private boolean netRetried = false;
@@ -139,6 +140,7 @@ public class PhoneFetch {
         monShort = m.length() >= 3 ? m.substring(0, 3) : m;
         ticks = 0;
         clicked = false;
+        downloadStarted = false;
         finished = false;
         clearingDom = false;
         retriedDirect = false;
@@ -186,6 +188,7 @@ public class PhoneFetch {
         monShort = m.length() >= 3 ? m.substring(0, 3) : m;
         ticks = 0;
         clicked = false;
+        downloadStarted = false;
         finished = false;
         clearingDom = false;
         retriedDirect = false;
@@ -448,6 +451,7 @@ public class PhoneFetch {
                     return;
                 }
                 if ("CLICKED".equals(tok)) clicked = true;
+                if (clicked && !uploadMode && !downloadStarted) checkInlineBlobIfReady(seq);
                 if ("NONE".equals(tok) && ticks == 6 && !retriedDirect && !fyLabel.startsWith("TCS|")) {
                     retriedDirect = true;
                     if (wv != null) wv.loadUrl(AUTH_DASHBOARD);
@@ -512,7 +516,7 @@ public class PhoneFetch {
                 + "var bs=Q('button,a'),al=Q('a,button,span,li');"
                 + "var P=ss=>{if(!ss.length)return '';var ch=0,qn=('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9|0)+1,"
                 + "qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>2?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):0;"
-                + "ss.forEach(sl=>{var ops=sl.options,at=F(sl).toUpperCase(),iF=/20\\d{2}/.test(at),iQ=/QUARTER|APR.*JUN/.test(at);"
+                + "ss.forEach(sl=>{var ops=sl.options,at=F(sl).toUpperCase(),iF=/20\\d{2}/.test(at),iQ=Array.from(ops).some(opt=>/QUARTER|APR.*JUN|JUL.*SEP|OCT.*DEC|JAN.*MAR/i.test(opt.text));"
                 + "for(var o=0;o<ops.length;o++){var ot=ops[o].text.toUpperCase().trim();if(/^$|SELECT/.test(ot))continue;"
                 + "if((iF&&ot.includes(FY))||(iQ&&qn&&(ot.includes('QUARTER '+qn)||qR[qn].test(ot)))||(!iF&&!iQ&&(ot.includes(MONF)||(mR&&mR.test(ot))))){"
                 + "if(sl.selectedIndex-o)sl.selectedIndex=o,sl.dispatchEvent(new Event('change',{bubbles:1})),ch=1;break;}}});"
@@ -572,7 +576,7 @@ public class PhoneFetch {
                 + "var bs=Q('button,a'),al=Q('a,button,span,li');"
                 + "var P=ss=>{if(!ss.length)return '';var ch=0,qn=('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9|0)+1,"
                 + "qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>2?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):0;"
-                + "ss.forEach(sl=>{var ops=sl.options,at=F(sl).toUpperCase(),iF=/20\\d{2}/.test(at),iQ=/QUARTER|APR.*JUN/.test(at);"
+                + "ss.forEach(sl=>{var ops=sl.options,at=F(sl).toUpperCase(),iF=/20\\d{2}/.test(at),iQ=Array.from(ops).some(opt=>/QUARTER|APR.*JUN|JUL.*SEP|OCT.*DEC|JAN.*MAR/i.test(opt.text));"
                 + "for(var o=0;o<ops.length;o++){var ot=ops[o].text.toUpperCase().trim();if(/^$|SELECT/.test(ot))continue;"
                 + "if((iF&&ot.includes(FY))||(iQ&&qn&&(ot.includes('QUARTER '+qn)||qR[qn].test(ot)))||(!iF&&!iQ&&(ot.includes(MONF)||(mR&&mR.test(ot))))){"
                 + "if(sl.selectedIndex-o)sl.selectedIndex=o,sl.dispatchEvent(new Event('change',{bubbles:1})),ch=1;break;}}});"
@@ -583,9 +587,9 @@ public class PhoneFetch {
                 + "hG=/\\d{2}[A-Z]{5}\\d{4}[A-Z]\\w{3}/i.test(sb2);"
                 + "if(si>=0){"
                 + "if(!hG&&(W.__w=(W.__w||0)+1)<5&&!/no record/i.test(sb2))return O('DASH');"
-                + "return sendJ({__cgTcs:1,b:sb2,tables:Q('table').map(t=>({"
-                + "head:Q('thead tr',t).map(r=>[...r.cells].map(c=>({t:F(c),cs:c.colSpan||1,rs:c.rowSpan||1}))),"
-                + "body:Q('tbody tr',t).map(r=>[...r.cells].map(F))}))});}"
+                + "return sendJ({__cgTcs:1,b:sb2,context:B.slice(Math.max(0,si-500),si+1500),tables:Q('table').filter(V).map(t=>({"
+                + "head:Q('thead tr',t).filter(V).map(r=>[...r.cells].map(c=>({t:F(c),cs:c.colSpan||1,rs:c.rowSpan||1}))),"
+                + "body:Q('tbody tr',t).filter(V).map(r=>[...r.cells].map(F))}))});}"
                 + "var cr;if(sv=Q('div,span,p,h2,h3,h4,h5,a,button,li').find(e=>{if(V(e)&&/^TCS credit received$/i.test(F(e)))"
                 + "for(var t,p=e,k=0;p&&k<5;p=p.parentNode,k++)if((t=F(p)).length<500&&/records/i.test(t)&&!/amend/i.test(t))return cr=p;})){"
                 + "var m=(W.__m=(W.__m||0)+1)%3;"
@@ -603,9 +607,24 @@ public class PhoneFetch {
                 + "}catch(e){return O('ERR:'+e);}})()";
     }
 
+    // Some WebViews never notify DownloadListener for a client-generated blob.
+    // Only claim a JSON/ZIP payload after a fetch click, never during an upload.
+    private void checkInlineBlobIfReady(final int seq) {
+        if (wv == null) return;
+        wv.evaluateJavascript("(function(){try{var s=window.__cgBlobB64||'';if(s.length<60)return false;"
+                + "var h=atob(s.slice(0,60)).replace(/^\\xEF\\xBB\\xBF/,'').trim();"
+                + "return h.startsWith('PK')||h.startsWith('{')||h.startsWith('[');}catch(e){return false;}})()", ready -> {
+            if (finished || runSeq != seq || uploadMode || downloadStarted || !"true".equals(ready)) return;
+            downloadStarted = true;
+            stage = "download";
+            readBlobChunk(0, new StringBuilder(), cachedUa, 0, seq);
+        });
+    }
+
     private void onClickedDownload(String url, String ua) {
+        if (url == null || url.isEmpty() || downloadStarted) return;
+        downloadStarted = true;
         stage = "download";
-        if (url == null || url.isEmpty()) return;
         String agent = (ua == null || ua.isEmpty()) ? cachedUa : ua;
         final int seq = runSeq;
         if (url.startsWith("blob:")) {

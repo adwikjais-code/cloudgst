@@ -986,7 +986,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                   var ops = sl.options || [];
                   var allTxt = flat(sl).toUpperCase();
                   var isFY = /20\\d{2}/.test(allTxt);
-                  var isQ = /QUARTER|APR.*JUN/.test(allTxt);
+                  var isQ = Array.from(ops).some(opt=>/QUARTER|APR.*JUN|JUL.*SEP|OCT.*DEC|JAN.*MAR/i.test(opt.text));
                   for (var o = 0; o < ops.length; o++) {
                     var ot = String(ops[o].text || '').toUpperCase().trim();
                     if (!ot || /^SELECT/.test(ot)) continue;
@@ -1242,7 +1242,7 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
                   var ops = sl.options || [];
                   var allTxt = flat(sl).toUpperCase();
                   var isFY = /20\\d{2}/.test(allTxt);
-                  var isQ = /QUARTER|APR.*JUN/.test(allTxt);
+                  var isQ = Array.from(ops).some(opt=>/QUARTER|APR.*JUN|JUL.*SEP|OCT.*DEC|JAN.*MAR/i.test(opt.text));
                   for (var o = 0; o < ops.length; o++) {
                     var ot = String(ops[o].text || '').toUpperCase().trim();
                     if (!ot || /^SELECT/.test(ot)) continue;

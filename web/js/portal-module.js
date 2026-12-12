@@ -1222,54 +1222,41 @@
       }
 
       function gpOpenDocStatusOption(clientKey, anchor) {
+        // v6.3.77: tick button ke bilkul bagal me (inline) aata hai
         const old = document.getElementById("gpDocStatusOption");
-        if (old) {
-          const same = old.dataset.docKey === String(clientKey);
-          old.remove();
-          if (same) return;
-        }
+        if (old) { const same = old.dataset.docKey === String(clientKey); old.remove(); if (same) return; }
         const c = gpGetAppClients().find(x => x.clientKey === clientKey);
         const pd = c ? gpGetActivePortalData(c) : null;
-        if (!pd) return;
+        if (!pd || !anchor) return;
 
-        const box = document.createElement("div");
-        box.id = "gpDocStatusOption";
-        box.dataset.docKey = String(clientKey);
-        box.style.cssText = "position:fixed;z-index:99999;background:white;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 4px 16px #0003;padding:12px;";
+        const chip = document.createElement("span");
+        chip.id = "gpDocStatusOption";
+        chip.dataset.docKey = String(clientKey);
+        chip.style.cssText = "display:inline-flex;align-items:center;gap:6px;margin:4px 0 0 6px;padding:5px 10px;background:#fff;border:1.5px solid #059669;border-radius:12px;box-shadow:0 2px 8px #0002;vertical-align:middle;white-space:nowrap;";
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.checked = Boolean(pd.docCollected);
         checkbox.setAttribute("aria-label", "Document Received");
-        checkbox.style.cssText = "width:20px;height:20px;cursor:pointer;accent-color:#059669;display:block;";
-        box.appendChild(checkbox);
-        document.body.appendChild(box);
-
-        const rect = anchor.getBoundingClientRect();
-        box.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - box.offsetWidth - 4)) + "px";
-        box.style.top = (rect.bottom + box.offsetHeight + 4 <= window.innerHeight ? rect.bottom + 4 : Math.max(4, rect.top - box.offsetHeight - 4)) + "px";
+        checkbox.style.cssText = "width:24px;height:24px;cursor:pointer;accent-color:#059669;flex:0 0 auto;margin:0;";
+        const txt = document.createElement("span");
+        txt.textContent = "Doc mila";
+        txt.style.cssText = "font-size:12px;font-weight:700;color:#065f46;";
+        chip.appendChild(checkbox);
+        chip.appendChild(txt);
+        anchor.insertAdjacentElement("afterend", chip);
 
         const dismiss = event => {
-          if (!box.contains(event.target) && event.target !== anchor && !anchor.contains(event.target)) {
-            box.remove();
+          if (!chip.contains(event.target) && event.target !== anchor && !anchor.contains(event.target)) {
+            chip.remove();
             document.removeEventListener("pointerdown", dismiss);
           }
         };
         document.addEventListener("pointerdown", dismiss);
-
         checkbox.addEventListener("change", () => {
-          box.remove();
+          chip.remove();
           document.removeEventListener("pointerdown", dismiss);
           if (checkbox.checked !== Boolean(pd.docCollected)) {
             gpToggleDocCollected(clientKey, checkbox.checked);
-          }
-        });
-        checkbox.focus();
-
-        box.addEventListener("keydown", event => {
-          if (event.key === "Escape") {
-            box.remove();
-            document.removeEventListener("pointerdown", dismiss);
-            anchor.focus();
           }
         });
       }
@@ -1281,7 +1268,9 @@
         pd.docCollected = !!checked;
         pd._docLocalTs = Date.now();
         if (typeof saveClients === "function") saveClients();
+        const gpKeepY = window.pageYOffset || document.documentElement.scrollTop || 0;
         gpRenderSerialList();
+        try { window.scrollTo(0, gpKeepY); requestAnimationFrame(() => window.scrollTo(0, gpKeepY)); } catch (_) {}
         if (typeof postVerifiedToAppsScript === "function" && scriptUrl) {
           const res = await postVerifiedToAppsScript({
             action: "saveDocCollected",
