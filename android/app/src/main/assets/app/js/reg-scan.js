@@ -2882,69 +2882,91 @@
 
   var __isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
   if (__isBrowser) {
-  // v6.3.74: form bharte waqt galti se "Cancel" dab jata hai — ab pehle Yes/No aayega,
-  // tabhi cancel chalega (jaldi se data khatam na ho).
+  // The portal renders controls dynamically and often wraps their label/icon in a span.
   (function installCancelGuard() {
-    try {
-      if (window.__cgCancelGuardInstalled) return;
-      window.__cgCancelGuardInstalled = true;
-      var bar = null, hideT = null, bypass = false;
-      function isCancelEl(el) {
-        try {
-          if (!el || el.nodeType !== 1) return false;
-          var tag = String(el.tagName || '').toUpperCase();
-          if (tag === 'INPUT') {
-            var typ = String(el.type || '').toLowerCase();
-            if (typ !== 'button' && typ !== 'submit' && typ !== 'reset') return false;
-            if (!/^cancel$/i.test(String(el.value || '').trim())) return false;
-          } else if (tag === 'BUTTON' || tag === 'A' || String(el.getAttribute && el.getAttribute('role') || '') === 'button') {
-            if (!/^cancel$/i.test(String(el.textContent || '').trim())) return false;
-          } else {
-            return false;
-          }
-          if (panelEl && panelEl.contains && panelEl.contains(el)) return false;
-          return true;
-        } catch (_) { return false; }
+    if (window.__cgCancelGuardInstalled) return;
+    window.__cgCancelGuardInstalled = true;
+    var dialog = null, approved = null;
+
+    function cancelControl(target) {
+      if (!target || !target.closest || (panelEl && panelEl.contains(target))) return null;
+      var el = target.closest('button,a,input[type="button"],input[type="submit"],input[type="reset"],[role="button"]') ||
+        target.closest('.btn,[ng-click],[data-ng-click],[onclick]');
+      if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return null;
+      var labels = [el.innerText, el.textContent, el.value, el.getAttribute('aria-label'), el.title,
+        target.getAttribute('aria-label'), target.getAttribute('title')];
+      var match = labels.some(function (label) {
+        return /^(?:cancel(?: (?:form|application|registration))?|रद्द(?: करें)?|कैंसिल)$/i.test(
+          String(label || '').replace(/[✕✖×❌]/g, '').replace(/\s+/g, ' ').trim());
+      });
+      return match || /^(?:btn[-_]?)?cancel(?:btn|button)?$/i.test(el.id) ? el : null;
+    }
+
+    function block(ev) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    }
+
+    function ask(control) {
+      if (dialog) return;
+      var box = document.createElement('dialog');
+      box.id = '__cgCancelGuardBar';
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', '__cgCancelQuestion');
+      box.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:2147483647;' +
+        'margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;padding:16px;box-sizing:border-box;background:rgba(15,23,42,.55);';
+      var buttonStyle = 'flex:1;min-height:46px;border:0;border-radius:10px;color:white;font:600 16px system-ui;cursor:pointer;';
+      box.innerHTML = '<div style="width:100%;max-width:360px;background:white;color:#0f172a;padding:22px;border-radius:16px;box-sizing:border-box;font:16px/1.5 system-ui;text-align:center;">' +
+        '<strong id="__cgCancelQuestion">क्या आप GST रजिस्ट्रेशन फॉर्म कैंसिल करना चाहते हैं?</strong>' +
+        '<p style="margin:10px 0 20px;color:#475569;font-size:14px;">बिना सेव की गई जानकारी हट सकती है।</p>' +
+        '<div style="display:flex;gap:12px;">' +
+        '<button type="button" id="__cgCancelNo" autofocus style="' + buttonStyle + 'background:#047857;">No · नहीं</button>' +
+        '<button type="button" id="__cgCancelYes" style="' + buttonStyle + 'background:#b91c1c;">Yes · हाँ</button></div></div>';
+      var no = box.querySelector('#__cgCancelNo'), yes = box.querySelector('#__cgCancelYes');
+      function finish(confirm) {
+        if (dialog !== box) return;
+        dialog = null;
+        box.remove();
+        if (!control.isConnected) return;
+        if (!confirm) { control.focus({ preventScroll: true }); return; }
+        // Allow only this one synchronous replay, never a second tap or another control.
+        approved = control;
+        try { control.click(); } finally { approved = null; }
       }
-      function hideBar() { try { if (bar) bar.style.display = 'none'; } catch (_) {} clearTimeout(hideT); }
-      function showBar(onYes) {
-        try {
-          if (!bar) {
-            bar = document.createElement('div');
-            bar.id = '__cgCancelGuardBar';
-            bar.style.cssText = 'position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:2147483647;' +
-              'background:#0f172a;color:#fff;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:8px;' +
-              'font:600 13px/1.3 system-ui,-apple-system,sans-serif;box-shadow:0 10px 30px rgba(2,6,23,.45);max-width:92vw;';
-            document.body.appendChild(bar);
-          }
-          bar.innerHTML = '<span>⚠️ Cancel dab gaya — sach me form cancel karna hai?</span>' +
-            '<button type="button" id="__cgCancelYes" style="border:none;border-radius:9px;background:#dc2626;color:#fff;font-weight:800;font-size:12px;padding:7px 12px;cursor:pointer;">✅ Haan</button>' +
-            '<button type="button" id="__cgCancelNo" style="border:none;border-radius:9px;background:#16a34a;color:#fff;font-weight:800;font-size:12px;padding:7px 12px;cursor:pointer;">❌ Nahi</button>';
-          bar.style.display = 'flex';
-          bar.querySelector('#__cgCancelYes').addEventListener('click', function (ev) {
-            ev.preventDefault(); ev.stopPropagation(); hideBar(); onYes();
-          });
-          bar.querySelector('#__cgCancelNo').addEventListener('click', function (ev) {
-            ev.preventDefault(); ev.stopPropagation(); hideBar();
-            try { setStatus('Theek hai — form safe hai, bharne dijiye.'); } catch (_) {}
-          });
-          clearTimeout(hideT); hideT = setTimeout(hideBar, 9000);
-        } catch (_) {}
-      }
-      window.addEventListener('click', function (ev) {
-        if (bypass) return;
-        var el = ev.target;
-        if (!isCancelEl(el)) return;
-        ev.preventDefault();
-        ev.stopPropagation();
-        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
-        showBar(function () {
-          bypass = true;
-          try { el.click(); } catch (_) {}
-          setTimeout(function () { bypass = false; }, 50);
-        });
+      box.addEventListener('click', function (ev) {
+        block(ev);
+        if (ev.target === yes || ev.target === no || ev.target === box) finish(ev.target === yes);
+      });
+      box.addEventListener('cancel', function (ev) { block(ev); finish(false); });
+      box.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') { block(ev); finish(false); }
+        else if (ev.key === 'Tab') { block(ev); (ev.target === no ? yes : no).focus(); }
+        else ev.stopPropagation();
+      });
+      document.body.appendChild(box);
+      dialog = box;
+      if (box.showModal) box.showModal(); // Older WebViews use the full-screen overlay alone.
+      no.focus();
+    }
+
+    // Stop early portal handlers without suppressing the browser's subsequent click.
+    ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend'].forEach(function (type) {
+      window.addEventListener(type, function (ev) {
+        if (!dialog && cancelControl(ev.target)) ev.stopImmediatePropagation();
       }, true);
-    } catch (_) {}
+    });
+    window.addEventListener('click', function (ev) {
+      if (dialog) {
+        if (!dialog.contains(ev.target)) block(ev);
+        return;
+      }
+      if (approved && approved === ev.target) { approved = null; return; }
+      var control = cancelControl(ev.target);
+      if (!control) return;
+      block(ev);
+      ask(control);
+    }, true);
   })();
   function updateRawView(text, qr) {
     var rawView = panelEl && panelEl.querySelector('#__cgRSRawText');
