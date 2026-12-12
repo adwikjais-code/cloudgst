@@ -307,7 +307,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.3\.76'/);
+  assert.match(gradle, /versionName\s+'6\.3\.89'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -360,7 +360,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(mainAct, /public void clearPendingShare\(\)/, "CloudGSTNative must expose clearPendingShare()");
   const etsyJs = fs.readFileSync(path.join(WEB_DIR, "js", "etsy-parser.js"), "utf8");
   assert.match(etsyJs, /window\.cloudGstHandleSharedFiles\s*=/, "etsy-parser must register window.cloudGstHandleSharedFiles");
-  assert.match(etsyJs, /shareInboxModalOverlay/, "etsy-parser must render shareInboxModalOverlay");
+  assert.match(etsyJs, /ov\.id = "shareInboxSheetWrap"/, "etsy-parser must render the share sheet");
   assert.match(etsyJs, /shareInboxDocBtn/, "Share inbox modal must provide Client Document Upload option");
   assert.match(etsyJs, /shareInboxEtsyBtn/, "Share inbox modal must provide Etsy CSV (Master + Doc) upload option");
   assert.match(etsyJs, /shareInboxAddClientBtn/, "Share inbox modal must provide Add New Client from GST Paper option");
@@ -656,7 +656,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.76/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.89/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -758,7 +758,7 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
     assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
     assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
   }
-  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.76/, "index.html must load js/wa-queue.js");
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.89/, "index.html must load js/wa-queue.js");
   assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
   assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
   assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
@@ -869,9 +869,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.76"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"164"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.76/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.89"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"177"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.89/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -1326,4 +1326,42 @@ test("reg-scan: assignDualSides — native side hints classification se upar cha
   ]);
   assert.equal(out2.find(a => a.side === "back").idx, 0);
   assert.equal(out2.find(a => a.side === "front").idx, 1);
+});
+
+function loadShareBridge(window) {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .find(match => match[1].includes("__iosPushShareMeta"));
+  assert.ok(script, "iOS multi-file bridge must be present");
+  vm.runInNewContext(script[1], { window, setInterval: () => 1 });
+}
+
+test("iOS share batches can reuse slot zero without losing the first file", () => {
+  let cleared = 0;
+  const native = { clearPendingShare() { cleared++; } };
+  const window = { __iosBridgeCache: {}, CloudGSTNative: native };
+  loadShareBridge(window);
+  for (const [name, data] of [["a.pdf", "YWJj"], ["b.pdf", "ZGVm"]]) {
+    window.__iosClearShares();
+    window.__iosPushShareMeta(0, name, "application/pdf", 3);
+    window.__iosAppendShareChunk(0, data.slice(0, 2));
+    window.__iosAppendShareChunk(0, data.slice(2));
+  }
+  const parser = fs.readFileSync(path.join(WEB_DIR, "js", "etsy-parser.js"), "utf8");
+  const reader = parser.slice(parser.indexOf("function readNativeSharedFiles()"), parser.indexOf("function peekNativeShare()"));
+  const files = vm.runInNewContext(reader + "\nreadNativeSharedFiles()", { window });
+  assert.deepEqual(Array.from(files, f => [f.name, f.b64]), [["a.pdf", "YWJj"], ["b.pdf", "ZGVm"]]);
+  assert.equal(cleared, 1);
+  assert.equal(native.getPendingShareMeta(), "[]");
+});
+
+test("iOS share patch leaves non-iOS upload and fetch methods untouched", () => {
+  const native = {
+    getPendingShareMeta() {}, getPendingShareChunk() {}, clearPendingShare() {}, phoneFetch2bSlot() {}
+  };
+  const original = { ...native };
+  const window = { CloudGSTNative: native };
+  loadShareBridge(window);
+  assert.deepEqual(window.CloudGSTNative, original);
+  assert.equal(window.__iosPushShareMeta, undefined);
 });

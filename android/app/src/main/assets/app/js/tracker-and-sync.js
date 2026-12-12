@@ -1266,29 +1266,34 @@
     }
 
     function openFilingStatusOption(sr, anchor) {
+      // v6.3.77: tick button ke bilkul bagal me (inline) aata hai — koi coordinate/scroll calculation nahi,
+      // isliye kabhi upar/door nahi jaata. Dobara button dabane ya bahar tap karne par band.
       const old = document.getElementById("filingStatusOption");
       if (old) { const same = old.dataset.sr === String(sr); old.remove(); if (same) return; }
       const client = clients.find(c => c.sr === sr);
-      if (!client) return;
-      const box = document.createElement("div");
-      box.id = "filingStatusOption";
-      box.dataset.sr = String(sr);
-      box.style.cssText = "position:fixed;z-index:99999;background:white;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 4px 16px #0003;padding:12px;";
+      if (!client || !anchor) return;
+      const chip = document.createElement("span");
+      chip.id = "filingStatusOption";
+      chip.dataset.sr = String(sr);
+      chip.style.cssText = "display:inline-flex;align-items:center;gap:6px;margin:4px 0 0 6px;padding:5px 10px;background:#fff;border:1.5px solid #059669;border-radius:12px;box-shadow:0 2px 8px #0002;vertical-align:middle;white-space:nowrap;";
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.checked = Boolean(client.filed);
       checkbox.setAttribute("aria-label", "Filed");
-      checkbox.style.cssText = "width:20px;height:20px;cursor:pointer;accent-color:#059669;display:block;";
-      box.appendChild(checkbox);
-      document.body.appendChild(box);
-      const rect = anchor.getBoundingClientRect();
-      box.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - box.offsetWidth - 4)) + "px";
-      box.style.top = (rect.bottom + box.offsetHeight + 4 <= window.innerHeight ? rect.bottom + 4 : Math.max(4, rect.top - box.offsetHeight - 4)) + "px";
-      checkbox.addEventListener("change", () => { box.remove(); if (checkbox.checked !== Boolean(client.filed)) toggleFilingStatus(sr); });
-      checkbox.focus();
-      const dismiss = event => { if (!box.contains(event.target) && event.target !== anchor && !anchor.contains(event.target)) { box.remove(); document.removeEventListener("pointerdown", dismiss); } };
+      checkbox.style.cssText = "width:24px;height:24px;cursor:pointer;accent-color:#059669;flex:0 0 auto;margin:0;";
+      const txt = document.createElement("span");
+      txt.textContent = "Filed";
+      txt.style.cssText = "font-size:12px;font-weight:700;color:#065f46;";
+      chip.appendChild(checkbox);
+      chip.appendChild(txt);
+      anchor.insertAdjacentElement("afterend", chip);
+      const dismiss = event => { if (!chip.contains(event.target) && event.target !== anchor && !anchor.contains(event.target)) { chip.remove(); document.removeEventListener("pointerdown", dismiss); } };
       document.addEventListener("pointerdown", dismiss);
-      box.addEventListener("keydown", event => { if (event.key === "Escape") { box.remove(); document.removeEventListener("pointerdown", dismiss); anchor.focus(); } });
+      checkbox.addEventListener("change", () => {
+        chip.remove();
+        document.removeEventListener("pointerdown", dismiss);
+        if (checkbox.checked !== Boolean(client.filed)) toggleFilingStatus(sr);
+      });
     }
 
     async function toggleFilingStatus(sr) {
@@ -1297,7 +1302,10 @@
       updateReferenceSuggestions();
       target.filed = !target.filed;
       saveClients();
+      // scroll position yaad rakho — list dobara banne par page upar na kude
+      const keepY = window.pageYOffset || document.documentElement.scrollTop || 0;
       renderApp();
+      try { window.scrollTo(0, keepY); requestAnimationFrame(() => window.scrollTo(0, keepY)); } catch (_) {}
       const syncRes = await pushClientToSheet("update", target, { silent: true });
       if (syncRes.ok) {
         showToast(`${target.client}: ${target.filed ? "Filed ✓" : "Pending !"} (Sheet Synced)`);

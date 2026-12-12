@@ -6,10 +6,54 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#12265C" />
   <title>GST Client &amp; Filing Tracker</title>
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.76" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.3.76" />
-  <link rel="stylesheet" href="css/liquid-glass.css?v=6.3.76" />
-  <script src="vendor/pdf.min.js?v=6.3.76"></script>
+  <script>
+  // CloudGST: iOS "Open in / Share" par kai files ek-ek karke aati hain aur native har file se pehle purani list clear kar deta
+  // tha, isliye sirf aakhri file bachti thi. Yahan har aati file jama hoti hai (clearPendingShare tak) — koi file overwrite nahi hoti.
+  (function () {
+    // Only WKWebView injects this bridge at document start. Keep Android share accessors intact.
+    if (!window.__iosBridgeCache) return;
+    var accum = [], slots = {};
+    window.__cgShareAccum = accum;
+    function patch() {
+      try {
+        if (!window.__iosPushShareMeta || !window.__iosPushShareMeta.__cg) {
+          window.__iosClearShares = function () { slots = {}; };   // sirf batch ki seema; jama files nahi hatayenge
+          window.__iosPushShareMeta = function (idx, name, mime, size) {
+            var e = { name: String(name || 'Shared_File'), mime: String(mime || 'application/octet-stream'), size: Number(size) || 0, b64: '' };
+            accum.push(e); slots[idx] = e;
+          };
+          window.__iosPushShareMeta.__cg = 1;
+          window.__iosAppendShareChunk = function (idx, chunk) { var e = slots[idx]; if (e) e.b64 += String(chunk || ''); };
+        }
+        var n = window.CloudGSTNative;
+        if (n && !n.__cgSharePatched) {
+          n.__cgSharePatched = 1;
+          n.getPendingShareMeta = function () {
+            return JSON.stringify(accum.map(function (f, i) { return { idx: i, name: f.name, mime: f.mime, size: f.size, b64Len: f.b64.length }; }));
+          };
+          n.getPendingShareChunk = function (idx, offset, len) {
+            var f = accum[Number(idx) || 0];
+            if (!f || !f.b64) return '';
+            var off = Math.max(0, Number(offset) || 0), L = Math.max(1, Number(len) || 200000);
+            return f.b64.slice(off, off + L);
+          };
+          var origClear = n.clearPendingShare;
+          n.clearPendingShare = function () {
+            accum.length = 0; slots = {};
+            try { if (origClear) origClear.call(n); } catch (e) {}
+          };
+        }
+      } catch (e) {}
+    }
+    patch();
+    var tries = 0, iv = setInterval(function () { patch(); if (++tries > 80) clearInterval(iv); }, 100);
+  })();
+  </script>
+
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.3.89" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.3.89" />
+  <link rel="stylesheet" href="css/liquid-glass.css?v=6.3.89" />
+  <script src="vendor/pdf.min.js?v=6.3.89"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -115,7 +159,7 @@
     </div>
   </nav>
 
-  <!-- NEW GST REGISTRATION — workbench (v6.3.76): WhatsApp Import + Part A/B + Autofill bar -->
+  <!-- NEW GST REGISTRATION — workbench (v6.3.89): WhatsApp Import + Part A/B + Autofill bar -->
   <section id="pageNewRegMain" aria-label="New GST Registration" class="hidden max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28">
     <style>
       .reg-field label { display:block; font-size:11px; font-weight:800; color:#475569; margin-bottom:3px; letter-spacing:.02em; }
@@ -7224,17 +7268,17 @@ function removeNoticeTrigger() {
   </div>
 
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/reg-workbench.js?v=6.3.76"></script>
-  <script src="js/jna-pdf.js?v=6.3.76"></script>
-  <script src="js/initial-data.js?v=6.3.76"></script>
-  <script src="js/tracker-and-sync.js?v=6.3.76"></script>
-  <script src="js/etsy-parser.js?v=6.3.76"></script>
-  <script src="js/fee-module.js?v=6.3.76"></script>
-  <script src="js/wa-queue.js?v=6.3.76"></script>
-  <script src="js/json-generator.js?v=6.3.76"></script>
-  <script src="js/master-etsy.js?v=6.3.76"></script>
-  <script src="js/ui-helpers.js?v=6.3.76"></script>
-  <script src="js/gstr2b-parser.js?v=6.3.76"></script>
-  <script src="js/portal-module.js?v=6.3.76"></script>
+  <script src="js/reg-workbench.js?v=6.3.89"></script>
+  <script src="js/jna-pdf.js?v=6.3.89"></script>
+  <script src="js/initial-data.js?v=6.3.89"></script>
+  <script src="js/tracker-and-sync.js?v=6.3.89"></script>
+  <script src="js/etsy-parser.js?v=6.3.89"></script>
+  <script src="js/fee-module.js?v=6.3.89"></script>
+  <script src="js/wa-queue.js?v=6.3.89"></script>
+  <script src="js/json-generator.js?v=6.3.89"></script>
+  <script src="js/master-etsy.js?v=6.3.89"></script>
+  <script src="js/ui-helpers.js?v=6.3.89"></script>
+  <script src="js/gstr2b-parser.js?v=6.3.89"></script>
+  <script src="js/portal-module.js?v=6.3.89"></script>
 </body>
 </html>

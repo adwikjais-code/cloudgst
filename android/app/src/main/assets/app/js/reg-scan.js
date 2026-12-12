@@ -11,6 +11,12 @@
 // Node tests ke liye parsing functions module.exports se bhi available hain.
 
 (function (root, factory) {
+  try {
+    if (typeof module !== 'object' && root && root.CloudGSTRegScan && typeof root.CloudGSTRegScan.installUI === 'function') {
+      root.CloudGSTRegScan.installUI();   // pehle se loaded: dusri copy mat banao (hooks/cache alag ho jaate the)
+      return;
+    }
+  } catch (_) {}
   var api = factory();
   if (typeof module === 'object' && module.exports) { module.exports = api; return; }
   root.CloudGSTRegScan = api;
@@ -1058,6 +1064,61 @@
     } catch (_) {}
   }
 
+  // ── Record ke saath Documents (v6.3.85) ─────────────────────────────────
+  // Saved Record save hote waqt abhi ke Documents + Shared Photos ka snapshot IndexedDB me "_rec:<id>" naam se rakha jata hai.
+  // Record "Kholein" par form ke saath wahi documents wapas aa jate hain.
+  var loadedRecordId = null;     // jis record ke documents abhi panel me hain
+  var docsBaseSig = '';          // last save/load ke waqt documents ka nishan (badlav pehchanne ke liye)
+  var pendingOpenId = null;
+
+  function docsSnapshot() {
+    var docs = {};
+    VAULT_TYPES.forEach(function (ty) { if (vaultCache[ty.id]) docs[ty.id] = vaultCache[ty.id]; });
+    return { docs: docs, shared: (sharedItems || []).slice() };
+  }
+  function docsCount(snap) { return Object.keys(snap.docs || {}).length + ((snap.shared || []).length); }
+  function docsSig(snap) {
+    var a = [];
+    VAULT_TYPES.forEach(function (ty) {
+      var r = snap.docs && snap.docs[ty.id];
+      a.push(ty.id + ':' + (r ? (r.name + '|' + r.size + '|' + (r.savedAt || '')) : ''));
+    });
+    (snap.shared || []).forEach(function (it) { a.push('s:' + it.name + '|' + it.size); });
+    return a.join(';');
+  }
+  function saveRecordDocs(id, snap) {
+    var key = '_rec:' + id;
+    if (!docsCount(snap)) return vaultRemove(key).catch(function () {});
+    return vaultTx('readwrite', function (st) {
+      return st.put({ type: key, docs: snap.docs, shared: snap.shared, savedAt: new Date().toISOString() });
+    }).catch(function () {});
+  }
+  function loadRecordDocs(id) {
+    return vaultDb().then(function (db) {
+      return new Promise(function (res) {
+        try {
+          var rq = db.transaction('docs', 'readonly').objectStore('docs').get('_rec:' + id);
+          rq.onsuccess = function () { try { db.close(); } catch (_) {} res(rq.result || null); };
+          rq.onerror = function () { try { db.close(); } catch (_) {} res(null); };
+        } catch (_) { res(null); }
+      });
+    }).catch(function () { return null; });
+  }
+  function applyDocs(snap) {
+    snap = snap || { docs: {}, shared: [] };
+    VAULT_TYPES.forEach(function (ty) {
+      delete vaultCache[ty.id];
+      if (snap.docs && snap.docs[ty.id]) vaultCache[ty.id] = snap.docs[ty.id];
+    });
+    sharedItems = Array.isArray(snap.shared) ? snap.shared.slice() : [];
+    try { renderVaultBox(); } catch (_) {}
+    try { renderSharedBox(); } catch (_) {}
+    return vaultTx('readwrite', function (st) {
+      VAULT_TYPES.forEach(function (ty) { if (vaultCache[ty.id]) st.put(vaultCache[ty.id]); else st['delete'](ty.id); });
+      st.put({ type: '_shared', items: sharedItems });
+    }).catch(function () {});
+  }
+
   function saveRecord() {
     syncScanDataFromInputs();
     var hasAny = PAN_KEYS.concat(AADHAAR_KEYS).some(function (k) { return !!scanData[k]; }) || !!scanData.photoData;
@@ -1087,10 +1148,14 @@
     }
     recordsLocalWrites++;
     saveScan();
+    var docSnapNow = docsSnapshot(), nDocs = docsCount(docSnapNow);
+    saveRecordDocs(rec.id, docSnapNow);
+    loadedRecordId = nDocs ? rec.id : null;
+    docsBaseSig = docsSig(docSnapNow);
     renderRecordsList();
     if (inp) inp.value = '';
     setPanelCollapsed(false);
-    setStatus('💾 "' + label + '" ' + (existingId ? 'update' : 'save') + ' ho gaya (' + savedRecords.length + ' records).');
+    setStatus('💾 "' + label + '" ' + (existingId ? 'update' : 'save') + ' ho gaya (' + savedRecords.length + ' records)' + (nDocs ? ' + ' + nDocs + ' document(s) bhi' : '') + '.');
     toast('💾 "' + label + '" ' + (existingId ? 'update' : 'save') + ' ho gaya');
   }
 
@@ -1098,11 +1163,34 @@
     var rec = null;
     savedRecords.forEach(function (r) { if (r.id === id) rec = r; });
     if (!rec) { setStatus('Record nahi mila.'); return; }
+    // Agar abhi ke documents kisi record me save nahi hain to bina poochhe replace mat karo (do-tap confirm)
+    var cur = docsSnapshot();
+    var hasUnsaved = docsCount(cur) > 0 && docsSig(cur) !== docsBaseSig;
+    if (hasUnsaved && pendingOpenId !== id) {
+      pendingOpenId = id;
+      setTimeout(function () { if (pendingOpenId === id) pendingOpenId = null; }, 6000);
+      setStatus('⚠️ Abhi ke documents kisi record me save nahi hain. Rakhna ho to pehle naam likhkar 💾 Save dabayein; replace karna ho to 6 second me dobara "Kholein" dabayein.');
+      return;
+    }
+    pendingOpenId = null;
     // Full replace — record kholne par pura data hi aana chahiye (merge nahi).
     scanData = recordToScanData(rec.data);
     renderFields();
     saveScan();
-    setStatus('📂 "' + rec.label + '" ka pura data form me aa gaya — ab ⤵ se fields me bhar sakte hain.');
+    var baseMsg = '📂 "' + rec.label + '" ka pura data form me aa gaya — ab ⤵ se fields me bhar sakte hain.';
+    setStatus(baseMsg);
+    loadRecordDocs(id).then(function (row) {
+      if (row && (row.docs || row.shared)) {
+        applyDocs(row);
+        loadedRecordId = id;
+        docsBaseSig = docsSig(docsSnapshot());
+        var n = docsCount(docsSnapshot());
+        setPanelCollapsed(false);
+        setStatus('📂 "' + rec.label + '" ka form + ' + n + ' document(s) niche Documents/Shared Photos me aa gaye.');
+      } else {
+        setStatus(baseMsg + ' (is record ke saath documents save nahi the — Documents jaise the waise hain.)');
+      }
+    });
   }
 
   function requestDeleteRecord(id) {
@@ -1125,6 +1213,8 @@
       if (r.id === id) { label = r.label; return false; }
       return true;
     });
+    try { vaultRemove('_rec:' + id).catch(function () {}); } catch (_) {}
+    if (loadedRecordId === id) loadedRecordId = null;
     recordsLocalWrites++;
     saveScan();
     renderRecordsList();
@@ -1143,6 +1233,15 @@
       if (rawView) rawView.textContent = '';
     } catch (_) {}
     setStatus('🆕 Naya form tayyar hai — PAN/Aadhaar scan karke naya data bharein.');
+    // Documents agar kisi saved record ke hain (aur badle nahi) to wo bhi saaf — unsaved documents kabhi nahi hatate
+    try {
+      if (loadedRecordId && docsSig(docsSnapshot()) === docsBaseSig) {
+        applyDocs({ docs: {}, shared: [] });
+        loadedRecordId = null;
+        docsBaseSig = docsSig(docsSnapshot());
+        setStatus('✨ Naya form tayyar hai — documents bhi saaf kiye (saved record me surakshit hain).');
+      }
+    } catch (_) {}
   }
 
   function renderRecordsList() {
@@ -1379,6 +1478,7 @@
   }
 
   function setPanelCollapsed(collapsed) {
+    if (!panelEl) panelEl = document.getElementById('__cgRegScanPanel') || panelEl;
     if (!panelEl) return;
     var body = panelEl.querySelector('#__cgRSBody');
     var fab = panelEl.querySelector('#__cgRSFab');
@@ -1947,7 +2047,7 @@
     vaultDb().then(function (db) {
       var tx = db.transaction('docs', 'readonly'), rq = tx.objectStore('docs').getAll();
       rq.onsuccess = function () {
-        (rq.result || []).forEach(function (r) { if (r && r.type && !vaultCache[r.type]) vaultCache[r.type] = r; });
+        (rq.result || []).forEach(function (r) { if (r && r.type && r.type.charAt(0) !== '_' && !vaultCache[r.type]) vaultCache[r.type] = r; });
         try { db.close(); } catch (_) {}
         vaultReady = true; renderVaultBox();
       };
@@ -2039,6 +2139,7 @@
       return vaultPersist(rec).then(function () { return true; }, function () { return false; }).then(function (persisted) {
         setStatus('✓ ' + t.label + ' save ho gaya (' + photoKB(rec.size) + ')' + (rec.note ? ' — ' + rec.note : '') + (persisted ? '' : ' — (sirf is session me, storage band hai)') + '. Form ke upload box par jaake "⤵ Form me lagao".');
         toast('✓ ' + t.label + ' save');
+        try { renderVaultBox(); var vbx = panelEl && panelEl.querySelector('#__cgRSVaultBox'); if (vbx && vbx.scrollIntoView) vbx.scrollIntoView({ block: 'nearest' }); } catch (_) {}
         return true;
       });
     }).catch(function (e) {
@@ -2130,6 +2231,7 @@
   var sharedItems = [];        // {name, mime, size, data} — data = base64 (bina data: prefix)
   var sharedReady = false;
   var pendingSharedDelete = -1;
+  var sharedMenuIdx = -1;   // jis shared file ke "kisme add" options khule hain
   var pendingSharedClearAll = false;
 
   function sharedDataUrl(it) { return 'data:' + (it.mime || 'application/octet-stream') + ';base64,' + (it.data || ''); }
@@ -2144,7 +2246,14 @@
       var tx = db.transaction('docs', 'readonly'), rq = tx.objectStore('docs').get('_shared');
       rq.onsuccess = function () {
         var rec = rq.result;
-        if (rec && Array.isArray(rec.items)) sharedItems = rec.items;
+        if (rec && Array.isArray(rec.items)) {
+          // load hone se pehle jo nayi files aa chuki hain unhe purani list ke saath jodo (purani hatao mat)
+          var stored = rec.items, fresh = sharedItems.filter(function (it) {
+            return !stored.some(function (s) { return s && s.name === it.name && s.size === it.size && s.data === it.data; });
+          });
+          sharedItems = stored.concat(fresh);
+          if (fresh.length) { try { persistShared().catch(function () {}); } catch (_) {} }
+        }
         try { db.close(); } catch (_) {}
         sharedReady = true; renderSharedBox();
       };
@@ -2158,9 +2267,15 @@
       try { it.size = Math.round((it.data.length * 3) / 4); } catch (_) {}
       sharedItems.push(it);
       renderSharedBox();
-      persistShared().catch(function () {});
+      if (sharedReady) persistShared().catch(function () {});   // load se pehle save nahi — loadShared merge karke khud save karega
       setStatus('📥 ' + it.name + ' Shared Photos me aa gaya — "⤵ Form me lagao" se form ke upload box me lagayein.');
       try { setPanelCollapsed(false); } catch (_) {}
+      try {
+        var bodyEl = panelEl && panelEl.querySelector('#__cgRSBody');
+        if (bodyEl) bodyEl.scrollTop = 0;
+        var shEl = panelEl && panelEl.querySelector('#__cgRSShareBox');
+        if (shEl && shEl.scrollIntoView) shEl.scrollIntoView({ block: 'nearest' });
+      } catch (_) {}
       return true;
     } catch (_) { return false; }
   }
@@ -2201,6 +2316,7 @@
   }
 
   function renderSharedBox() {
+    if (!panelEl) panelEl = document.getElementById('__cgRegScanPanel') || panelEl;
     var box = panelEl && panelEl.querySelector && panelEl.querySelector('#__cgRSShareBox');
     if (!box) return;
     var bs = 'border:none;border-radius:7px;font-size:10.5px;font-weight:800;padding:5px 8px;cursor:pointer;color:#fff;';
@@ -2211,15 +2327,37 @@
     sharedItems.forEach(function (it, i) {
       var isImg = isImageMime(it.mime) || isImageName(it.name);
       html += '<div style="padding:5px 0;border-bottom:1px solid #e2e8f0;">' +
-        '<div style="display:flex;align-items:center;gap:6px;">' +
+        '<div data-act="addto" data-i="' + i + '" style="display:flex;align-items:center;gap:6px;cursor:pointer;">' +
         (isImg ? '<img alt="" src="' + esc(sharedDataUrl(it)) + '" style="width:38px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;background:#fff;flex:0 0 auto;"/>' : '<span style="font-size:18px;flex:0 0 auto;">📄</span>') +
         '<div style="flex:1 1 auto;min-width:0;"><div style="font-size:10.5px;font-weight:800;color:#0f172a;word-break:break-all;">' + esc(it.name) + '</div>' +
         '<div style="font-size:9.5px;color:#64748b;">' + esc(photoKB(it.size)) + '</div></div></div>' +
         '<div style="display:flex;gap:4px;margin-top:3px;flex-wrap:wrap;">' +
+        '<button type="button" data-act="addto" data-i="' + i + '" style="' + bs + 'background:' + (sharedMenuIdx === i ? '#4c1d95' : '#7c3aed') + ';">📁 Kisme add</button>' +
         '<button type="button" data-act="use" data-i="' + i + '" style="' + bs + 'background:#0ea5e9;flex:1 1 auto;">⤵ Form me lagao</button>' +
         (isImg ? '<button type="button" data-act="photo" data-i="' + i + '" style="' + bs + 'background:#7c3aed;">📸 Photo me</button>' : '') +
         '<button type="button" data-act="del" data-i="' + i + '" style="' + bs + 'background:' + (pendingSharedDelete === i ? '#b91c1c' : '#dc2626') + ';">' + (pendingSharedDelete === i ? 'Pakka?' : '🗑️') + '</button>' +
-        '</div></div>';
+        '</div>' +
+        (sharedMenuIdx === i
+          ? '<div style="margin-top:5px;padding:6px;border:1px solid #c4b5fd;border-radius:8px;background:#f5f3ff;">' +
+            '<div style="font-size:10px;font-weight:800;color:#4c1d95;margin-bottom:4px;">📁 Documents me add karo</div>' +
+            '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;">' +
+            VAULT_TYPES.map(function (ty) {
+              var occ = vaultCache[ty.id];
+              return '<button type="button" data-act="addtype" data-i="' + i + '" data-t="' + ty.id + '" style="' + bs + 'background:' + (occ ? '#64748b' : '#7c3aed') + ';padding:8px 4px;">' + ty.label + (occ ? ' (badlegi)' : '') + '</button>';
+            }).join('') +
+            '</div>' +
+            (isImg
+              ? '<div style="font-size:10px;font-weight:800;color:#0f766e;margin:7px 0 4px;">🪪 Scan / Photo (data nikalna)</div>' +
+                '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;">' +
+                '<button type="button" data-act="toscan" data-k="pan" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 PAN scan</button>' +
+                '<button type="button" data-act="tophoto" data-i="' + i + '" style="' + bs + 'background:#0ea5e9;padding:8px 4px;">📸 Photo</button>' +
+                '<button type="button" data-act="toscan" data-k="aadhaar" data-s="front" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 Aadhaar Front</button>' +
+                '<button type="button" data-act="toscan" data-k="aadhaar" data-s="back" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 Aadhaar Back</button>' +
+                '</div>'
+              : '<div style="font-size:9.5px;color:#64748b;margin-top:6px;">PDF Documents me hi add hoti hai (PAN/Aadhaar scan/photo sirf image se).</div>') +
+            '</div>'
+          : '') +
+        '</div>';
     });
     html += '<div style="display:flex;gap:4px;margin-top:6px;">' +
       '<button type="button" data-act="add" style="' + bs + 'background:#7c3aed;flex:1 1 auto;\">＋ Chunein / add karein</button>' +
@@ -2228,12 +2366,68 @@
     box.innerHTML = html;
   }
 
+  // Shared Photos ki file ko Documents ke kisi type (Bijli bill, Khatauni, Consent…) me daalo
+  function moveSharedToVault(i, typeId) {
+    var it = sharedItems[i], vt = vaultTypeById(typeId);
+    if (!it || !vt) return;
+    setStatus('⏳ ' + vt.label + ' me add ho raha hai…');
+    var u, bytes;
+    try {
+      u = atob(String(it.data || ''));
+      bytes = new Uint8Array(u.length);
+      for (var k = 0; k < u.length; k++) bytes[k] = u.charCodeAt(k);
+    } catch (_) { setStatus('File padh nahi payi.'); return; }
+    var f;
+    try { f = new File([bytes], String(it.name || 'document'), { type: String(it.mime || '') }); }
+    catch (_) { f = new Blob([bytes], { type: String(it.mime || '') }); f.name = String(it.name || 'document'); }
+    addVaultDoc(typeId, f).then(function (ok) {
+      if (!ok) return;   // compress fail/error ka message addVaultDoc ne de diya, file Shared me rahegi
+      var idx = sharedItems.indexOf(it);
+      if (idx >= 0) sharedItems.splice(idx, 1);
+      sharedMenuIdx = -1;
+      renderSharedBox();
+      persistShared().catch(function () {});
+    });
+  }
+
+  // Shared photo ko PAN / Aadhaar scan me bhejo (OCR on-device). File Shared me rehti hai (galti ho to dobara try kar sakte ho).
+  function sendSharedToScan(i, kind, side) {
+    var it = sharedItems[i];
+    if (!it || (kind !== 'pan' && kind !== 'aadhaar')) return;
+    var bytes;
+    try {
+      var u = atob(String(it.data || ''));
+      bytes = new Uint8Array(u.length);
+      for (var k = 0; k < u.length; k++) bytes[k] = u.charCodeAt(k);
+    } catch (_) { setStatus('File padh nahi payi.'); return; }
+    var f;
+    try { f = new File([bytes], String(it.name || 'photo.jpg'), { type: String(it.mime || 'image/jpeg') }); }
+    catch (_) { f = new Blob([bytes], { type: String(it.mime || 'image/jpeg') }); f.name = String(it.name || 'photo.jpg'); }
+    sharedMenuIdx = -1;
+    renderSharedBox();
+    var sd = (kind === 'aadhaar') ? (side === 'back' ? 'back' : 'front') : null;
+    setPendingAadhaarSide(kind === 'aadhaar' ? sd : null);
+    setStatus('🔎 ' + (kind === 'pan' ? 'PAN' : 'Aadhaar ' + (sd === 'back' ? 'BACK' : 'FRONT')) + ' padh raha hai (on-device)…');
+    setPanelCollapsed(false);
+    processScanFile(f, kind, sd);
+  }
+
   function onSharedClick(ev) {
-    var b = ev.target && ev.target.closest ? ev.target.closest('button[data-act]') : null;
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
     if (!b) return;
     ev.preventDefault(); ev.stopPropagation();
     var act = b.getAttribute('data-act'), i = parseInt(b.getAttribute('data-i'), 10);
-    if (act === 'add') {
+    if (act === 'addto') {
+      sharedMenuIdx = (sharedMenuIdx === i) ? -1 : i;
+      renderSharedBox();
+    } else if (act === 'addtype') {
+      moveSharedToVault(i, b.getAttribute('data-t'));
+    } else if (act === 'tophoto') {
+      var itp = sharedItems[i];
+      if (itp) { sharedMenuIdx = -1; renderSharedBox(); startPhotoCrop(sharedDataUrl(itp)); }
+    } else if (act === 'toscan') {
+      sendSharedToScan(i, b.getAttribute('data-k'), b.getAttribute('data-s'));
+    } else if (act === 'add') {
       var f = panelEl.querySelector('#__cgRSShareFile'); if (f) f.click();
     } else if (act === 'use') {
       useSharedDoc(i);
@@ -2247,6 +2441,7 @@
         return;
       }
       pendingSharedDelete = -1;
+      sharedMenuIdx = -1;
       sharedItems.splice(i, 1); renderSharedBox();
       persistShared().catch(function () {});
       setStatus('Shared photo hata di.');
@@ -2278,12 +2473,46 @@
     } catch (_) { return Promise.resolve(false); }
   };
   // WhatsApp/share → New Registration: naya hook — photos seedha "upload hone wale" box me
+  var vaultClaim = {};   // is type ki file abhi save ho rahi hai
+  function afterVaultReady(fn) {
+    var tries = 0;
+    (function wait() {
+      if (vaultReady || tries++ > 50) { fn(); return; }
+      setTimeout(wait, 100);
+    })();
+  }
   window.__cgRegShareImport = function (name, mime, b64) {
-    try { return addSharedDoc(name, mime, b64); } catch (_) { return false; }
+    try {
+      // Share sheet se type file ke naam me aata hai: "cgtype-<type>--<asli naam>"
+      var m = /^cgtype-([a-z]+)--([\s\S]*)$/.exec(String(name || ''));
+      if (m) {
+        var tid = m[1], real = m[2] || 'document';
+        var vt = vaultTypeById(tid);
+        if (vt) {            // bijli bill / khatauni / consent / rent / bank -> Documents me save
+          afterVaultReady(function () {
+            if (!vaultCache[tid] && !vaultClaim[tid]) {
+              vaultClaim[tid] = 1;
+              var done = function () { delete vaultClaim[tid]; };
+              Promise.resolve(window.__cgRegVaultImport(tid, real, mime, b64)).then(done, done);
+            } else {
+              // is type ki file pehle se hai — purani na hate, nayi Shared Photos me rakho
+              var short = String(vt.label || tid).replace(/^[^A-Za-z]+/, '');
+              addSharedDoc(short + ' - ' + real, mime, b64);
+              setStatus('ℹ ' + short + ' pehle se save hai — nayi file Shared Photos me rakhi hai (purani nahi hati).');
+            }
+          });
+          return true;
+        }
+        var lbl = { aadhaar: 'Aadhaar', pan: 'PAN', photo: 'Photo' }[tid];
+        name = lbl ? (lbl + ' - ' + real) : real;   // Shared Photos box me label ke saath
+      }
+      return addSharedDoc(name, mime, b64);
+    } catch (_) { return false; }
   };
   }
 
   function renderVaultBox() {
+    if (!panelEl) panelEl = document.getElementById('__cgRegScanPanel') || panelEl;
     var box = panelEl && panelEl.querySelector && panelEl.querySelector('#__cgRSVaultBox');
     if (!box) return;
     var bs = 'border:none;border-radius:7px;font-size:10.5px;font-weight:800;padding:5px 8px;cursor:pointer;color:#fff;';
@@ -2459,6 +2688,8 @@
           '<input type="file" accept="image/*,application/pdf" id="__cgRSDocFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSShareFile" multiple style="display:none" />' +
           '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
+          '<div class="__cgRSGroup">📥 Shared Photos <span style="font-weight:600;color:#64748b;font-size:9px;">— WhatsApp/share se aaye photos yahan — "Form me lagao"</span></div>' +
+          '<div id="__cgRSShareBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
           '<div class="__cgRSGroup">📁 Saved Records <span style="font-weight:600;color:#64748b;font-size:9px;">— PAN naam se save, tap se pura data wapas</span></div>' +
           '<div style="display:flex;gap:4px;margin:0 2px 5px;">' +
             '<input id="__cgRSRecName" type="text" autocomplete="off" spellcheck="false" placeholder="Record ka naam (jaise: ADWIK JAISWAL)" style="flex:1 1 auto;min-width:0;border:1px solid #cbd5e1;border-radius:8px;padding:5px 8px;font-size:11px;font-weight:600;" />' +
@@ -2475,8 +2706,6 @@
           '<div id="__cgRSAadhaarFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
           '<div class="__cgRSGroup">📸 Photo <span style="font-weight:600;color:#64748b;font-size:9px;">— crop karke 100 KB ke andar save, form me ek tap</span></div>' +
           '<div id="__cgRSPhotoBox" style="margin:0 2px 8px;padding:6px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
-          '<div class="__cgRSGroup">📥 Shared Photos <span style="font-weight:600;color:#64748b;font-size:9px;">— WhatsApp/share se aaye photos yahan — "Form me lagao"</span></div>' +
-          '<div id="__cgRSShareBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
           '<div class="__cgRSGroup">📁 Documents <span style="font-weight:600;color:#64748b;font-size:9px;">— photo/PDF chunein, 500 KB me auto-compress, form me ek tap</span></div>' +
           '<div id="__cgRSVaultBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
         '</div>' +

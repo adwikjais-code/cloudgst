@@ -329,8 +329,9 @@ tbody tr:active td { background: rgba(99, 102, 241, 0.12); }
   overflow: hidden;
 }
 @keyframes lg-modal-in {
-  from { opacity: 0; transform: translateY(22px) scale(0.94); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
+  /* opacity nahi: animation atak jaye (app share se khule) tab bhi popup dikhta rahe */
+  from { transform: translateY(14px) scale(0.97); }
+  to   { transform: translateY(0) scale(1); }
 }
 
 /* --------------------------------------------------------------------------
