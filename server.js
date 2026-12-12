@@ -1367,6 +1367,66 @@ async function openReturnsDashboardAndSearch(page, fy, monthNum, dbg, tag, onPro
   return page;
 }
 
+/* ==================== CLAUDE AI HELPERS (browser ke bina testable) ==================== */
+
+// Claude ka Messages API — key SIRF server ke env (ANTHROPIC_API_KEY) me rehti hai, app tak kabhi nahi jati
+const CLAUDE_DEFAULT_MODEL = "claude-3-5-haiku-20241022";
+const CLAUDE_API_URL = "https://api.anthropic.com/v1/messages";
+const CLAUDE_TIMEOUT_MS = 60000;
+const CLAUDE_MAX_TOKENS = 2000;
+const CLAUDE_MAX_INPUT_CHARS = 30000;
+
+// AI ko diya jane wala system prompt — sirf GST/accounting ka kaam, varna saaf mana
+const CLAUDE_SYSTEM_PROMPT = [
+  "Aap CloudGST assistant hain — ek GST practitioner ki madad karne wale expert Hindi/Hinglish AI.",
+  "Sirf GST, income tax, accounting, notices, returns (GSTR-1/3B/2B/9), ITC aur is app ke data ke sawaalon ka jawab dein.",
+  "Agar sawaal is daayre se bahar ho to vinamrata se keh dein ki aap sirf GST/accounting me madad kar sakte hain.",
+  "Jawab chhota, seedha aur kaam ka ho. Jab tak user na kahe, English technical terms ke saath simple Hinglish me likhein.",
+  "Kabhi bhi GST portal password, OTP, API key ya bank details dobara na maangein aur na likhein.",
+  "Compliance advice dete waqt clear karein ki final confirmation CA/GST portal se karni chahiye."
+].join("\n");
+
+// task ke liye user message banao — sheet JSON save karke, char-limit me
+function buildAiUserMessage(task, payload, question) {
+  const t = String(task || "").trim().toLowerCase();
+  const q = String(question || "").trim();
+  if (t === "ask" || t === "chat") {
+    if (!q) return { ok: false, error: "Sawaal likhein (question khaali hai)." };
+    if (q.length > 4000) return { ok: false, error: "Sawaal bahut lamba hai (max 4000 characters)." };
+    return { ok: true, task: "ask", text: q, maxTokens: 1200 };
+  }
+  const tasks = {
+    notices: "Yeh GST notice list hai (JSON). Har notice ka chhota summary, risk level (high/medium/low) aur agla step (Hinglish me bullets me) dein.",
+    gstr2b: "Yeh GSTR-2B / ITC data hai (JSON). Total ITC, kisi mismatch ya missing supplier ki taraf dhyaan dilayein, aur 3-5 actionable suggestions dein (Hinglish).",
+    clients: "Yeh client tracker ki rows hain (JSON). Pending filing, notice wale aur risky clients highlight karein, aur ek short priority list dein (Hinglish).",
+    followup: "Yeh clients hain jinpar action pending hai (JSON). Har client ke liye ek chhota WhatsApp reminder message likhein (Hinglish, polite, 2-3 lines, emoji kam)."
+  };
+  const instruction = tasks[t];
+  if (!instruction) return { ok: false, error: `task \"${task}\" samajh nahi aaya (allowed: ask, notices, gstr2b, clients, followup).` };
+  let data = "";
+  try { data = JSON.stringify(payload == null ? null : payload); } catch (_) { data = ""; }
+  if (!data || data === "null" || data === "[]") return { ok: false, error: "Is task ke liye data khaali hai — pehle portal se fetch karke bhejein." };
+  if (data.length > CLAUDE_MAX_INPUT_CHARS) data = data.slice(0, CLAUDE_MAX_INPUT_CHARS) + " …(data truncate hui)";
+  const text = instruction + "\n\n" + (q ? "User ka extra sawaal: " + q + "\n\n" : "") + "DATA (JSON):\n" + data;
+  return { ok: true, task: t, text, maxTokens: CLAUDE_MAX_TOKENS };
+}
+
+// Claude ki response body se sirf text nikaalo; error ho to saaf error
+function extractClaudeText(json) {
+  if (!json || typeof json !== "object") return { ok: false, error: "Claude se khaali response mila." };
+  if (json.error) {
+    const msg = typeof json.error === "string" ? json.error : (json.error.message || JSON.stringify(json.error));
+    return { ok: false, error: "Claude API error: " + msg };
+  }
+  const parts = Array.isArray(json.content) ? json.content : [];
+  const text = parts.filter(p => p && p.type === "text" && typeof p.text === "string").map(p => p.text).join("\n").trim();
+  if (!text) return { ok: false, error: "Claude ne koi text jawab nahi diya." };
+  const usage = json.usage && typeof json.usage === "object"
+    ? { input: Number(json.usage.input_tokens) || 0, output: Number(json.usage.output_tokens) || 0 }
+    : null;
+  return { ok: true, text, model: json.model || "", stopReason: json.stop_reason || "", usage };
+}
+
 /* ======================= SERVER ======================= */
 
 function startServer() {
@@ -2393,6 +2453,66 @@ function startServer() {
     res.json({ ok: true });
   });
 
+  /* ===== Claude AI (optional — ANTHROPIC_API_KEY sirf server ke env me) ===== */
+  const ANTHROPIC_API_KEY = (process.env.ANTHROPIC_API_KEY || "").trim();
+  const CLAUDE_MODEL = (process.env.CLAUDE_MODEL || CLAUDE_DEFAULT_MODEL).trim();
+  // Test/staging me fake server ke liye override; production me default API URL hi chalta hai
+  const CLAUDE_URL = (process.env.ANTHROPIC_BASE_URL || "").trim().replace(/\/+$/, "") + "/v1/messages" || CLAUDE_API_URL;
+  const CL_EP = (process.env.ANTHROPIC_BASE_URL || "").trim() ? CLAUDE_URL : CLAUDE_API_URL;
+
+  // AI available hai ya nahi — app isse button dikhata/chhupata hai (key kabhi return nahi hoti)
+  app.get("/api/ai/status", (req, res) => {
+    res.json({ ok: true, enabled: !!ANTHROPIC_API_KEY, model: ANTHROPIC_API_KEY ? CLAUDE_MODEL : null });
+  });
+
+  // Notice/2B/client data ka AI summary ya direct sawaal — key server par hi rehti hai
+  app.post("/api/ai/ask", async (req, res) => {
+    if (!ANTHROPIC_API_KEY) {
+      return res.status(503).json({ ok: false, code: "ai_disabled", error: "AI abhi band hai — server ke Environment variables me ANTHROPIC_API_KEY daalein (Railway/Render), phir dobara koshish karein." });
+    }
+    const body = req.body || {};
+    const built = buildAiUserMessage(body.task, body.payload, body.question);
+    if (!built.ok) return res.status(400).json({ ok: false, error: built.error });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), CLAUDE_TIMEOUT_MS);
+    try {
+      const r = await fetch(CL_EP, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": ANTHROPIC_API_KEY,
+          "anthropic-version": "2023-06-01"
+        },
+        body: JSON.stringify({
+          model: CLAUDE_MODEL,
+          max_tokens: built.maxTokens,
+          system: CLAUDE_SYSTEM_PROMPT,
+          messages: [{ role: "user", content: built.text }]
+        }),
+        signal: controller.signal
+      });
+      let json = null;
+      try { json = await r.json(); } catch (_) {}
+      if (!r.ok) {
+        const msg = (json && (json.error?.message || json.error)) || `HTTP ${r.status}`;
+        const hint = r.status === 401 ? " — ANTHROPIC_API_KEY galat ya expire ho gayi hai." : "";
+        return res.status(502).json({ ok: false, code: "claude_" + r.status, error: "Claude API fail: " + msg + hint });
+      }
+      const out = extractClaudeText(json);
+      if (!out.ok) return res.status(502).json({ ok: false, code: "claude_bad_response", error: out.error });
+      res.json({ ok: true, task: built.task, model: out.model, text: out.text, usage: out.usage });
+    } catch (err) {
+      const aborted = err && (err.name === "AbortError" || /aborted/i.test(String(err.message || "")));
+      res.status(aborted ? 504 : 502).json({
+        ok: false,
+        code: aborted ? "claude_timeout" : "claude_network",
+        error: aborted ? `Claude ne ${Math.round(CLAUDE_TIMEOUT_MS / 1000)}s me jawab nahi diya — dobara koshish karein.` : ("Claude tak pahunch nahi paye: " + (err.message || err))
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // Client har response JSON expect karta hai — Express ka default HTML error na jaye
   app.use((req, res) => {
     res.status(404).json({ ok: false, error: `Endpoint nahi mila: ${req.method} ${req.path}` });
@@ -2455,7 +2575,9 @@ module.exports = {
   isMonthOption, isQuarterOption, hasPeriodSelect, waitForPeriodSelect, findPeriodFrame,
   firstVisibleSelector, waitForLoginForm, classifyLoginPage, isAuthLoggedInUrl, isUsableAuthWelcomePage, LOGIN_USER_SELECTORS, LOGIN_PASS_SELECTORS,
   LOGIN_RETRY_KINDS,
-  RETURNS_DASHBOARD_URL, GST_AUTH_DASHBOARD_URL, startServer
+  RETURNS_DASHBOARD_URL, GST_AUTH_DASHBOARD_URL, startServer,
+  // Claude AI helpers (pure — test ke liye bahar)
+  buildAiUserMessage, extractClaudeText, CLAUDE_SYSTEM_PROMPT, CLAUDE_DEFAULT_MODEL
 };
 
 if (require.main === module) startServer();
