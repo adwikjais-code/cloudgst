@@ -307,7 +307,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.3\.75'/);
+  assert.match(gradle, /versionName\s+'6\.3\.76'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -388,6 +388,24 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(idxHtmlV6375, /id="pageNewRegMain"/, "index.html must keep pageNewRegMain");
   assert.match(idxHtmlV6375, /regImportText/, "New Registration page must have the WhatsApp Quick Import box");
   assert.match(idxHtmlV6375, /regPartB/, "New Registration page must have collapsible Part B");
+
+  // v6.3.76: Smart Extract bug-check regressions (false mobile/name/address) — behavioral
+  const { extractFromText: smartExtract } = require(path.join(WEB_DIR, "js", "reg-workbench.js"));
+  const exBug1 = smartExtract("Name: RAMESH KUMAR\nBank A/c: 1234567890123456\nIFSC: SBIN0001234\nAddress: 12 Nehru Nagar\nPincode: 341304");
+  assert.strictEqual(exBug1.mobile, undefined, "bank A/c digit run must NOT become mobile (v6.3.76 bug1)");
+  assert.strictEqual(exBug1.legalName, "RAMESH KUMAR", "plain Name: must still extract");
+  assert.strictEqual(exBug1.pincode, "341304", "pincode must still extract");
+  const exBug2 = smartExtract("Filename: bill_march.pdf\nFirm name: Sharma Traders\nMobile: 9876543210");
+  assert.strictEqual(exBug2.legalName, undefined, "Filename: must NOT become legalName (v6.3.76 bug2)");
+  assert.strictEqual(exBug2.tradeName, "Sharma Traders", "Firm name: must map to tradeName (v6.3.76 gap)");
+  const exBug3 = smartExtract("Name: PRIYA\nEmail address: priya@gmail.com\nAddress: 45 Station Road, Jaipur\nPincode: 302001");
+  assert.strictEqual(exBug3.addr1, "45 Station Road, Jaipur", "Email address: must NOT steal the real address (v6.3.76 bug3)");
+  assert.strictEqual(exBug3.email, "priya@gmail.com", "email must still extract");
+  const exReg = smartExtract("Name: ADWIK JAISWAL\nPAN: ABCDE1234F\nMobile: +91 98765 43210\nEmail: test@gmail.com\nAddress: 12 Gandhi Nagar, Makrana\nPincode: 341304");
+  assert.strictEqual(exReg.legalName, "ADWIK JAISWAL", "Name: must still extract");
+  assert.strictEqual(exReg.panNo, "ABCDE1234F", "PAN must still extract");
+  assert.strictEqual(exReg.mobile, "9876543210", "+91 spaced mobile must normalize to 10 digits");
+  assert.strictEqual(exReg.addr1, "12 Gandhi Nagar, Makrana", "address must still extract");
   const regScanJsSrc = fs.readFileSync(path.join(WEB_DIR, "js", "reg-scan.js"), "utf8");
   assert.match(regScanJsSrc, /__cgRegShareImport/, "reg-scan must expose __cgRegShareImport for shared photos");
   assert.match(regScanJsSrc, /__cgRSShareBox/, "reg-scan panel must render the Shared Photos (upload hone wale) box");
@@ -638,7 +656,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.75/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.3\.76/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -740,7 +758,7 @@ test("v6.3.26 productivity suite: WhatsApp Queue Mode + 100% Offline ISO/IEC 180
     assert.ok(html.includes(`id="${id}"`), `web/index.html must include #${id}`);
     assert.ok(builtHtml.includes(`id="${id}"`), `built index.html must include #${id}`);
   }
-  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.75/, "index.html must load js/wa-queue.js");
+  assert.match(html, /js\/wa-queue\.js\?v=6\.3\.76/, "index.html must load js/wa-queue.js");
   assert.match(waQueueJs, /wa\.me\//, "WhatsApp Queue must use 100% free official wa.me links");
   assert.match(feeJs, /openClientFeeBillQrPdf/, "fee-module.js must define openClientFeeBillQrPdf");
   assert.match(feeJs, /fee-bill-qr-btn/, "Fee table rows must include Bill+QR button");
@@ -851,9 +869,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.75"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"163"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.75/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.76"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"164"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.76/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
