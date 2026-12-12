@@ -1104,8 +1104,6 @@
     // ===================================================================================
     (function initShareInbox() {
       let shareFiles = [];
-      let shareTypes = [];        // har file ka chuna hua document type ("" = abhi nahi chuna)
-      let shareOpenIdx = -1;      // jis file ke type-options khule hain
       let shareSelectedSr = null;
       let shareBusy = false;
 
@@ -1213,11 +1211,13 @@
           <div class="cg-share-card" style="background:#fff;width:100%;max-width:520px;max-height:100%;display:flex;flex-direction:column;border-radius:18px;overflow:hidden;box-shadow:0 10px 40px rgba(15,23,42,.45);">
             <div class="px-4 py-2.5 flex items-center justify-between gap-2 bg-slate-900 text-white" style="flex:0 0 auto;">
               <div class="min-w-0">
-                <div class="text-sm font-bold truncate">📥 Shared File — Kya Karna Hai?</div>
+                <div class="text-sm font-bold truncate">📥 Shared Files <span id="shareFileCount"></span></div>
               </div>
               <button id="shareInboxCloseBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-bold">✕</button>
             </div>
             <div class="px-3 pt-2.5 pb-3 space-y-2.5" style="flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
+              <input id="shareInboxPicker" type="file" accept="image/*,application/pdf,.pdf" multiple hidden />
+              <button id="shareInboxMore" type="button" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-300 text-violet-800 text-xs font-bold">＋ और Photos / PDF जोड़ें · एक साथ चुनें</button>
               <div id="shareInboxFilesList" class="space-y-1" style="max-height:260px;overflow-y:auto;"></div>
               <div id="shareInboxStatus" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200"></div>
 
@@ -1233,7 +1233,6 @@
                 ➕ Naya Client Add Karein (GST Paper + Doc Save)
               </button>
 
-              <div id="shareInboxTypePanel" class="hidden rounded-xl border border-violet-300 bg-violet-50 p-2.5"></div>
 
               <div style="border-top:1px solid #e2e8f0;padding-top:8px;">
                 <div class="flex items-center justify-between mb-1.5 gap-2">
@@ -1265,7 +1264,20 @@
         document.getElementById("shareInboxDocBtn").addEventListener("click", () => runShareUpload("docs"));
         document.getElementById("shareInboxEtsyBtn").addEventListener("click", () => runShareUpload("etsy"));
         document.getElementById("shareInboxAddClientBtn").addEventListener("click", runShareAddNewClient);
-        document.getElementById("shareInboxFilesList").addEventListener("click", onShareFilesClick);
+        const picker = document.getElementById("shareInboxPicker");
+        document.getElementById("shareInboxMore").onclick = () => picker.click();
+        picker.onchange = () => {
+          const files = Array.from(picker.files || []);
+          picker.value = "";
+          if (files.length) addPickedFiles(files);
+        };
+        document.getElementById("shareInboxFilesList").onclick = event => {
+          const remove = event.target.closest("[data-remove-share]");
+          if (!remove || shareBusy) return;
+          shareFiles.splice(Number(remove.dataset.removeShare), 1);
+          if (!shareFiles.length) return closeShareModal();
+          renderShareFiles(); renderShareClients(); updateShareButtons();
+        };
         document.getElementById("shareInboxRegBtn").addEventListener("click", handleShareRegBtn);
         document.getElementById("shareInboxRegDataBtn").addEventListener("click", runShareRegData);
         return ov;
@@ -1274,11 +1286,8 @@
       function closeShareModal() {
         const ov = document.getElementById("shareInboxSheetWrap");
         if (ov) ov.classList.add("hidden");
-        hideShareTypePanel();
         stopSharePlacement();
         shareFiles = [];
-        shareTypes = [];
-        shareOpenIdx = -1;
         shareSelectedSr = null;
       }
 
@@ -1300,38 +1309,55 @@
       function renderShareFiles() {
         const box = document.getElementById("shareInboxFilesList");
         if (!box) return;
+        document.getElementById("shareFileCount").textContent = "(" + shareFiles.length + ")";
         const hint = shareFiles.length > 1
-          ? '<div class="text-[10.5px] font-semibold text-violet-800" style="padding:0 2px 4px;">📥 Sab files ek jagah (Shared Photos) me aayengi — wahan tap karke Bijli bill, NOC, Photo, Aadhaar, PAN etc. me bhejein.</div>'
+          ? '<div class="text-[10.5px] font-semibold text-violet-800" style="padding:0 2px 4px;">📥 Sab files Registration ke Shared Documents me aayengi — wahan tap karke Bijli bill, NOC, Photo, Aadhaar, PAN etc. me bhejein.</div>'
           : "";
-        box.innerHTML = hint + shareFiles.map(f => `
+        box.innerHTML = hint + shareFiles.map((f, i) => `
           <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-base leading-none">${fileIcon(f)}</span>
               <span class="text-xs font-semibold text-slate-800 truncate" title="${escHtml(f.name)}">${escHtml(f.name)}</span>
             </div>
             <span class="text-[10px] font-mono text-slate-500 shrink-0">${fmtBytes(f.size)}</span>
+            <button type="button" data-remove-share="${i}" aria-label="Remove ${escHtml(f.name)}" class="text-rose-700 px-2 py-1">✕</button>
           </div>`).join("");
       }
 
-      function onShareFilesClick(ev) {
-        const pick = ev.target && ev.target.closest ? ev.target.closest("[data-share-pick]") : null;
-        if (pick) {
-          ev.preventDefault();
-          const i = parseInt(pick.getAttribute("data-share-pick"), 10);
-          shareTypes[i] = pick.getAttribute("data-share-type") || "";
-          shareOpenIdx = -1;
-          renderShareFiles();
+      async function addPickedFiles(files) {
+        if (shareBusy) return;
+        shareBusy = true;
+        updateShareButtons();
+        const added = [];
+        try {
+          // Sequential reads keep picker order and avoid decoding many full-size photos at once.
+          for (const f of files) {
+            if (!f.size || f.size > 20 * 1024 * 1024 || !(/^image\//i.test(f.type) || /\.(pdf|png|jpe?g|webp|heic|heif)$/i.test(f.name))) continue;
+            try {
+              const b64 = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result).split(",")[1]);
+                reader.onerror = reader.onabort = reject;
+                reader.readAsDataURL(f);
+              });
+              if (b64) added.push({ name: f.name, mime: f.type || "application/octet-stream", size: f.size, b64 });
+            } catch (_) { /* Report unreadable files below, keep the rest. */ }
+          }
+          if (added.length) appendShareFiles(added);
+          if (added.length !== files.length) {
+            const msg = `${files.length - added.length} file(s) नहीं पढ़ सके। Photo / PDF, हर फाइल 20 MB तक चुनें।`;
+            if (shareFiles.length) setShareStatus(msg, "warn"); else showStickyToast(msg, 6000);
+          }
+        } finally {
+          shareBusy = false;
           updateShareButtons();
-          if (shareFiles.length === 1 && shareTypes[0]) runShareRegPhotos(shareTypes);   // ek hi file: chuno aur seedha save
-          return;
         }
-        const row = ev.target && ev.target.closest ? ev.target.closest("[data-share-row]") : null;
-        if (row) {
-          const i = parseInt(row.getAttribute("data-share-row"), 10);
-          shareOpenIdx = shareOpenIdx === i ? -1 : i;
-          renderShareFiles();
-          try { const el = document.querySelector('[data-share-row="' + i + '"]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" }); } catch (_) {}
-        }
+      }
+
+      const regPick = document.getElementById("regPickDocuments");
+      if (regPick && window.CloudGSTNative?.openRegWithFiles) {
+        regPick.hidden = false;
+        regPick.onclick = () => ensureShareModal().querySelector("#shareInboxPicker").click();
       }
 
       function renderShareClients() {
@@ -1384,6 +1410,9 @@
       }
 
       function updateShareButtons() {
+        const more = document.getElementById("shareInboxMore");
+        if (more) more.disabled = shareBusy;
+        if (regPick) regPick.disabled = shareBusy;
         const docBtn = document.getElementById("shareInboxDocBtn");
         const etsyBtn = document.getElementById("shareInboxEtsyBtn");
         const addBtn = document.getElementById("shareInboxAddClientBtn");
@@ -1402,104 +1431,22 @@
         if (regDataBtn) regDataBtn.disabled = shareBusy || !shareFiles.length;
       }
 
-      function isShareImageFile(f) {
-        const m = String((f && f.mime) || "").toLowerCase();
-        const n = String((f && f.name) || "").toLowerCase();
-        return m.startsWith("image/") || /\.(jpe?g|png|webp|heic|gif|bmp)$/.test(n);
-      }
-
-      // WhatsApp/share photos -> New Registration panel ("upload hone wale photos" box).
-      // Native bridge (openRegWithFiles) in files ko reg window me forward karta hai.
-      // New Registration ke document types — tap karte hi usi type me save (khatauni, bijli bill, etc.)
-      const SHARE_DOC_TYPES = [
-        { id: "aadhaar",  label: "🪪 Aadhaar" },
-        { id: "pan",      label: "🪪 PAN" },
-        { id: "photo",    label: "📸 Photo" },
-        { id: "light",    label: "💡 Bijli bill" },
-        { id: "khatauni", label: "🌾 Khatauni" },
-        { id: "consent",  label: "✍️ Consent / NOC" },
-        { id: "rent",     label: "📝 Rent agreement" },
-        { id: "bank",     label: "🏦 Bank passbook" }
-      ];
-
-      function hideShareTypePanel() {
-        const panel = document.getElementById("shareInboxTypePanel");
-        if (panel) { panel.classList.add("hidden"); panel.innerHTML = ""; }
-      }
-
-      function showShareTypePanel() {
-        const panel = document.getElementById("shareInboxTypePanel");
-        if (!panel) return;
-        if (!shareFiles.length) { setShareStatus("Koi shared file nahi mili.", "warn"); return; }
-        if (!panel.classList.contains("hidden")) { hideShareTypePanel(); return; }
-        const chipCss = "padding:10px 6px;border-radius:10px;border:1.5px solid #7c3aed;background:#fff;color:#4c1d95;font-size:12px;font-weight:800;cursor:pointer;";
-        if (shareFiles.length === 1) {
-          panel.innerHTML =
-            '<div class="text-[11px] font-bold text-violet-900 mb-2">Ye kaunsa document hai? (tap karte hi save)</div>' +
-            '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;">' +
-            SHARE_DOC_TYPES.map(d => '<button type="button" data-share-type="' + d.id + '" style="' + chipCss + '">' + d.label + '</button>').join("") +
-            '</div>';
-          panel.querySelectorAll("[data-share-type]").forEach(btn => {
-            btn.addEventListener("click", () => runShareRegPhotos([btn.getAttribute("data-share-type")]));
-          });
-        } else {
-          const opts = '<option value="">— type chuno —</option>' + SHARE_DOC_TYPES.map(d => '<option value="' + d.id + '">' + d.label + '</option>').join("");
-          panel.innerHTML =
-            '<div class="text-[11px] font-bold text-violet-900 mb-2">Har file ka type chuno</div>' +
-            shareFiles.map((f, i) =>
-              '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">' +
-              '<span style="flex:1 1 auto;min-width:0;font-size:11px;font-weight:600;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(f.name) + '</span>' +
-              '<select data-share-sel="' + i + '" style="flex:0 0 46%;padding:7px 4px;border-radius:8px;border:1px solid #c4b5fd;font-size:12px;background:#fff;">' + opts + '</select></div>'
-            ).join("") +
-            '<button type="button" id="shareTypeSaveBtn" style="width:100%;padding:10px;border-radius:10px;border:none;background:#7c3aed;color:#fff;font-size:12px;font-weight:800;cursor:pointer;">✅ Save karo</button>';
-          const saveBtn = panel.querySelector("#shareTypeSaveBtn");
-          if (saveBtn) saveBtn.addEventListener("click", () => {
-            const types = shareFiles.map((f, i) => {
-              const sel = panel.querySelector('[data-share-sel="' + i + '"]');
-              return sel ? sel.value : "";
-            });
-            if (!types.some(Boolean)) { setShareStatus("Kam se kam ek file ka type chuno.", "warn"); return; }
-            runShareRegPhotos(types);
-          });
-        }
-        panel.classList.remove("hidden");
-        try { panel.scrollIntoView({ block: "nearest" }); } catch (_) {}
-      }
-
-      // types[i] = i-th shared file ka document type. Type file ke naam me "cgtype-<type>--" prefix se jaata hai;
-      // registration window (reg-scan.js) use pehchan kar sahi jagah save karta hai.
       function handleShareRegBtn() {
-        if (!shareFiles.length) { setShareStatus("Koi shared file nahi mili.", "warn"); return; }
-        runShareRegPhotos([]);   // sab files bina type ke — sab Shared Photos me aayengi
-      }
-
-      // Sab files ek saath bhejo. Jis file ka type chuna hai wo us type me; baaki Shared Photos me (wahan tap karke type de sakte ho).
-      // Type file ke naam me "cgtype-<type>--" prefix se jaata hai; registration window (reg-scan.js) use pehchanta hai.
-      function runShareRegPhotos(types) {
-        if (shareBusy) return;
-        const list = [];
-        const labels = [];
-        let plain = 0;
-        shareFiles.forEach((f, i) => {
-          const ty = String((types && types[i]) || "").replace(/[^a-z]/g, "");
-          if (!ty) { list.push({ name: f.name, mime: f.mime, b64: f.b64 }); plain++; return; }
-          list.push({ name: "cgtype-" + ty + "--" + f.name, mime: f.mime, b64: f.b64 });
-          const d = SHARE_DOC_TYPES.find(x => x.id === ty);
-          if (d && !labels.includes(d.label)) labels.push(d.label);
-        });
-        if (!list.length) { setShareStatus("Koi shared file nahi mili.", "warn"); return; }
-        const native = window.CloudGSTNative;
-        if (!native || typeof native.openRegWithFiles !== "function") {
-          setShareStatus("⚠️ App update chahiye — tab tak New GST Reg me 🪪 panel se file chunein.", "warn");
-          try { if (native && typeof native.openReg === "function") native.openReg(); } catch (_) {}
+        if (shareBusy || !shareFiles.length) return;
+        if (peekNativeShare().meta.length) {
+          setShareStatus("बाकी फाइलें आ रही हैं। गिनती देखकर फिर भेजें।", "info");
+          openShareInboxFromNative();
           return;
         }
+        const native = window.CloudGSTNative;
+        if (!native?.openRegWithFiles) return setShareStatus("New Registration के लिए CloudGST app खोलें।", "warn");
         try {
+          // Keep the complete batch together. Classification happens on the registration page.
+          const list = shareFiles.map(({ name, mime, b64 }) => ({ name, mime, b64 }));
           native.openRegWithFiles(JSON.stringify(list));
-          setShareStatus("✅ " + list.length + " file(s) New Registration me ja rahi hain" + (labels.length ? " — " + labels.join(", ") : "") + (plain ? " | " + plain + " Shared Photos me" : "") + ".", "ok");
-          setTimeout(() => { try { closeShareModal(); } catch (_) {} }, 700);
-        } catch (e) {
-          setShareStatus("❌ File bhejne me dikkat aayi — dobara try karein.", "err");
+          closeShareModal(); // no delayed close that can discard the next incoming batch
+        } catch (_) {
+          setShareStatus("फाइलें नहीं भेज पाए। दोबारा कोशिश करें।", "err");
         }
       }
 
@@ -1848,7 +1795,8 @@
           out.push({ name: String(m.name || "Shared_File"), mime: String(m.mime || "application/octet-stream"), size: bytes, b64 });
         }
         if (peekNativeShare().sig !== snapshot.sig) return [];
-        native.clearPendingShare();
+        if (native.clearPendingShareCount) native.clearPendingShareCount(out.length);
+        else native.clearPendingShare();
         return out;
       }
 
@@ -1881,24 +1829,22 @@
           showStickyToast("⚠️ Shared file adhoori hai. Import nahi hua. File transfer check karein.", 6000);
           return false;
         }
-        // popup pehle se khula hai (pehli file(on) ke baad baaki files der se aayi) -> jodo, replace mat karo
-        const ov0 = document.getElementById("shareInboxSheetWrap");
-        if (ov0 && !ov0.classList.contains("hidden") && shareFiles.length) {
+        return appendShareFiles(incoming);
+      }
+
+      function appendShareFiles(incoming) {
+        if (shareFiles.length) {
           shareFiles = shareFiles.concat(incoming);
-          shareTypes = shareTypes.concat(incoming.map(() => ""));
-          renderShareFiles();
-          updateShareButtons();
+          setShareStatus("", "");
+          renderShareFiles(); renderShareClients(); updateShareButtons();
           return true;
         }
         shareFiles = incoming;
-        shareTypes = incoming.map(() => "");
-        shareOpenIdx = -1;
         shareSelectedSr = null;
         const ov = ensureShareModal();
         const searchInp = document.getElementById("shareInboxSearchInp");
         if (searchInp) searchInp.value = "";
         setShareStatus("", "");
-        hideShareTypePanel();
         renderShareFiles();
         renderShareClients();
         updateShareButtons();

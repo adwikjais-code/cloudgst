@@ -401,8 +401,15 @@ function registerIpc() {
   ipcMain.on("cg:openRegWithFiles", (_ev, arg) => {
     try {
       const arr = JSON.parse(String(arg || "[]"));
-      pendingRegImports = Array.isArray(arr) ? arr : [];
-    } catch (_) { pendingRegImports = []; }
+      if (!Array.isArray(arr) || !arr.length) return;
+      pendingRegImports.push(...arr);
+    } catch (_) { return; }
+    if (regWinRef && !regWinRef.isDestroyed()) {
+      regWinRef.show();
+      regWinRef.focus();
+      if (!regWinRef.webContents.isLoading()) flushRegImports(regWinRef.webContents);
+      return;
+    }
     openRegWindow();
   });
   // Share-inbox photos -> reg panel "Shared Photos" box (upload hone wale)

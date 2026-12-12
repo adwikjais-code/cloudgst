@@ -254,7 +254,15 @@ public class MainActivity extends FragmentActivity {
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
                 filePathCallback = cb;
                 try {
-                    startActivityForResult(params.createIntent(), REQ_FILE);
+                    Intent picker = params.createIntent();
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                        if (params.getAcceptTypes().length > 1) {
+                            picker.setType("*/*");
+                            picker.putExtra(Intent.EXTRA_MIME_TYPES, params.getAcceptTypes());
+                        }
+                    }
+                    startActivityForResult(picker, REQ_FILE);
                     return true;
                 } catch (Exception e) {
                     filePathCallback = null;
@@ -867,22 +875,22 @@ public class MainActivity extends FragmentActivity {
                 Uri u = Build.VERSION.SDK_INT >= 33
                         ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class)
                         : intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                if (u != null) uris.add(u);
+                if (u != null && !uris.contains(u)) uris.add(u);
             } else {
                 ArrayList<Uri> list = Build.VERSION.SDK_INT >= 33
                         ? intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class)
                         : intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
                 if (list != null) {
                     for (Uri u : list) {
-                        if (u != null) uris.add(u);
+                        if (u != null && !uris.contains(u)) uris.add(u);
                     }
                 }
             }
-            if (uris.isEmpty() && intent.getClipData() != null) {
+            if (intent.getClipData() != null) {
                 ClipData cd = intent.getClipData();
                 for (int i = 0; i < cd.getItemCount(); i++) {
                     Uri u = cd.getItemAt(i).getUri();
-                    if (u != null) uris.add(u);
+                    if (u != null && !uris.contains(u)) uris.add(u);
                 }
             }
         } catch (Throwable t) {
@@ -891,6 +899,7 @@ public class MainActivity extends FragmentActivity {
         if (uris.isEmpty()) return;
 
         final String fallbackMime = intent.getType();
+        if (uris.size() > MAX_SHARE_FILES) toastUi("एक बार में 10 फाइलें। बाकी अगली बार जोड़ें।");
         final List<Uri> limited = uris.size() > MAX_SHARE_FILES ? uris.subList(0, MAX_SHARE_FILES) : uris;
         // Read bytes immediately while temporary URI permission grant is valid (off UI thread)
         new Thread(() -> {
@@ -911,7 +920,6 @@ public class MainActivity extends FragmentActivity {
                 return;
             }
             synchronized (pendingShares) {
-                pendingShares.clear();
                 pendingShares.addAll(loaded);
             }
             if (skippedLarge > 0) {
@@ -1123,7 +1131,14 @@ public class MainActivity extends FragmentActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQ_FILE) {
             if (filePathCallback != null) {
-                filePathCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+                ClipData clip = data == null ? null : data.getClipData();
+                if (resultCode == RESULT_OK && clip != null && clip.getItemCount() > 0) {
+                    Uri[] files = new Uri[clip.getItemCount()];
+                    for (int i = 0; i < files.length; i++) files[i] = clip.getItemAt(i).getUri();
+                    filePathCallback.onReceiveValue(files);
+                } else {
+                    filePathCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+                }
                 filePathCallback = null;
             }
             return;
@@ -1718,6 +1733,13 @@ public class MainActivity extends FragmentActivity {
         @JavascriptInterface
         public String getPendingShareChunk(final int idx, final int offset, final int len) {
             return act.getPendingShareChunk(idx, offset, len);
+        }
+
+        @JavascriptInterface
+        public void clearPendingShareCount(int count) {
+            synchronized (act.pendingShares) {
+                if (count > 0 && count <= act.pendingShares.size()) act.pendingShares.subList(0, count).clear();
+            }
         }
 
         @JavascriptInterface
