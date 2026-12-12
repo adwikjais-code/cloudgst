@@ -144,9 +144,22 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     @objc private func closeTapped() {
-        // handler -> controller -> self cycle break karke dismiss
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "regScanBridge")
-        dismiss(animated: true)
+        guard presentedViewController == nil, !isBeingDismissed else { return }
+        let alert = UIAlertController(
+            title: "GST रजिस्ट्रेशन बंद करें?",
+            message: "बिना सेव की गई जानकारी हट सकती है।",
+            preferredStyle: .alert
+        )
+        let keepEditing = UIAlertAction(title: "No · नहीं", style: .cancel)
+        alert.addAction(keepEditing)
+        alert.preferredAction = keepEditing
+        alert.addAction(UIAlertAction(title: "Yes · हाँ", style: .destructive) { [weak self] _ in
+            guard let self = self, let presenter = self.presentingViewController else { return }
+            // Keep the live WebView and its scanner bridge intact until Yes.
+            self.webView.configuration.userContentController.removeScriptMessageHandler(forName: "regScanBridge")
+            presenter.dismiss(animated: true)
+        })
+        present(alert, animated: true)
     }
 
     // MARK: - WKNavigationDelegate
