@@ -12,7 +12,10 @@ test('iOS collects all attachment providers and appends separate URL callbacks b
   assert.match(ext, /self\.load\(index \+ 1, into: temp\)/);
   assert.match(app, /pendingShares\.append\(contentsOf: loaded\)/);
   assert.doesNotMatch(app, /case "clearPendingShare":\s*pendingShares.removeAll/);
-  for (const src of [app, ext, read('ios/ShareGroup.entitlements')]) assert.ok(src.includes('group.com.cloudgst.app'));
+  for (const src of [app, ext]) assert.match(src, /RegistrationShareGroup\.container/);
+  const resolver = read('ios/Shared/RegistrationShareGroup.swift');
+  assert.equal(read('ios/project.yml').split('Shared/RegistrationShareGroup.swift').length - 1, 2);
+  for (const src of [resolver, read('ios/ShareGroup.entitlements')]) assert.ok(src.includes('group.com.cloudgst.app'));
 });
 
 test('Android checks additional ClipData even when EXTRA_STREAM only supplies one file', () => {

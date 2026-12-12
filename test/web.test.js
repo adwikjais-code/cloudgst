@@ -869,9 +869,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.93"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"181"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.93/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.3\.94"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"182"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.3\.94/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {

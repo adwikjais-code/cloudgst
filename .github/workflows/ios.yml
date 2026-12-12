@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.93
+  RELEASE_TAG: ios-v6.3.94
 
 jobs:
   build:
@@ -33,6 +33,9 @@ jobs:
           npm ci --ignore-scripts
           npm run build:web
           npm test
+
+      - name: Verify SideStore group resolution
+        run: cat ios/Shared/RegistrationShareGroup.swift ios/Tests/ShareGroupCheck.swift | swift -
 
       - name: Stage web bundle & generate 1024x1024 opaque AppIcon
         run: |
@@ -130,7 +133,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.93 — Multi-file registration documents)
+          ## CloudGST iPad / iPhone IPA (v6.3.94 — SideStore App Group resolution)
 
           - CloudGST.ipa: Keep CloudGST Share and provision the same App Group for both targets. Share up to 10 photos/PDFs, tap Done, then open CloudGST.
           - CloudGST-Direct.ipa: No extension required. Use New GST Reg → Photos / PDF to select multiple documents.
@@ -138,7 +141,7 @@ jobs:
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
           2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
-          3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein (seedha update ho jayega, data safe rahega!).
+          3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein and choose **Keep App Extensions** if prompted. Do not delete your existing app.
 
           ### 📥 WhatsApp Photos + Cancel Guard (v6.3.76):
           - 🪪 **WhatsApp share photos → New Registration:** share button → CloudGST app chunein → **"🪪 New Registration — Photos Upload Karein"** option — photos seedha panel ke **📥 Shared Photos ("upload hone wale")** box me, **⤵ Form me lagao** se ek tap me form ke upload box me. (Share inbox me photos ka option ab aa jayega.)
@@ -237,11 +240,11 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.93 (Multi-file registration documents)" \
+            --title "CloudGST iPad / iPhone v6.3.94 (SideStore App Group resolution)" \
             --notes-file notes_ios.md
 
       - name: Save latest IPA to repo (raw download link)
-        if: env.RELEASE_TAG != 'ios-v6.3.93'
+        if: env.RELEASE_TAG != 'ios-v6.3.94'
         continue-on-error: true
         run: |
           cp CloudGST.ipa ios/prebuilt/CloudGST_Latest.ipa
