@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.91
+  RELEASE_TAG: ios-v6.3.92
 
 jobs:
   build:
@@ -35,7 +35,6 @@ jobs:
           npm test
 
       - name: Stage web bundle & generate 1024x1024 opaque AppIcon
-        if: env.RELEASE_TAG != 'ios-v6.3.91'
         run: |
           rm -rf ios/CloudGST/app
           cp -R android/app/src/main/assets/app ios/CloudGST/app
@@ -75,14 +74,12 @@ jobs:
           SWIFT
 
       - name: Install XcodeGen & generate Xcode project
-        if: env.RELEASE_TAG != 'ios-v6.3.91'
         run: |
-          brew install xcodegen
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           cd ios
           xcodegen generate
 
       - name: Build unsigned Release iphoneos app
-        if: env.RELEASE_TAG != 'ios-v6.3.91'
         run: |
           cd ios
           set -o pipefail
@@ -100,17 +97,11 @@ jobs:
       - name: Package CloudGST.ipa & verify
         run: |
           rm -rf Payload CloudGST.ipa
-          if [ "$RELEASE_TAG" = ios-v6.3.91 ]; then
-            # Preserve the supplied native fetch implementation for this release only.
-            cp ios/prebuilt/CloudGST_Latest.ipa CloudGST.ipa
-            echo 'e22d0c1e4b0c5403d97c03f022719d1b97def42ac182bf235f10f9a6a8f306e9  CloudGST.ipa' | shasum -a 256 -c -
-            unzip -q CloudGST.ipa
-          else
-            mkdir -p Payload
-            cp -R ios/build/Build/Products/Release-iphoneos/CloudGST.app Payload/CloudGST.app
-            zip -r9 CloudGST.ipa Payload
-          fi
+          mkdir -p Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/CloudGST.app Payload/CloudGST.app
+          zip -r9 CloudGST.ipa Payload
           APP_PATH="Payload/CloudGST.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = "${RELEASE_TAG#ios-v}"
           test -f "$APP_PATH/app/index.html"
           test -f "$APP_PATH/app/js/portal-module.js"
           test -f "$APP_PATH/app/js/etsy-parser.js"
@@ -132,7 +123,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.91 — Registration Cancel confirmation)
+          ## CloudGST iPad / iPhone IPA (v6.3.92 — Registration window close confirmation)
 
           ### iPad par SideStore se install / update kaise karein:
           1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
@@ -236,11 +227,11 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.91 (Registration Cancel confirmation)" \
+            --title "CloudGST iPad / iPhone v6.3.92 (Registration window close confirmation)" \
             --notes-file notes_ios.md
 
       - name: Save latest IPA to repo (raw download link)
-        if: env.RELEASE_TAG != 'ios-v6.3.91'
+        if: env.RELEASE_TAG != 'ios-v6.3.92'
         continue-on-error: true
         run: |
           cp CloudGST.ipa ios/prebuilt/CloudGST_Latest.ipa

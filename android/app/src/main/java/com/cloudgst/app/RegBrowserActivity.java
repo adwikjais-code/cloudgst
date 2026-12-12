@@ -2,6 +2,7 @@ package com.cloudgst.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -75,6 +76,7 @@ public class RegBrowserActivity extends Activity {
     static volatile WeakReference<RegBrowserActivity> activeInstance = null;
 
     private WebView web;
+    private AlertDialog closePrompt;
     private ValueCallback<Uri[]> fileChooserCallback = null;
     private Uri cameraOutputUri = null;
     private File cameraOutputFile = null;
@@ -87,6 +89,10 @@ public class RegBrowserActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
+        }
         activeInstance = new WeakReference<>(this);
 
         LinearLayout root = new LinearLayout(this);
@@ -115,7 +121,7 @@ public class RegBrowserActivity extends Activity {
         Button close = makeBarBtn("✕", "#ffffff", "#334155");
         close.setTextSize(13f);
         close.setContentDescription("Close");
-        close.setOnClickListener(v -> finish());
+        close.setOnClickListener(v -> confirmClose());
         bar.addView(close, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
 
@@ -353,10 +359,21 @@ public class RegBrowserActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
     }
 
+    private void confirmClose() {
+        if (isFinishing() || isDestroyed() || (closePrompt != null && closePrompt.isShowing())) return;
+        closePrompt = new AlertDialog.Builder(this)
+                .setTitle("GST रजिस्ट्रेशन बंद करें?")
+                .setMessage("बिना सेव की गई जानकारी हट सकती है।")
+                .setNegativeButton("No · नहीं", null)
+                .setPositiveButton("Yes · हाँ", (dialog, which) -> finish())
+                .show();
+        closePrompt.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            finish();
+            confirmClose();
             return true;
         }
         return super.onKeyDown(keyCode, event);
@@ -367,12 +384,13 @@ public class RegBrowserActivity extends Activity {
         if (web != null && web.canGoBack()) {
             web.goBack();
         } else {
-            super.onBackPressed();
+            confirmClose();
         }
     }
 
     @Override
     protected void onDestroy() {
+        if (closePrompt != null) closePrompt.dismiss();
         try {
             if (activeInstance != null && activeInstance.get() == this) activeInstance = null;
         } catch (Throwable ignored) { }

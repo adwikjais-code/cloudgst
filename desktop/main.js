@@ -3,7 +3,7 @@
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
-const { app, BrowserWindow, ipcMain, shell, clipboard } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, clipboard, dialog } = require("electron");
 const { DesktopLogin } = require("./phone-login");
 const { DesktopFetch } = require("./phone-fetch");
 const { openPortalWindow } = require("./portal-window");
@@ -361,6 +361,15 @@ function registerIpc() {
         }
       });
       regWinRef = regWin;
+      regWin.on("close", event => {
+        const answer = dialog.showMessageBoxSync(regWin, {
+          type: "warning", title: "New GST Registration",
+          message: "GST रजिस्ट्रेशन बंद करें?",
+          detail: "बिना सेव की गई जानकारी हट सकती है।",
+          buttons: ["No · नहीं", "Yes · हाँ"], defaultId: 0, cancelId: 0
+        });
+        if (answer !== 1) event.preventDefault();
+      });
       regWin.on("closed", () => { if (regWinRef === regWin) regWinRef = null; });
       regWin.webContents.setWindowOpenHandler(({ url }) => {
         try {
