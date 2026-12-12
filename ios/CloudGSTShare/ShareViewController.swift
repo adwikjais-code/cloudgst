@@ -35,8 +35,8 @@ final class ShareViewController: UIViewController {
             report("एक बार में 1–10 Photos या PDF चुनें।")
             return
         }
-        guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.cloudgst.app") else {
-            report("इस install में App Group उपलब्ध नहीं है। CloudGST → New GST Reg → Photos / PDF से फाइलें चुनें।")
+        guard let folder = RegistrationShareGroup.container else {
+            report("फाइलें नहीं भेजी गईं। SideStore में CloudGST.ipa को Keep App Extensions के साथ अपडेट करें। फिर भी समस्या हो तो WhatsApp → Save to Files और CloudGST → New GST Reg → Photos / PDF चुनें।")
             return
         }
         var temp = folder.appendingPathComponent(".import-" + UUID().uuidString, isDirectory: true)

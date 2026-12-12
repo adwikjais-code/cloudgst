@@ -710,7 +710,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     // MARK: - Incoming Shared / Open-In Files (WhatsApp / Files / Mail / Safari -> CloudGST)
 
     private func receiveExtensionBatches() {
-        guard let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.cloudgst.app") else { return }
+        guard let root = RegistrationShareGroup.container else { return }
         shareReader.async { [weak self] in
             let fm = FileManager.default
             let batches = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
