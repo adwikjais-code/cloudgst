@@ -88,8 +88,9 @@
     var em = flat.match(EMAIL_RE);
     if (em) out.email = em[1].toLowerCase();
 
-    // Mobile: +91 / spaces / dashes ke saath bhi (10 digit 6-9 se shuru)
-    var mob = flat.match(/(?:\+?\d{1,3}[\s\-]?)?([6-9]\d{4})[\s\-]?(\d{5})(?!\d)/);
+    // Mobile: +91 / spaces / dashes ke saath bhi (10 digit 6-9 se shuru).
+    // (v6.3.76 fix: ^|[^\d] guard — bank A/c jaise lambe digit runs se false mobile nahi banta)
+    var mob = flat.match(/(?:^|[^\d])(?:\+?\d{1,3}[\s\-]?)?([6-9]\d{4})[\s\-]?(\d{5})(?!\d)/);
     if (mob) out.mobile = mob[1] + mob[2];
 
     // Pincode: labelled pehle, phir 6-digit (mobile se bacha hua)
@@ -97,8 +98,9 @@
       flat.replace(out.mobile || /\b\B/, ' ').match(/\b([1-9]\d{5})\b/);
     if (pinm) out.pincode = pinm[1];
 
-    // Name: labelled "Name:" / "Legal Name:" / "Naam:" — trade/firm naam se bachate hue
-    var nameRe = /(?:(trade|firm|business|shop|company|d\/b)\s+)?(legal\s+name|client\s+name|applicant\s+name|name\s+of(?:\s+the)?\s+(?:business|proprietor|applicant|firm)|name|naam|नाम)\s*[:\-]\s*([^\n,;|]{3,60})/gi;
+    // Name: labelled "Name:" / "Legal Name:" / "Naam:" — trade/firm naam se bachate hue.
+    // (v6.3.76 fix: \b guard — "Filename:" / "username:" jaise words me "name" match nahi hoga)
+    var nameRe = /(?:(trade|firm|business|shop|company|d\/b)\s+)?\b(legal\s+name|client\s+name|applicant\s+name|name\s+of(?:\s+the)?\s+(?:business|proprietor|applicant|firm)|name|naam|नाम)\s*[:\-]\s*([^\n,;|]{3,60})/gi;
     var mm;
     while ((mm = nameRe.exec(flat))) {
       if (!mm[1]) { out.legalName = mm[3].replace(/[*_~]/g, '').trim(); break; }
@@ -115,16 +117,19 @@
       }
     }
 
-    // Trade/Firm/Business name
-    var tm = flat.match(/(?:firm|trade\s*name|business\s*name|shop|company|d\/b\/?a|प्रतिष्ठा)\s*[:\-]\s*([^\n,;|]{3,60})/i);
+    // Trade/Firm/Business name (v6.3.76: "firm name:" / "shop name:" jaise variants bhi)
+    var tm = flat.match(/(?:firm(?:\s+name)?|trade\s*name|business\s*name|shop(?:\s+name)?|company(?:\s+name)?|d\/b\/?a|प्रतिष्ठा)\s*[:\-]\s*([^\n,;|]{3,60})/i);
     if (tm) out.tradeName = tm[1].replace(/[*_~]/g, '').trim();
 
     // DOB
     var dm = flat.match(/(?:dob|date\s*of\s*birth|जन्म\s*तिथि)[^0-9]{0,12}(\d{1,2}[\s\/\-.]\d{1,2}[\s\/\-.]\d{4}|\d{4}[\s\/\-.]\d{1,2}[\s\/\-.]\d{1,2})/i);
     if (dm) out.dob = dm[1];
 
-    // Address: labelled block -> addr1/addr2 (+ state/district guess)
-    var am = flat.match(/(?:address|pata|पता|addr)\s*[:\-]?\s*([\s\S]{4,220}?)(?=\n\s*\n|(?:pin|pincode|zip|mobile|phone|email|e-?mail|gst|pan|dob)\s*[:\-]|$)/i);
+    // Address: labelled block -> addr1/addr2 (+ state/district guess).
+    // (v6.3.76 fix: "Email address:" / "Phone address:" jaise labels pehle hata do —
+    // ye real address nahi hain, aur inka block aage ka asli Address kha jaata tha)
+    var addrText = flat.replace(/(?:e-?mail|phone|mobile|web\s*site|url)\s+addr(?:ess)?\s*[:\-]?/gi, ' ');
+    var am = addrText.match(/(?:address|pata|पता|addr)\s*[:\-]?\s*([\s\S]{4,220}?)(?=\n\s*\n|(?:pin|pincode|zip|mobile|phone|email|e-?mail|gst|pan|dob)\s*[:\-]|$)/i);
     if (am) {
       var block = am[1].replace(/[*_~]/g, '');
       var alines = block.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
@@ -163,7 +168,7 @@
     ALL_FIELDS.forEach(function (f) { if (fieldValue(f.key)) filled++; });
     var pill = el('regReadyPill');
     if (pill) {
-      pill.textContent = '✅ ' + filled + '/14 fields ready';
+      pill.textContent = (filled ? '✅ ' : '') + filled + '/14 fields ready';
       pill.style.background = filled >= 12 ? '#dcfce7' : (filled >= 7 ? '#fef9c3' : '#f1f5f9');
       pill.style.color = filled >= 12 ? '#166534' : (filled >= 7 ? '#854d0e' : '#475569');
     }
@@ -321,8 +326,9 @@
     if (runB) runB.addEventListener('click', function () { runAutofill('B'); });
 
     render();
-    markMissing();
     updateReadiness();
+    // (v6.3.76: markMissing() hata diya — ab sirf Smart Extract / autofill ke baad
+    // missing fields highlight hote hain; fresh page load par saara amber nahi)
   }
 
   if (typeof document !== 'undefined') {
