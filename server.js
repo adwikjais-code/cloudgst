@@ -2021,6 +2021,10 @@ function startServer() {
               const parsed = parsedList.find(x => x && x.data && x.data.itcsumm) || parsedList[0];
               const sugg = download.suggestedFilename() || `GSTR2B_${result.month}${result.fy.slice(0, 4)}`;
               if (pack.isZip && pack.files.length > 1) {
+                result.gstr2b.fileIdentities = parsedList.map(file => {
+                  const doc = file?.data || file;
+                  return { gstin: doc?.gstin, rtnprd: doc?.rtnprd || doc?.fp };
+                });
                 result.gstr2b.fileName = /\.zip$/i.test(sugg) ? sugg : sugg.replace(/\.json$/i, "") + ".zip";
                 result.gstr2b.jsonBase64 = "data:application/zip;base64," + rawBuf.toString("base64");
               } else {
@@ -2341,8 +2345,8 @@ function startServer() {
       return res.status(400).json({ ok: false, error: "GSTR-1 JSON valid nahi hai (parse nahi hui)." });
     }
     const wantFp = per.period;
-    if (obj && obj.fp && String(obj.fp) !== wantFp) {
-      return res.status(400).json({ ok: false, error: `JSON ka period (fp) ${obj.fp} hai, par aapne ${wantFp} select kiya hai. Upload roka gaya.` });
+    if (!obj || String(obj.fp || "").trim() !== wantFp) {
+      return res.status(400).json({ ok: false, error: `JSON ka period (fp) ${obj?.fp || "missing"} hai, par aapne ${wantFp} select kiya hai. Upload roka gaya.` });
     }
 
     s.busy = true;
@@ -2360,10 +2364,7 @@ function startServer() {
       await page.waitForTimeout(3000);
       const fileInput = await page.$("input[type='file']");
       if (!fileInput) throw new Error("JSON upload input field nahi mila.");
-      await fileInput.setInputFiles(tmpFile);
-      await page.waitForTimeout(6000);
-
-      const statusInfo = await page.evaluate(() => {
+      const readStatus = () => page.evaluate(() => {
         const vis = el => el.offsetParent !== null;
         const alerts = Array.from(document.querySelectorAll(".alert-success, .alert-info, .alert-danger, .err, .text-danger, .alert-warning"))
           .filter(vis).map(el => el.innerText.trim()).filter(Boolean);
@@ -2371,9 +2372,16 @@ function startServer() {
         return { alertText: alerts.join(" | "), latestRow: tr ? Array.from(tr.querySelectorAll("td")).map(td => td.innerText.trim()) : [] };
       });
 
-      const text = statusInfo.alertText + " " + statusInfo.latestRow.join(" ");
-      if (ERR_TEXT_RE.test(statusInfo.alertText)) {
-        return res.status(400).json({ ok: false, error: "Portal ne upload me error diya: " + statusInfo.alertText, portalStatus: statusInfo });
+      const before = await readStatus();
+      await fileInput.setInputFiles(tmpFile);
+      await page.waitForTimeout(6000);
+      const statusInfo = await readStatus();
+      // An unchanged history row belongs to the previous upload, not this request.
+      const alert = before.alertText === statusInfo.alertText ? "" : statusInfo.alertText;
+      const row = statusInfo.latestRow.join(" ");
+      const text = alert + " " + (row === before.latestRow.join(" ") ? "" : row);
+      if (ERR_TEXT_RE.test(text)) {
+        return res.status(400).json({ ok: false, error: "Portal ne upload me error diya: " + text.trim(), portalStatus: statusInfo });
       }
       if (OK_TEXT_RE.test(text)) {
         return res.json({ ok: true, verified: true, message: "GSTR-1 JSON portal par upload ho gayi (portal ne confirm kiya). Ab portal par jaakar summary check karke Submit & File (EVC/DSC) karein.", portalStatus: statusInfo });

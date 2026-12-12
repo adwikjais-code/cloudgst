@@ -169,6 +169,7 @@
         row.classList.add("flex");
       }
       function gpSelectHistoryPeriod(nk) {
+        if (gpActiveFetches) return gpToast("Fetch/upload poora hone ke baad month badlein.");
         const fy = gpHistoryFyFromKey(nk);
         const mm = gpHistoryMonthFromKey(nk);
         const fySel = document.getElementById("gpFySel");
@@ -494,7 +495,7 @@
         const _prevPd = (hist && periodKey && hist[periodKey])
           ? hist[periodKey]
           : (clientWrap._ref.portalData && gpNormPeriodKey(clientWrap._ref.portalData.period) === periodKey ? clientWrap._ref.portalData : null);
-        const merged = gpMergePortalSaveData(_prevPd, data, periodLabel);
+        const merged = gpMergePortalSaveData(_prevPd, data, periodLabel, clientWrap.gstin);
         const localPortalObj = merged.localPortalObj;
         localPortalObj.updatedAt = new Date().toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
         const prevDrive = localPortalObj.driveLink || "";
@@ -554,7 +555,7 @@
           return {
             ok: true,
             label: okLabel,
-            driveLink: res.data?.driveLink || prevDrive
+            driveLink: res.data?.driveLink || ""
           };
         }
         return { ok: false, label: "❌ " + (res.message || "Sheet Err"), driveLink: prevDrive };
@@ -854,7 +855,7 @@
         }
         const mj = c.gstin ? gpMatchedJsons.get(c.gstin) : null;
         const wantFp = gpGetSelectedFp();
-        const canUpload = !!(mj && (!mj.fp || mj.fp === wantFp) && !mj.uploaded);
+        const canUpload = !!(mj && (mj.fp === wantFp) && !mj.uploaded);
         const uploadBtn = canUpload
           ? `<button type="button" class="gp-load-upload-cap-btn px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold transition" data-k="${gpEsc(c.clientKey)}" title="${gpEsc(mj.fileName)}">📤 Upload</button>`
           : "";
@@ -866,6 +867,10 @@
       }
 
       function gpRenderSerialList(focusKey) {
+        for (const id of ["gpFySel", "gpMonSel"]) {
+          const select = document.getElementById(id);
+          if (select) select.disabled = gpActiveFetches > 0;
+        }
         let _activeInp = null;
         try {
           const ae = document.activeElement;
@@ -994,7 +999,7 @@
                 const mj = c.gstin ? gpMatchedJsons.get(c.gstin) : null;
                 if (!mj) return "";
                 const wantFp = gpGetSelectedFp();
-                const matchFp = !mj.fp || mj.fp === wantFp;
+                const matchFp = mj.fp === wantFp;
                 if (mj.uploaded) return `<div class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">✅ GSTR-1 Uploaded (${gpEsc(mj.fp || wantFp)})</div>`;
                 if (!matchFp) return `<div class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold" title="${gpEsc(mj.fileName)}">⚠️ JSON Month Mismatch (${gpEsc(mj.fp)})</div>`;
                 return `<div class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 border border-purple-200 text-purple-800 text-[10px] font-bold" title="${gpEsc(mj.fileName)}">🧾 GSTR-1 Ready • ${mj.invCount} Inv</div>`;
@@ -1584,6 +1589,8 @@
 
         const fy = document.getElementById("gpFySel").value;
         const month = document.getElementById("gpMonSel").value;
+        const wantFp = gpGetSelectedFp();
+        const monDisp = gpGetSelectedMonthDisplay();
         const options = gpReadOptions();
         const wantDrive = !!document.getElementById("gpAutoDriveChk")?.checked;
 
@@ -1601,7 +1608,6 @@
             }
           }
           if (_phoneMode) {
-            const monDisp = (typeof gpGetSelectedMonthDisplay === "function" ? gpGetSelectedMonthDisplay() : "");
             const parseTcsFromPhone = (tcsResp, wantFp) => {
               const outTcs = { rows: [], totalGrossTaxable: 0, totalReturned: 0, totalNetValue: 0, totalTcs: 0, mode: "none", taxPeriodMismatch: "", taxPeriodUnverified: "" };
               try {
@@ -1790,7 +1796,6 @@
             if (options.tcs) {
               st.progressText = "🛍 Phone se E-Commerce / TCS la rahe hain…";
               gpRenderSerialList();
-              const wantFp = (typeof gpGetSelectedFp === "function") ? gpGetSelectedFp() : "";
               try {
                 const tcsRaw = await gpPhoneFetch2b("TCS|" + fy, monDisp, st.phoneSlot || 0, ctrl.signal);
                 const parsedTcs = parseTcsFromPhone(tcsRaw, wantFp);
@@ -1866,11 +1871,22 @@
         };
         _runFetch()
           .then(async (data) => {
-            st.liveRawData = data;
+            if (data.fy !== fy || String(data.month).padStart(2, "0") !== String(month).padStart(2, "0")) {
+              throw new Error("Fetch ka period request se alag hai. Save roka gaya.");
+            }
+            st.liveRawData = null;
             st.phase = "saving";
             gpRenderSerialList();
             const saved = await gpSaveToGstDetailsSheet(c, data, wantDrive);
+            st.liveRawData = data;
             st.sheetStatus = saved.label;
+            if (!saved.ok) {
+              st.phase = "error";
+              st.note = "Local data save hua, Sheet sync nahi hua: " + saved.label;
+              gpErrLogAdd(c.clientKey, st.note);
+              gpToast(`⚠️ ${c.clientName}: ${st.note}`);
+              return;
+            }
             st.phase = "done";
             gpErrLogClear(c.clientKey);
             st.cooldownUntil = 0;
@@ -1925,10 +1941,10 @@
         const fy = document.getElementById("gpFySel").value;
         const month = document.getElementById("gpMonSel").value;
         const wantFp = gpGetSelectedFp();
-        if (mj.jsonObj.fp && String(mj.jsonObj.fp) !== wantFp) {
+        if (!c.gstin || String(mj.jsonObj.gstin || "").trim().toUpperCase() !== c.gstin || String(mj.jsonObj.fp || "").trim() !== wantFp) {
           gpFreePhoneSlot(c.clientKey);
           st.phase = "error";
-          st.note = `JSON ka period (${mj.jsonObj.fp}) aur selected period (${wantFp}) alag hain — upload roka gaya.`;
+          st.note = `JSON ka GSTIN ya period (${wantFp}) missing/mismatch hai — upload roka gaya.`;
           gpToast("⚠️ " + st.note);
           gpRenderSerialList();
           return;
@@ -1962,7 +1978,17 @@
 
         runUpload
           .then(res => {
-            mj.uploaded = true;
+            const status = res?.portalStatus;
+            const feedback = [status?.alertText, ...(status?.latestRow || [])].join(" ");
+            mj.uploaded = res?.verified === true && !/\b(failed|rejected|invalid|not\s+uploaded|unsuccessful)\b/i.test(feedback);
+            if (!mj.uploaded) {
+              st.phase = "error";
+              st.pendingAction = "FETCH";
+              st.progressText = "";
+              st.note = "GSTR-1 upload confirm nahi hua. Dobara bhejne se pehle GST Portal par status check karein.";
+              gpToast(`⚠️ ${c.clientName}: ${st.note}`);
+              return;
+            }
             st.phase = "done";
             st.pendingAction = "FETCH";
             st.progressText = "";
@@ -2009,7 +2035,7 @@
         let ready = 0, mismatch = 0, done = 0;
         gpMatchedJsons.forEach(mj => {
           if (mj.uploaded) done++;
-          else if (!mj.fp || mj.fp === wantFp) ready++;
+          else if (mj.fp === wantFp) ready++;
           else mismatch++;
         });
         if (title) title.textContent = `📂 ${total} GSTR-1 JSON Auto-Matched (Period ${wantFp})`;
@@ -2123,7 +2149,7 @@
             const invCount = (Array.isArray(obj.exp) ? obj.exp.reduce((a, g) => a + (g.inv?.length || 0), 0) : 0)
               + (Array.isArray(obj.b2b) ? obj.b2b.reduce((a, g) => a + (g.inv?.length || 0), 0) : 0)
               + (Array.isArray(obj.b2cs) ? obj.b2cs.length : 0);
-            if (fp && fp !== wantFp) mismatch++; else matched++;
+            if (fp !== wantFp) mismatch++; else matched++;
             gpMatchedJsons.set(gstin, { fileName: f.name, fp, invCount, jsonObj: obj, uploaded: false });
           } catch (_) { skipped++; }
         }
@@ -2145,7 +2171,7 @@
           if (!(nxt.portalId && nxt.rawPassword && nst.phase === "idle")) continue;
           if (actionMode === "UPLOAD") {
             const mj = nxt.gstin ? gpMatchedJsons.get(nxt.gstin) : null;
-            if (!mj || mj.uploaded || (mj.fp && mj.fp !== wantFp)) continue;
+            if (!mj || mj.uploaded || (mj.fp !== wantFp)) continue;
           }
           const isCloud = !gpGetBridgeUrl().includes("localhost") && !gpGetBridgeUrl().includes("127.0.0.1");
           // 📱 Phone mode: Multi-Profile par 5 parallel isolated tabs!
@@ -2328,6 +2354,7 @@
         try {
           const saved = await gpSaveToGstDetailsSheet(c, st.liveRawData, true);
           st.sheetStatus = saved.label;
+          if (!saved.ok) return gpToast("⚠️ Drive save nahi hua: " + saved.label);
           gpToast(saved.driveLink ? `☁️ ${c.clientName} GSTR-2B Drive folder me save ho gaya!` : "⚠️ Drive link nahi mila.");
         } catch (e) {
           gpToast("❌ Drive save error: " + e.message);
