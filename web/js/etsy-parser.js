@@ -1829,77 +1829,58 @@
         }
       }
 
-      function readNativeSharedFiles() {
+      // Never clear the native queue until the entire batch has arrived and been read.
+      function readNativeSharedFiles(snapshot = peekNativeShare()) {
         const native = window.CloudGSTNative;
-        if (!native || !native.getPendingShareMeta || !native.getPendingShareChunk) return [];
-        let meta = [];
-        try {
-          meta = JSON.parse(String(native.getPendingShareMeta() || "[]")) || [];
-        } catch (_) {
-          meta = [];
-        }
-        if (!Array.isArray(meta) || !meta.length) return [];
+        if (!snapshot.complete || !native?.getPendingShareChunk) return [];
         const out = [];
-        const CH = 200000;
-        for (const m of meta) {
+        for (const m of snapshot.meta) {
+          const length = Number(m.b64Len);
           let b64 = "";
-          let off = 0;
-          let guard = 0;
-          while (guard++ < 200) {
-            const part = String(native.getPendingShareChunk(Number(m.idx), off, CH) || "");
-            if (!part) break;
+          while (b64.length < length) {
+            const count = Math.min(200000, length - b64.length);
+            const part = String(native.getPendingShareChunk(Number(m.idx), b64.length, count) || "");
+            if (!part || part.length > count) return [];
             b64 += part;
-            off += part.length;
-            if (part.length < CH) break;
           }
-          if (b64) {
-            out.push({
-              name: String(m.name || "Shared_File"),
-              mime: String(m.mime || "application/octet-stream"),
-              size: Number(m.size) || 0,
-              b64
-            });
-          }
+          const bytes = length / 4 * 3 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+          if (bytes !== Number(m.size)) return [];
+          out.push({ name: String(m.name || "Shared_File"), mime: String(m.mime || "application/octet-stream"), size: bytes, b64 });
         }
-        try { if (native.clearPendingShare) native.clearPendingShare(); } catch (_) {}
+        if (peekNativeShare().sig !== snapshot.sig) return [];
+        native.clearPendingShare();
         return out;
       }
 
-      // Native share-extension se files chunk-chunk karke aati hain (badi PDF/photo der se). Adhoori files padhkar baaki ko
-      // "clear" kar dena hi files gum hone ki wajah thi — ab poori aane tak ruko.
       function peekNativeShare() {
-        const native = window.CloudGSTNative;
         let meta = [];
-        try { meta = JSON.parse(String((native && native.getPendingShareMeta && native.getPendingShareMeta()) || "[]")) || []; } catch (_) { meta = []; }
+        try { meta = JSON.parse(window.CloudGSTNative?.getPendingShareMeta() || "[]"); } catch (_) {}
         if (!Array.isArray(meta)) meta = [];
-        let complete = true;
-        meta.forEach(m => {
-          const got = Number(m.b64Len) || 0;
-          const expect = Math.ceil((Number(m.size) || 0) / 3) * 4;
-          if (!got) complete = false;
-          else if (expect && got + 8 < expect) complete = false;
-        });
-        return { n: meta.length, complete, sig: meta.map(m => m.idx + ":" + (Number(m.b64Len) || 0)).join(",") };
+        const complete = meta.length > 0 && meta.every(m => Number(m.size) > 0 &&
+          Number(m.b64Len) === Math.ceil(Number(m.size) / 3) * 4);
+        return { meta, complete, sig: JSON.stringify(meta) };
       }
-      let shareWaitTimer = null, shareLastSig = "", shareStable = 0, shareSame = 0, shareWaitTries = 0;
+      let shareWaitTimer = null, shareLastSig = "", shareStable = 0, shareWaitTries = 0;
 
       function openShareInboxFromNative() {
+        clearTimeout(shareWaitTimer);
         const pk = peekNativeShare();
-        if (!pk.n) return false;
-        // files abhi aa rahi hain ya list badal rahi hai -> thoda ruko, phir dobara dekho (max ~15 sec)
-        if (pk.sig === shareLastSig) shareSame++; else shareSame = 0;
-        if (pk.sig === shareLastSig && pk.complete) shareStable++; else shareStable = 0;
+        if (!pk.meta.length) return false;
+        shareStable = pk.complete && pk.sig === shareLastSig ? shareStable + 1 : 0;
         shareLastSig = pk.sig;
-        // poori aa gayi + 2 baar same dikhi, ya 4 baar (~1.5 sec) se kuch badla hi nahi -> aage badho
-        if (!((pk.complete && shareStable >= 2) || shareSame >= 4) && shareWaitTries < 45) {
-          shareWaitTries++;
-          try { if (shareWaitTimer) clearTimeout(shareWaitTimer); } catch (_) {}
-          shareWaitTimer = setTimeout(() => { shareWaitTimer = null; try { openShareInboxFromNative(); } catch (_) {} }, 350);
+        let incoming = [];
+        if (shareStable >= 2) {
+          try { incoming = readNativeSharedFiles(pk); } catch (_) { /* retry without clearing */ }
+        }
+        if (!incoming.length && ++shareWaitTries < 45) {
+          shareWaitTimer = setTimeout(openShareInboxFromNative, 350);
           return true;
         }
-        shareWaitTries = 0; shareStable = 0; shareSame = 0; shareLastSig = "";
-        const incoming = readNativeSharedFiles();
-        if (!incoming.length) return false;
+        shareWaitTries = 0; shareStable = 0; shareLastSig = "";
+        if (!incoming.length) {
+          showStickyToast("⚠️ Shared file adhoori hai. Import nahi hua. File transfer check karein.", 6000);
+          return false;
+        }
         // popup pehle se khula hai (pehli file(on) ke baad baaki files der se aayi) -> jodo, replace mat karo
         const ov0 = document.getElementById("shareInboxSheetWrap");
         if (ov0 && !ov0.classList.contains("hidden") && shareFiles.length) {

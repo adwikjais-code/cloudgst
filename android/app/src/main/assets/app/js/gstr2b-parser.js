@@ -303,8 +303,39 @@
     return tokens.join("|");
   }
 
-  function gpMergePortalSaveData(prevPdSamePeriod, data, periodLabel) {
+  // The selected month is a request, not proof of what the portal returned.
+  function validate2b(g2b, periodLabel, gstin) {
+    if (!g2b || (!g2b.jsonBase64 && !g2b.summary)) return;
+    const match = /^(\d{4})-\d{2}\s*\/\s*(0[1-9]|1[0-2])$/.exec(periodLabel);
+    const fp = match && match[2] + (Number(match[1]) + (Number(match[2]) < 4 ? 1 : 0));
+    const expected = String(gstin || "").trim().toUpperCase();
+    function check(doc) {
+      const actual = String(doc?.gstin || "").trim().toUpperCase();
+      if (!expected || expected !== actual) throw new Error("GSTR-2B GSTIN missing ya client se alag hai. Save roka gaya.");
+      if (!fp || gpTcsTaxPeriodToFp(doc.rtnprd || doc.fp) !== fp) {
+        throw new Error("GSTR-2B period missing ya selected month se alag hai. Save roka gaya.");
+      }
+    }
+    const raw = g2b.jsonBase64;
+    if (!raw) return check(g2b.summary);
+    if (raw.startsWith("data:application/zip")) {
+      // The bridge reads each member; a single summary cannot verify a mixed ZIP.
+      if (!Array.isArray(g2b.fileIdentities) || !g2b.fileIdentities.length) {
+        throw new Error("GSTR-2B ZIP verify nahi hua. Cloud Bridge update karein.");
+      }
+      g2b.fileIdentities.forEach(check);
+    } else {
+      let json;
+      try { json = JSON.parse(decodeBase64Utf8(raw.slice(raw.indexOf(",") + 1)).replace(/^\uFEFF/, "")); }
+      catch (_) { throw new Error("GSTR-2B JSON adhoori ya invalid hai. Save roka gaya."); }
+      check(json?.data || json);
+    }
+    if (g2b.summary?.gstin || g2b.summary?.rtnprd) check(g2b.summary);
+  }
+
+  function gpMergePortalSaveData(prevPdSamePeriod, data, periodLabel, gstin) {
     var d = data || {};
+    validate2b(d.gstr2b, periodLabel, gstin);
     var prev = (prevPdSamePeriod && typeof prevPdSamePeriod === "object") ? prevPdSamePeriod : null;
     var s2 = (d.gstr2b && d.gstr2b.summary) ? d.gstr2b.summary : {};
     var ec = d.ecommerceTcs || {};
@@ -327,12 +358,12 @@
     );
 
     var prevHasValid2b = !!(prev && !(prev.missing && prev.missing.gstr2b));
-    var prevHasValidTcs = !!(prev && !(prev.missing && prev.missing.tcs));
+    var prevTcsMissing = !!prev?.missing?.tcs;
 
     var keepPrev2b = !!(prevHasValid2b && (pt.gstr2b || g2bSkipped));
     // Failed fetch ka pichhla amount data-loss se bachane ke liye preserve hota hai;
     // failed refresh ko missing mark karte hain taaki UI purana amount fresh TCS ke roop me na dikhaye.
-    var keepPrevTcs = !!(prevHasValidTcs && (pt.tcs || tcsFailed || tcsSkipped));
+    var keepPrevTcs = !!(prev && (pt.tcs || tcsFailed || tcsSkipped || tcsPeriodVerificationFailed));
 
     var gstr2bNotGenerated;
     var b2bJsonNoteOverride = "";
@@ -370,7 +401,7 @@
 
     var b2bPack = gpPackB2bJson(b2bSellers);
     var missingGstr2b = !!(pt.gstr2b && !keepPrev2b);
-    var missingTcs = !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs);
+    var missingTcs = !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs || (tcsSkipped && prevTcsMissing));
     var partialNote = (d.partial && d.partial.text) ? String(d.partial.text) : "";
     var gstr2bStatusToken = gpBuildGstr2bStatusToken({
       gstr2bNotGenerated: gstr2bNotGenerated,
