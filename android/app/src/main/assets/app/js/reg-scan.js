@@ -1880,7 +1880,7 @@
 
   // ───────── 🗜️ PDF auto-compress: badi PDF → pages render → JPEG → nayi PDF (500 KB ke andar) ─────────
   // pdf.js 3.11.174 (neeche embedded) sirf zarurat par chalta hai. Pages image ban jate hain, isliye text select/copy nahi hoga —
-  // GST portal ko isse farak nahi padta. 500 KB se chhoti PDF ko chhua nahi jata (jaisi hai waisi).
+  // GST portal ko isse farak nahi padta. Type ki limit se chhoti PDF ko chhua nahi jata.
   var PDF_MAX_PAGES = 12;
   var pdfLibObj = null;
   function ensurePdfLib() {
@@ -1957,6 +1957,7 @@
     var lib = ensurePdfLib();
     if (!lib) return Promise.reject(new Error('lib'));
     var LS = [1600, 1400, 1200, 1000, 850], QS = [0.72, 0.6, 0.48, 0.38];
+    if (limit === BANK_LIMIT) { LS.push(740, 640, 560); QS.push(0.32); }
     return lib.getDocument({ data: u8, isEvalSupported: false, disableFontFace: true, verbosity: 0 }).promise.then(function (pdf) {
       var n = pdf.numPages;
       if (n > PDF_MAX_PAGES) throw new Error('pages');
@@ -1984,7 +1985,7 @@
               if (total > limit) return null;
               return buildImagePdf(pages.map(function (pg, k) { return { jpeg: jpgs[k], w: pg.w, h: pg.h, wpt: pg.wpt, hpt: pg.hpt }; }));
             }).then(function (res) {
-              if (res) return res;
+              if (res && res.length <= limit) return res;
               if (++qi < QS.length) return tryQ();
               return null;
             });
@@ -2012,8 +2013,9 @@
     { id: 'khatauni', label: '📜 Khatauni',       kw: /khatauni|khasra|khata|खतौनी|property|municipal|tax receipt|नगर/ },
     { id: 'consent',  label: '✍️ Consent / NOC',  kw: /consent|noc|no.?objection|सहमति/ },
     { id: 'rent',     label: '🏠 Rent agreement', kw: /rent|lease|agreement|किराया/ },
-    { id: 'bank',     label: '🏦 Bank passbook',  kw: /bank|passbook|cheque|statement|पासबुक/ }
+    { id: 'bank',     label: '🏦 Bank passbook (100 KB से कम)',  kw: /bank|passbook|cheque|statement|पासबुक/ }
   ];
+  var BANK_LIMIT = 99999; // Strictly below 100 KB, including PDF container bytes.
   var VAULT_IMG_LIMIT = 470000;     // GST portal: documents 500 KB tak — thoda margin
   var VAULT_PDF_LIMIT = 500000;     // is size se badi PDF auto-compress hoti hai
   var VAULT_MAX_BYTES = 8000000;    // compress se pehle ki sanity limit (PDF ke liye); image ke liye 2x
@@ -2060,27 +2062,29 @@
   function vaultTypeById(id) { for (var i = 0; i < VAULT_TYPES.length; i++) if (VAULT_TYPES[i].id === id) return VAULT_TYPES[i]; return null; }
   function vaultStem(name) { return String(name || 'document').replace(/\.[^.]+$/, '') || 'document'; }
 
-  // Image ko ~470 KB (portal limit 500 KB) ke andar JPEG me laao (pehle se chhoti JPEG/PNG ho to jaisi hai waisi)
-  function vaultCompressImage(file) {
-    if (file.size <= VAULT_IMG_LIMIT && /^image\/(jpeg|png)$/i.test(file.type || '')) {
+  // Image ko document ki limit ke andar JPEG me laao (pehle se chhoti JPEG/PNG ho to jaisi hai waisi)
+  function vaultCompressImage(file, limit) {
+    limit = limit || VAULT_IMG_LIMIT;
+    if (file.size <= limit && /^image\/(jpeg|png)$/i.test(file.type || '')) {
       return blobToDataUrl(file).then(function (d) { return { data: d, mime: file.type, size: file.size, name: file.name || 'document', note: '' }; });
     }
     return loadWorkCanvas(file).then(function (work) {
       var dims = [2000, 1700, 1400, 1200, 1000, 800, 640], idx = 0;
+      if (limit === BANK_LIMIT) dims.push(560, 480);
       function pack(canvas, b, q) { return { blob: b, w: canvas.width, h: canvas.height, q: q }; }
       function tryDim() {
         var canvas = renderCropCanvas(work, { x: 0, y: 0, w: work.width, h: work.height }, dims[idx]);
         var last = idx === dims.length - 1, floor = last ? 0.5 : 0.6;
         return canvasToBlob(canvas, 0.85).then(function (b) {
-          if (b && b.size <= VAULT_IMG_LIMIT) return pack(canvas, b, 0.85);
+          if (b && b.size <= limit) return pack(canvas, b, 0.85);
           return canvasToBlob(canvas, floor).then(function (b2) {
-            if (!b2 || b2.size > VAULT_IMG_LIMIT) return null;
+            if (!b2 || b2.size > limit) return null;
             var best = pack(canvas, b2, floor), lo = floor, hi = 0.85, n = 0;
             function step() {
               if (n++ >= 4) return Promise.resolve(best);
               var mid = (lo + hi) / 2;
               return canvasToBlob(canvas, mid).then(function (bm) {
-                if (bm && bm.size <= VAULT_IMG_LIMIT) { best = pack(canvas, bm, mid); lo = mid; } else { hi = mid; }
+                if (bm && bm.size <= limit) { best = pack(canvas, bm, mid); lo = mid; } else { hi = mid; }
                 return step();
               });
             }
@@ -2103,15 +2107,16 @@
 
   // PDF: limit ke andar ho to jaisi hai waisi; bada ho to auto-compress (image-PDF)
   function vaultPrepPdf(file, nm, t) {
-    if (file.size <= VAULT_PDF_LIMIT) {
+    var bank = t.id === 'bank';
+    if (file.size <= (bank ? BANK_LIMIT : VAULT_PDF_LIMIT)) {
       return blobToDataUrl(file).then(function (d) {
         return { data: d.replace(/^data:[^;,]*/, 'data:application/pdf'), mime: 'application/pdf', size: file.size, name: nm || 'document.pdf', note: '' };
       });
     }
     var before = file.size;
-    setStatus('⏳ ' + t.label + ': PDF ' + photoKB(before) + ' hai — 500 KB ke andar compress ho rahi hai (kuch second lagenge)…');
+    setStatus('⏳ ' + t.label + ': PDF ' + photoKB(before) + ' hai — ' + (bank ? 100 : 500) + ' KB ke andar compress ho rahi hai (kuch second lagenge)…');
     return blobToU8(file).then(function (u8) {
-      return compressPdfBytes(u8, VAULT_IMG_LIMIT, null, function (pn, n) {
+      return compressPdfBytes(u8, bank ? BANK_LIMIT : VAULT_IMG_LIMIT, null, function (pn, n) {
         setStatus('⏳ ' + t.label + ': PDF compress ho rahi hai — page ' + pn + '/' + n + '…');
       });
     }).then(function (res) {
@@ -2133,8 +2138,9 @@
     if (file.size > VAULT_MAX_BYTES * (isPdf ? 2.5 : 2)) { setStatus('File bahut badi hai — chhoti file chunein.'); toast('File bahut badi hai'); return Promise.resolve(false); }
     setPanelCollapsed(false);
     setStatus('⏳ ' + t.label + ' tayyar ho raha hai…');
-    var work = isPdf ? vaultPrepPdf(file, nm, t) : vaultCompressImage(file);
+    var work = isPdf ? vaultPrepPdf(file, nm, t) : vaultCompressImage(file, typeId === 'bank' ? BANK_LIMIT : VAULT_IMG_LIMIT);
     return work.then(function (r) {
+      if (!r.size || (typeId === 'bank' && r.size > BANK_LIMIT)) throw Error('fit');
       var rec = { type: typeId, name: r.name, mime: r.mime, size: r.size, data: r.data, note: r.note || '', savedAt: new Date().toISOString() };
       vaultCache[typeId] = rec;
       renderVaultBox();
@@ -2147,6 +2153,7 @@
     }).catch(function (e) {
       var why = e && e.message;
       setStatus(why === 'pages' ? 'PDF me ' + PDF_MAX_PAGES + ' se zyada pages hain — sirf zaroori pages ka PDF/photo chunein.'
+        : typeId === 'bank' ? 'Passbook 100 KB से कम नहीं हो सकी। सिर्फ़ ज़रूरी पेज या cropped photo चुनें।'
         : (isPdf ? 'Yeh PDF ' + t.label + ' ke liye 500 KB ke andar nahi ho payi — document ki saaf photo chunein ya chhota PDF banayein.'
                  : 'Yeh file ' + t.label + ' ke liye 500 KB ke andar nahi ho payi — saaf/chhoti photo ya chhota PDF try karein.'));
       toast('File compress nahi ho payi');
@@ -2155,8 +2162,8 @@
   }
 
   function vaultB64ToFile(rec) {
-    var parts = String(rec.data || '').split(',');
-    var bin = atob(parts[1] || '');
+    // Shared items contain raw base64; saved vault records contain a data URL.
+    var bin = atob(String(rec.data || '').split(',').pop());
     var u8 = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     try { return new File([u8], rec.name || 'document', { type: rec.mime || 'application/octet-stream', lastModified: Date.now() }); }
@@ -2194,10 +2201,43 @@
     });
     return (best && bestScore >= 4 && bestScore > second) ? best : null;
   }
+  // For pre-existing saved records and direct Shared → bank field transfers,
+  // compress an upload copy only. Never replace the user's original on failure.
+  async function attachBankCopy(input, rec, stillCurrent) {
+    var bank = vaultTypeById('bank'), target = lastFileTarget;
+    try {
+      var file = vaultB64ToFile(rec);
+      if (file.size > BANK_LIMIT) {
+        setStatus('⏳ Bank passbook 100 KB से कम कर रहे हैं…');
+        var pdf = /pdf/i.test(file.type) || /\.pdf$/i.test(file.name);
+        var copy = pdf ? await vaultPrepPdf(file, file.name, bank) : await vaultCompressImage(file, BANK_LIMIT);
+        file = vaultB64ToFile(copy);
+      }
+      if (!file.size || file.size > BANK_LIMIT) throw Error('fit');
+      if (!stillCurrent() || !document.contains(input) || target !== lastFileTarget) {
+        setStatus('Upload box बदल गया। सही box चुनकर फिर लगाएँ।'); return;
+      }
+      if (!vaultAcceptOk(input, {name:file.name,mime:file.type})) {
+        setStatus('Bank upload box में यह format स्वीकार नहीं है।'); return;
+      }
+      var dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      if (!input.files || input.files.length !== 1 || input.files[0].size !== file.size) throw Error('set');
+      input.dispatchEvent(new Event('input', { bubbles:true }));
+      input.dispatchEvent(new Event('change', { bubbles:true }));
+      lastFileTarget = null;
+      setStatus('✓ Bank passbook (' + photoKB(file.size) + ') लग गई। Portal preview जाँचें।');
+      toast('✓ Bank passbook · ' + photoKB(file.size));
+    } catch (_) {
+      setStatus('Passbook नहीं लगी। 100 KB से कम की cropped photo या छोटे PDF से कोशिश करें।');
+      toast('Passbook upload नहीं हुई');
+    }
+  }
   function useVaultDoc(typeId) {
     var rec = vaultCache[typeId], t = vaultTypeById(typeId);
     if (!rec || !t) { setStatus('Pehle ' + (t ? t.label : 'document') + ' chunein.'); return; }
-    if (rec.size > VAULT_PDF_LIMIT) {
+    if (typeId !== 'bank' && rec.size > VAULT_PDF_LIMIT) {
       setStatus(t.label + ' ' + photoKB(rec.size) + ' hai — portal 500 KB tak hi leta hai. Chhoti file se badlein.');
       toast('File 500 KB se badi hai');
       return;
@@ -2208,6 +2248,7 @@
       toast('Pehle form ke upload box par tap karein');
       return;
     }
+    if (typeId === 'bank') return attachBankCopy(input, rec, function () { return vaultCache.bank === rec; });
     if (!vaultAcceptOk(input, rec)) {
       setStatus('Is upload box me ' + (rec.mime === 'application/pdf' ? 'PDF' : 'yeh file type') + ' allowed nahi dikh raha — doosra format ya doosra box dekhein.');
       toast('Is box me yeh file type nahi chalega');
@@ -2286,15 +2327,20 @@
   function useSharedDoc(idx) {
     var it = sharedItems[idx];
     if (!it) return;
-    if (it.size > VAULT_PDF_LIMIT + 50000) {
-      setStatus(it.name + ' ' + photoKB(it.size) + ' hai — portal 500 KB tak hi leta hai. Chhoti file chunein.');
-      toast('File 500 KB se badi hai');
-      return;
-    }
     var input = findDocFileInput(null);
     if (!input) {
       setStatus('Form me jis upload box me file lagani hai uska "Choose file" button ek baar tap karein (picker aaye to cancel kar dein), phir ⤵ Form me lagao dabayein.');
       toast('Pehle form ke upload box par tap karein');
+      return;
+    }
+    var hint = [input.id, input.name, input.getAttribute('aria-label'), it.name].join(' ');
+    if (input.labels) Array.from(input.labels).forEach(function (label) { hint += ' ' + label.textContent; });
+    if (/pass[ _-]?book|bank|cheque|पासबुक|बैंक/i.test(hint)) {
+      return attachBankCopy(input, it, function () { return sharedItems.indexOf(it) >= 0; });
+    }
+    if (it.size > VAULT_PDF_LIMIT + 50000) {
+      setStatus(it.name + ' ' + photoKB(it.size) + ' hai — portal 500 KB tak hi leta hai. Chhoti file chunein.');
+      toast('File 500 KB se badi hai');
       return;
     }
     if (!vaultAcceptOk(input, it)) {
@@ -2958,7 +3004,7 @@
           '<div id="__cgRSAadhaarFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
           '<div class="__cgRSGroup">📸 Photo <span style="font-weight:600;color:#64748b;font-size:9px;">— crop karke 100 KB ke andar save, form me ek tap</span></div>' +
           '<div id="__cgRSPhotoBox" style="margin:0 2px 8px;padding:6px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
-          '<div class="__cgRSGroup">📁 Documents <span style="font-weight:600;color:#64748b;font-size:9px;">— photo/PDF chunein, 500 KB me auto-compress, form me ek tap</span></div>' +
+          '<div class="__cgRSGroup">📁 Documents <span style="font-weight:600;color:#64748b;font-size:9px;">— Bank &lt;100 KB · बाकी 500 KB तक</span></div>' +
           '<div id="__cgRSVaultBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
         '</div>' +
       '</div>';

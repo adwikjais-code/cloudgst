@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.3.97
+  RELEASE_TAG: ios-v6.3.98
 
 jobs:
   build:
@@ -133,7 +133,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.3.97 — Registration preview, four-corner document crop and contact fields)
+          ## CloudGST iPad / iPhone IPA (v6.3.98 — Bank passbook images and PDFs below 100 KB)
 
           - CloudGST.ipa: Keep CloudGST Share and provision the same App Group for both targets. Share up to 10 photos/PDFs, tap Done, then open CloudGST.
           - CloudGST-Direct.ipa: No extension required. Use New GST Reg → Photos / PDF to select multiple documents.
@@ -240,11 +240,11 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.3.97 (Registration preview, four-corner document crop and contact fields)" \
+            --title "CloudGST iPad / iPhone v6.3.98 (Bank passbook images and PDFs below 100 KB)" \
             --notes-file notes_ios.md
 
       - name: Save latest IPA to repo (raw download link)
-        if: env.RELEASE_TAG != 'ios-v6.3.97'
+        if: env.RELEASE_TAG != 'ios-v6.3.98'
         continue-on-error: true
         run: |
           cp CloudGST.ipa ios/prebuilt/CloudGST_Latest.ipa
