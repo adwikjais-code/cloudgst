@@ -844,6 +844,7 @@
       fatherFirst: '', fatherMiddle: '', fatherLast: '',
       aadhaarNo: '', aadhaarFirst: '', aadhaarMiddle: '', aadhaarLast: '',
       gender: '', dobAadhaar: '', address: '', pincode: '', state: '', district: '',
+      mobile: '', firmName: '',
       photoData: '', photoInfo: ''
     };
   }
@@ -886,6 +887,8 @@
     if (pan) return 'PAN ' + pan;
     var ad = String(d.aadhaarNo || '').trim();
     if (ad) return 'Aadhaar ' + ad.slice(-4);
+    if (d.firmName) return String(d.firmName).trim();
+    if (d.mobile) return 'Mobile ' + String(d.mobile).slice(-4);
     return 'Record';
   }
 
@@ -955,7 +958,9 @@
     { key: 'address', label: 'Address' },
     { key: 'pincode', label: 'PIN Code' },
     { key: 'state', label: 'State' },
-    { key: 'district', label: 'District' }
+    { key: 'district', label: 'District' },
+    { key: 'mobile', label: 'Mobile No.' },
+    { key: 'firmName', label: 'Firm Name' }
   ];
 
   var lastFocusEl = null;
@@ -988,6 +993,7 @@
 
   function trackFocus() {
     document.addEventListener('focusin', function (e) {
+      if (panelEl && panelEl.contains(e.target)) return;
       if (isFocusableField(e.target)) lastFocusEl = e.target;
     }, true);
   }
@@ -1113,7 +1119,7 @@
   function saveRecord() {
     if (waitForScans()) return;
     syncScanDataFromInputs();
-    var hasAny = PAN_KEYS.concat(AADHAAR_KEYS).some(function (k) { return !!scanData[k]; }) || !!scanData.photoData;
+    var hasAny = PAN_KEYS.concat(AADHAAR_KEYS, ['mobile','firmName']).some(function (k) { return !!scanData[k]; }) || !!scanData.photoData;
     if (!hasAny) {
       setPanelCollapsed(false);
       setStatus('Pehle PAN/Aadhaar scan karein ya data bharein — phir 💾 Save dabayein.');
@@ -1435,6 +1441,7 @@
       '<label class="__cgRSRow" style="display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">' +
         '<span style="flex:0 0 132px;font-size:10px;font-weight:700;color:#334155;line-height:1.25;">' + esc(f.label) + '</span>' +
         '<input data-cgkey="' + esc(f.key) + '" type="text" spellcheck="false" ' +
+          (f.key === 'mobile' ? 'inputmode="tel" autocomplete="off" ' : '') +
           'style="flex:1 1 auto;min-width:0;border:1px solid #cbd5e1;border-radius:6px;padding:3px 6px;font-size:11px;font-weight:600;color:#0f172a;background:#fff;" value="' + esc(scanData[f.key] || '') + '" />' +
         '<button type="button" class="__cgRSFill" data-cgkey="' + esc(f.key) + '" title="Focused field me bharo" ' +
           'style="flex:0 0 auto;border:none;border-radius:6px;background:#0ea5e9;color:#fff;font-size:12px;padding:3px 7px;cursor:pointer;font-weight:800;">⤵</button>' +
@@ -2312,6 +2319,198 @@
   }
 
   function isSharedPdf(it) { return it.mime === 'application/pdf' || /\.pdf$/i.test(it.name); }
+  function canCropDocument(it) {
+    return !isSharedPdf(it) && (/^image\/(jpeg|jpg|png|webp)$/i.test(it.mime) || /\.(jpe?g|png|webp)$/i.test(it.name));
+  }
+
+  // Map a unit rectangle to four clockwise corners (TL, TR, BR, BL).
+  // Reject crossed or nearly collinear edges before computing the homography.
+  function documentTransform(points) {
+    for (var i = 0; i < 4; i++) {
+      var p = points[i], q = points[(i+1)%4], r = points[(i+2)%4];
+      if ((q.x-p.x)*(r.y-p.y) - (q.y-p.y)*(r.x-p.x) < 0.002) return null;
+    }
+    var a = points[0], b = points[1], c = points[2], d = points[3];
+    var dx = a.x-b.x+c.x-d.x, dy = a.y-b.y+c.y-d.y;
+    var det = (b.x-c.x)*(d.y-c.y) - (d.x-c.x)*(b.y-c.y);
+    var g = (dx*(d.y-c.y)-dy*(d.x-c.x))/det;
+    var h = (dy*(b.x-c.x)-dx*(b.y-c.y))/det;
+    return { ax:b.x*(1+g)-a.x, bx:d.x*(1+h)-a.x, cx:a.x,
+             ay:b.y*(1+g)-a.y, by:d.y*(1+h)-a.y, cy:a.y, g:g, h:h };
+  }
+
+  function straightenDocument(source, points) {
+    var t = documentTransform(points), sw = source.width, sh = source.height;
+    function edge(p, q) { return Math.hypot((p.x-q.x)*sw, (p.y-q.y)*sh); }
+    var w = Math.round(Math.max(edge(points[0],points[1]),edge(points[3],points[2])));
+    var h = Math.round(Math.max(edge(points[0],points[3]),edge(points[1],points[2])));
+    if (!t || Math.min(w,h) < 8 || Math.min(sw,sh) < 2) throw Error('कोने थोड़ा और दूर रखें।');
+    var out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    var ctx = out.getContext('2d'), image = ctx.createImageData(w,h);
+    var src = source.getContext('2d').getImageData(0,0,sw,sh).data, dst = image.data;
+    // Inverse mapping with bilinear sampling keeps small printed text legible.
+    for (var y = 0, k = 0; y < h; y++) {
+      var v = y/(h-1);
+      for (var x = 0; x < w; x++) {
+        var u = x/(w-1), z = 1+t.g*u+t.h*v;
+        var sx = Math.min(sw-1, Math.max(0,(sw-1)*(t.ax*u+t.bx*v+t.cx)/z));
+        var sy = Math.min(sh-1, Math.max(0,(sh-1)*(t.ay*u+t.by*v+t.cy)/z));
+        var ix = Math.min(sw-2, Math.floor(sx)), iy = Math.min(sh-2, Math.floor(sy));
+        var fx = sx-ix, fy = sy-iy, top = 4*(iy*sw+ix), bottom = top+4*sw;
+        for (var ch = 0; ch < 3; ch++,top++,bottom++) {
+          dst[k++] = (1-fy)*((1-fx)*src[top]+fx*src[top+4]) + fy*((1-fx)*src[bottom]+fx*src[bottom+4]);
+        }
+        dst[k++] = 255;
+      }
+    }
+    ctx.putImageData(image,0,0);
+    return out;
+  }
+
+  // View and edit only the selected shared document, never the passport photo.
+  async function viewSharedDocument(item, startCrop) {
+    if (!item || document.getElementById('__cgDocumentView')) return;
+    var isPdf = isSharedPdf(item), crop = canCropDocument(item);
+    var dialog = document.createElement('dialog');
+    dialog.id = '__cgDocumentView';
+    dialog.setAttribute('aria-label', 'Document preview: ' + item.name);
+    dialog.style.cssText = 'position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:12px;box-sizing:border-box;border:0;z-index:2147483647;display:flex;flex-direction:column;gap:10px;background:#0b1427;color:white;font:14px system-ui;';
+    dialog.innerHTML = '<style>#__cgDocumentView button{color:white;background:#334155;border:0;border-radius:9px;padding:10px 13px;font:600 14px system-ui;cursor:pointer}#__cgDocumentView button:disabled{opacity:.45}#__cgDocumentView [hidden]{display:none!important}#__cgDocumentView button.primary{background:#047857}#__cgDocumentView button.corner{position:absolute;padding:0;width:44px;height:44px;transform:translate(-50%,-50%);background:radial-gradient(circle,#0ea5e9 0 8px,white 9px 11px,#0284c855 12px 20px,transparent 21px);touch-action:none;cursor:move}</style>' +
+      '<div style="display:flex;align-items:center;gap:8px"><strong style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></strong><button type="button" data-op="close">✕ बंद करें</button></div>' +
+      '<div role="status" style="text-align:center;color:#bae6fd">खोल रहे हैं…</div>' +
+      '<div data-stage style="flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex"><div data-frame style="position:relative;flex:none;margin:auto"></div></div>' +
+      '<div data-tools style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap"></div>';
+    var frame = dialog.querySelector('[data-frame]'), stage = dialog.querySelector('[data-stage]');
+    var tools = dialog.querySelector('[data-tools]'), info = dialog.querySelector('[role=status]');
+    var source, result, task, pdf, pageNo = 1, zoom = 1, mode = 'view', points, busy = false;
+    dialog.querySelector('strong').textContent = item.name;
+    function close() {
+      window.removeEventListener('resize', fit);
+      dialog.remove();
+      if (task) task.destroy().catch(function () {});
+    }
+    dialog.querySelector('[data-op=close]').onclick = close;
+    dialog.oncancel = function (e) { e.preventDefault(); close(); };
+    document.body.appendChild(dialog);
+    if (dialog.showModal) dialog.showModal(); else dialog.open = true;
+    function button(action, text, fn, disabled, primary) {
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.dataset.op = action; btn.textContent = text; btn.disabled = !!disabled;
+      if (primary) btn.className = 'primary';
+      btn.onclick = async function () {
+        if (busy) return;
+        busy = true;
+        try { await fn(); } catch (e) { info.textContent = e.message || 'दोबारा कोशिश करें।'; }
+        finally { busy = false; }
+      };
+      tools.appendChild(btn);
+    }
+    function fit() {
+      var cv = frame.querySelector('canvas');
+      if (!cv) return;
+      var scale = Math.min((stage.clientWidth-52)/cv.width,(stage.clientHeight-52)/cv.height)*zoom;
+      frame.style.width = Math.max(1,cv.width*scale)+'px';
+      frame.style.height = Math.max(1,cv.height*scale)+'px';
+    }
+    window.addEventListener('resize', fit);
+    function reset() { points = [{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}]; }
+    function corners() {
+      var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns,'svg');
+      svg.setAttribute('viewBox','0 0 1 1'); svg.setAttribute('preserveAspectRatio','none');
+      svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      var mask = document.createElementNS(ns,'path');
+      mask.setAttribute('fill-rule','evenodd'); mask.setAttribute('fill','#02061799');
+      mask.setAttribute('stroke','#38bdf8'); mask.setAttribute('stroke-width','2'); mask.setAttribute('vector-effect','non-scaling-stroke');
+      svg.appendChild(mask); frame.appendChild(svg);
+      function paint() {
+        mask.setAttribute('d','M0 0H1V1H0Z M'+points.map(function (p) { return p.x+' '+p.y; }).join('L')+'Z');
+        handles.forEach(function (btn,i) { btn.style.left = points[i].x*100+'%'; btn.style.top = points[i].y*100+'%'; });
+      }
+      var handles = points.map(function (_,i) {
+        var btn = document.createElement('button'); btn.className = 'corner'; btn.type = 'button';
+        btn.setAttribute('aria-label',['ऊपर बाएँ','ऊपर दाएँ','नीचे दाएँ','नीचे बाएँ'][i]);
+        function move(x,y) {
+          var next = points.slice();
+          next[i] = {x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y))};
+          if (documentTransform(next)) { points = next; paint(); }
+        }
+        btn.onpointerdown = function (e) { e.preventDefault(); btn.setPointerCapture(e.pointerId); };
+        btn.onpointermove = function (e) {
+          if (!btn.hasPointerCapture(e.pointerId)) return;
+          var rect = frame.getBoundingClientRect();
+          move((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height);
+        };
+        btn.onkeydown = function (e) {
+          if (!/^Arrow/.test(e.key)) return;
+          e.preventDefault();
+          move(points[i].x + (e.key==='ArrowLeft' ? -0.01 : e.key==='ArrowRight' ? 0.01 : 0),
+               points[i].y + (e.key==='ArrowUp' ? -0.01 : e.key==='ArrowDown' ? 0.01 : 0));
+        };
+        frame.appendChild(btn); return btn;
+      });
+      paint();
+    }
+    async function showPage(n) {
+      var page = await pdf.getPage(n);
+      try { source = (await pdfDefaultHooks.render(page,2000)).canvas; }
+      finally { page.cleanup(); }
+      pageNo = n; show('view');
+    }
+    async function apply() {
+      if (scanJobs.some(function (job) { return job.item === item; })) throw Error('पहले इस फाइल का scan पूरा होने दें।');
+      var blob = await canvasToBlob(result,0.93);
+      if (!blob) throw Error('Crop नहीं हुआ।');
+      var file = await vaultCompressImage(new File([blob],vaultStem(item.name)+'.jpg',{type:'image/jpeg'}));
+      var idx = sharedItems.indexOf(item);
+      if (!dialog.isConnected) return;
+      if (idx < 0) throw Error('यह फाइल अब Shared Documents में नहीं है।');
+      sharedItems[idx] = {name:file.name,mime:file.mime,data:file.data.split(',')[1],size:file.size};
+      sharedMenuIdx = idx; pendingSharedDelete = -1;
+      renderSharedBox(); close();
+      setStatus('✓ Crop हो गया। अब प्रकार चुनें।');
+      if (sharedReady) persistShared().catch(function () { setStatus('Crop केवल इस session में है।'); });
+    }
+    function show(next) {
+      if (!dialog.isConnected) return;
+      mode = next; zoom = 1;
+      var cv = mode === 'review' ? result : source;
+      cv.style.cssText = 'display:block;width:100%;height:100%';
+      frame.replaceChildren(cv); tools.replaceChildren();
+      if (mode === 'edit') {
+        info.textContent = 'चारों नीले कोने दस्तावेज़ के कोनों तक खींचें।';
+        corners();
+        button('back','वापस',function () { show('view'); });
+        button('reset','Reset',function () { reset(); show('edit'); });
+        button('rotate','↻ 90°',function () { source = rotateCanvas90(source); reset(); show('edit'); });
+        button('review','सीधा करके देखें',function () { result = straightenDocument(source,points); show('review'); },false,true);
+      } else {
+        info.textContent = pdf ? 'पेज '+pageNo+' / '+pdf.numPages : mode === 'review' ? 'Preview · सिर्फ़ Shared Documents वाली कॉपी बदलेगी।' : photoKB(item.size);
+        if (pdf) {
+          button('prev','‹ पिछला',function () { return showPage(pageNo-1); },pageNo===1);
+          button('next','अगला ›',function () { return showPage(pageNo+1); },pageNo===pdf.numPages);
+        }
+        button('minus','−',function () { zoom = Math.max(1,zoom/1.5); fit(); });
+        button('plus','＋',function () { zoom = Math.min(6,zoom*1.5); fit(); });
+        if (mode === 'review') {
+          button('edit','कोने सुधारें',function () { show('edit'); });
+          button('apply','✓ Crop लागू करें',apply,false,true);
+        } else if (crop) button('crop','✂ Crop',function () { reset(); show('edit'); },false,true);
+      }
+      fit(); stage.scrollTo(0,0);
+    }
+    try {
+      if (isPdf) {
+        var data = await blobToU8(dataUrlToBlob(sharedDataUrl(item)));
+        if (!dialog.isConnected) return;
+        task = ensurePdfLib().getDocument({data:data,isEvalSupported:false,disableFontFace:true,verbosity:0});
+        pdf = await task.promise; await showPage(1);
+      } else {
+        source = await loadWorkCanvas(sharedDataUrl(item)); reset(); show(startCrop ? 'edit' : 'view');
+      }
+    } catch (_) { info.textContent = 'फाइल खुल नहीं सकी। सही image या बिना password की PDF चुनें।'; }
+  }
+
   function renderSharedBox() {
     if (!panelEl) panelEl = document.getElementById('__cgRegScanPanel') || panelEl;
     var box = panelEl && panelEl.querySelector && panelEl.querySelector('#__cgRSShareBox');
@@ -2332,12 +2531,14 @@
         '<div style="font-size:9.5px;color:#64748b;">' + esc(photoKB(it.size)) + (tags.length ? ' · ' + esc(tags.join(' · ')) : '') + '</div></div></div>' +
         '<div style="display:flex;gap:4px;margin-top:3px;flex-wrap:wrap;">' +
         '<button type="button" data-act="addto" data-i="' + i + '" style="' + bs + 'background:' + (sharedMenuIdx === i ? '#4c1d95' : '#7c3aed') + ';">📁 प्रकार चुनें</button>' +
+        '<button type="button" data-act="view" data-i="' + i + '" style="' + bs + 'background:#0f766e;">👁 देखें</button>' +
         '<button type="button" data-act="use" data-i="' + i + '" style="' + bs + 'background:#0ea5e9;flex:1 1 auto;">⤵ Form me lagao</button>' +
         (isImg ? '<button type="button" data-act="photo" data-i="' + i + '" style="' + bs + 'background:#7c3aed;">📸 Photo me</button>' : '') +
         '<button type="button" data-act="del" data-i="' + i + '" style="' + bs + 'background:' + (pendingSharedDelete === i ? '#b91c1c' : '#dc2626') + ';">' + (pendingSharedDelete === i ? 'Pakka?' : '🗑️') + '</button>' +
         '</div>' +
         (sharedMenuIdx === i
           ? '<div style="margin-top:5px;padding:6px;border:1px solid #c4b5fd;border-radius:8px;background:#f5f3ff;">' +
+            (canCropDocument(it) ? '<button type="button" data-act="cropdoc" data-i="' + i + '" style="' + bs + 'background:#0f766e;width:100%;padding:9px;">✂ Document Crop · चार कोने</button>' : '') +
             (isImg || isSharedPdf(it)
               ? '<div style="font-size:10px;font-weight:800;color:#0f766e;margin:7px 0 4px;">🪪 Form data भरें · on-device</div>' +
                 '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;">' +
@@ -2493,7 +2694,9 @@
     ev.preventDefault(); ev.stopPropagation();
     var act = b.getAttribute('data-act'), i = parseInt(b.getAttribute('data-i'), 10);
     if (['addtype', 'del', 'clearall'].indexOf(act) >= 0 && waitForScans()) return;
-    if (act === 'addto') {
+    if (act === 'view' || act === 'cropdoc') {
+      viewSharedDocument(sharedItems[i], act === 'cropdoc');
+    } else if (act === 'addto') {
       sharedMenuIdx = (sharedMenuIdx === i) ? -1 : i;
       renderSharedBox();
     } else if (act === 'addtype') {
@@ -3199,6 +3402,7 @@
   };
 
   return {
+    documentTransform: documentTransform,
     buildImagePdf: buildImagePdf,
     compressPdfBytes: compressPdfBytes,
     ensurePdfLib: ensurePdfLib,
