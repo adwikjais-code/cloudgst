@@ -231,6 +231,58 @@
       return true;
     }
 
+    // Part A scanner shortcut. The legal-name caption itself mentions PAN, so
+    // match each input's own label/attributes, never text from an entire row.
+    var scannerWrites = new WeakMap();
+    function scannerField(el) {
+      var labels = Array.from(el.labels || []).map(function (label) { return label.textContent; });
+      var ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/);
+      ids.forEach(function (id) {
+        var label = id && document.getElementById(id);
+        if (label) labels.push(label.textContent);
+      });
+      if (!labels.length) {
+        var parent = el.parentElement;
+        for (var n = 0; parent && n < 3; n++, parent = parent.parentElement) {
+          if (parent.querySelectorAll('input:not([type=hidden]),select,textarea').length !== 1) break;
+          var local = parent.querySelector('label, .control-label, mat-label');
+          if (local) { labels.push(local.textContent); break; }
+        }
+      }
+      var caption = labels.concat([el.placeholder, el.getAttribute('aria-label'), el.title]).join(' ');
+      var attrs = [el.id,el.name,el.getAttribute('formcontrolname'),el.getAttribute('ng-model'),el.getAttribute('data-ng-model')].join(' ');
+      var hint = (caption + ' ' + attrs).replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_\-.]+/g,' ').toLowerCase();
+      if (/otp|captcha|password|verify|confirmation|alternate|father|trade\s*name|firm\s*name/.test(hint)) return null;
+      if (/legal\s*name|\blgl?\s*nm\b|legal\s*nm|name\s*(?:of\s*(?:the\s*)?business|as\s*(?:mentioned\s*)?(?:in|on|per)\s*pan)/.test(hint)) return 'legalName';
+      if (/permanent\s*account|\bpan(?:\s*(?:number|no|num))?\b/.test(hint)) return 'panNo';
+      if (/\bmobile(?:\s*(?:number|no|num))?\b|\bmob\s*(?:num|no|ile|number)?\b/.test(hint)) return 'mobile';
+      return null;
+    }
+
+    window.__cgFillRegistrationIdentity = function (values) {
+      var candidates = {legalName:[], panNo:[], mobile:[]};
+      document.querySelectorAll('input').forEach(function (el) {
+        if (!/^(text|tel|number)$/.test(el.type) || el.closest('#__cgRegScanPanel, [hidden], [aria-hidden="true"]') ||
+            !el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') return;
+        var key = scannerField(el);
+        if (key) candidates[key].push(el);
+      });
+      var filled = 0, skipped = [];
+      var titles = {legalName:'Legal Name', panNo:'PAN', mobile:'Mobile'};
+      Object.keys(candidates).forEach(function (key) {
+        var matches = candidates[key], el = matches[0], value = values[key];
+        if (!value || matches.length !== 1 || !el.isConnected) { skipped.push(titles[key]); return; }
+        if (el.value.trim() === value) { filled++; return; }
+        // Never replace a manual correction or truncate a name to fit.
+        if (el.disabled || el.readOnly || (el.value.trim() && scannerWrites.get(el) !== el.value) ||
+            (el.maxLength >= 0 && value.length > el.maxLength)) { skipped.push(titles[key]); return; }
+        setText(el, value);
+        if (el.value.trim() === value) { scannerWrites.set(el, el.value); filled++; }
+        else skipped.push(titles[key]);
+      });
+      return {filled:filled, skipped:skipped};
+    };
+
     function findControl(matchers) {
       var cands = document.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"]), select, textarea');
       var best = null, bestScore = 0;
