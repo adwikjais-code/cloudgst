@@ -46,6 +46,21 @@ const path = require('node:path');
     assert.equal(await page.inputValue('#phone'),'8888888888');
     for (const id of ['otp','tradeName','captcha']) assert.equal(await page.inputValue('#'+id),'');
     assert.equal(await page.evaluate(()=>window.submits),0);
+    // A different PAN must block the entire identity fill, even on a previously autofilled form.
+    await page.fill('#identifier','ZZZZZ9999Z');
+    await page.fill('#phone',''); await page.fill('#legal',''); await tap();
+    assert.equal(await page.inputValue('#identifier'),'ZZZZZ9999Z');
+    assert.equal(await page.inputValue('#legal'),''); assert.equal(await page.inputValue('#phone'),'');
+    assert.match(await page.textContent('#__cgRSStatus'),/PAN अलग/);
+    await page.fill('#identifier','ABCDE1234F');
+    await page.evaluate(()=>document.querySelector('#role').parentElement.outerHTML =
+      '<label><input type=radio name=role value=taxpayer>Taxpayer</label><label><input type=radio name=role value=other checked>Other</label>');
+    await tap();
+    assert.equal(await page.inputValue('input[name=role]:checked'),'other');
+    assert.equal(await page.inputValue('#phone'),'9876543210');
+    await page.evaluate(()=>document.querySelector('input[name=role]:checked').checked=false);
+    await tap(); assert.equal(await page.inputValue('input[name=role]:checked'),'taxpayer');
+    console.log('Different PAN blocked; manual radio selection and empty role default passed.');
     console.log('One click: 1/2/3 PAN name parts, PAN, mobile, defaults, manual corrections and no submission passed.');
   } finally { await browser.close(); }
 })();

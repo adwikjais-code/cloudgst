@@ -50,10 +50,10 @@
   })();
   </script>
 
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.4.1" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.4.1" />
-  <link rel="stylesheet" href="css/liquid-glass.css?v=6.4.1" />
-  <script src="vendor/pdf.min.js?v=6.4.1"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.4.2" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.4.2" />
+  <link rel="stylesheet" href="css/liquid-glass.css?v=6.4.2" />
+  <script src="vendor/pdf.min.js?v=6.4.2"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -153,13 +153,13 @@
           <span>🌐 GST Portal</span>
         </button>
         <button id="navPageNewRegBtn" type="button" data-app-page="newreg" class="app-page-tab-btn inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 text-slate-600 hover:text-slate-900 hover:bg-white/70 transition">
-          <span>🆕 New GST Reg</span>
+          <span>🆕 New GST Reg<span id="regBasketCount"></span></span>
         </button>
       </div>
     </div>
   </nav>
 
-  <!-- NEW GST REGISTRATION — workbench (v6.4.1): WhatsApp Import + Part A/B + Autofill bar -->
+  <!-- NEW GST REGISTRATION — workbench (v6.4.2): WhatsApp Import + Part A/B + Autofill bar -->
   <section id="pageNewRegMain" aria-label="New GST Registration" class="hidden max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28">
     <style>
       .reg-field label { display:block; font-size:11px; font-weight:800; color:#475569; margin-bottom:3px; letter-spacing:.02em; }
@@ -177,6 +177,7 @@
         <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">🆕 New GST Registration</h1>
         <p class="text-[11px] text-slate-500 font-semibold mt-0.5">WhatsApp se data lo → Smart Extract → check karein → portal me 1-click autofill</p>
       </div>
+      <button id="regBasketOpen" type="button" hidden class="px-4 py-3 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-sm font-bold">📥 Document Basket</button>
       <button id="regPickDocuments" type="button" hidden class="px-4 py-3 rounded-2xl bg-violet-600 text-white text-sm font-bold">📂 Photos / PDF एक साथ चुनें</button>
       <button type="button" onclick="window.openNewRegistration && window.openNewRegistration()" class="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[.98] text-white text-sm font-extrabold shadow-md transition">
         <span>🌐</span><span>GST Portal kholein</span>
@@ -401,11 +402,6 @@
           <span class="font-bold text-slate-800 text-sm">Client Directory</span>
           <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200"><span id="visibleClientCount">0</span> visible</span>
         </div>
-        <div class="flex items-center gap-2">
-          <button id="openWaQueueTrackerBtn" type="button" title="1-click personalized WhatsApp Queue Mode (Send & Next ->) — 100% Free" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs transition">
-            <span>📣 WA Queue</span>
-          </button>
-        </div>
       </div>
 
       <div class="overflow-x-auto">
@@ -441,10 +437,6 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
-          <button id="openWaQueueFeeBtn" type="button" title="Fee Due Clients ko fast Send & Next WhatsApp reminders bhejein" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition">
-            <span>📣 Fee WA Queue</span>
-          </button>
-
           <!-- Dynamic UPI QR Settings Dropdown (100% Offline QR, 0% Commission) -->
           <div id="upiSettingsWrap" class="relative">
             <button id="toggleUpiSettingsBtn" type="button" aria-expanded="false" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition">
@@ -3372,31 +3364,51 @@ function ensurePortalColumns(sheet, cols) {
   return cols;
 }
 
-function findClientRow(clientName, category) {
+// Return a sheet row only for an unambiguous identity. Never fall back to
+// the name of a different taxpayer when the request supplies a GSTIN.
+function clientRow_(names, gstins, identity, firstRow) {
+  var gst = String(identity.gstin || '').trim().toUpperCase();
+  var name = cleanClientName(identity.client);
+  var row = 0;
+  for (var i = 0; i &lt; names.length; i++) {
+    var candidate = String((gstins[i] || [])[0] || '').trim().toUpperCase();
+    if (gst ? candidate !== gst : (!name || cleanClientName(names[i][0]) !== name)) continue;
+    if (row) throw new Error('Multiple client rows match. Check GSTIN and category before saving.');
+    row = firstRow + i;
+  }
+  return row;
+}
+
+function findClientRow(clientName, category, gstin) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var want = cleanClientName(clientName);
-  if (!want) return null;
   var tabs = category ? [category] : ['PAID CLINTS', 'Apne'];
+  var found = null;
   for (var t = 0; t &lt; tabs.length; t++) {
     var sheet = ss.getSheetByName(tabs[t]);
     if (!sheet || sheet.getLastRow() &lt; 2) continue;
-    var cols = getTabCols(sheet);
-    var names = sheet.getRange(1, cols.client, sheet.getLastRow(), 1).getValues();
-    for (var i = 1; i &lt; names.length; i++) {
-      if (cleanClientName(names[i][0]) === want) return { sheet: sheet, row: i + 1, cols: cols };
-    }
+    var cols = getTabCols(sheet), count = sheet.getLastRow() - 1;
+    var names = sheet.getRange(2, cols.client, count, 1).getValues();
+    var ids = cols.gstin &gt; 0 ? sheet.getRange(2, cols.gstin, count, 1).getValues() : [];
+    var row = clientRow_(names, ids, {client:clientName, gstin:gstin}, 2);
+    if (!row) continue;
+    if (found) throw new Error('Client category required');
+    found = {sheet:sheet, row:row, cols:cols, sameName:names.filter(function(n) {
+      return cleanClientName(n[0]) === cleanClientName(clientName);
+    }).length &gt; 1};
   }
-  return null;
+  if (gstin &amp;&amp; !found) throw new Error('GSTIN not found in client sheet');
+  return found;
 }
 
 // Folder: pehle FOLDER ID column se, ID na ho to naam se dhoondh kar ID sheet me likh deta hai
-function getClientFolder(clientName, category, createIfMissing) {
-  var loc = findClientRow(clientName, category);
+function getClientFolder(clientName, category, createIfMissing, gstin) {
+  var loc = findClientRow(clientName, category, gstin);
   var folder = null;
   if (loc &amp;&amp; loc.cols.folderId &gt; 0) {
     var id = String(loc.sheet.getRange(loc.row, loc.cols.folderId).getValue() || '').trim();
     if (id) { try { var fx = DriveApp.getFolderById(id); if (!fx.isTrashed()) folder = fx; } catch (e) {} }
   }
+  if (!folder &amp;&amp; loc &amp;&amp; loc.sameName) clientName = clientName + ' - ' + gstin;
   if (!folder) folder = findClientFolder(clientName);
   if (!folder &amp;&amp; createIfMissing) {
     folder = DriveApp.getFolderById(CLIENTS_FOLDER_ID).createFolder(String(clientName).replace(/\*/g, '').trim());
@@ -4322,13 +4334,13 @@ function readGstr1Json(data) {
   return { status: 'ok', id: f.getId(), name: f.getName(), text: f.getBlob().getDataAsString() };
 }
 
-function findClientMasterEtsyFile(clientName, category) {
-  var loc = findClientRow(clientName, category);
+function findClientMasterEtsyFile(clientName, category, gstin) {
+  var loc = findClientRow(clientName, category, gstin);
   if (loc &amp;&amp; loc.cols.statementId &gt; 0) {
     var sid = String(loc.sheet.getRange(loc.row, loc.cols.statementId).getValue() || '').trim();
     if (sid) { try { var sf = DriveApp.getFileById(sid); if (!sf.isTrashed()) return sf; } catch (e) {} }
   }
-  var folder = getClientFolder(clientName, category, false);
+  var folder = getClientFolder(clientName, category, false, gstin);
   if (!folder) return null;
   var found = null;
   var sIt = folder.getFilesByName(clientName + ' Master Etsy Statement');
@@ -4365,7 +4377,7 @@ function getEtsyMasterUrl(data) {
   try {
     var clientClean = String(data.client || '').replace(/\*/g, '').trim();
     if (!clientClean) return { status: 'error', message: 'Client ka naam missing hai.' };
-    var file = findClientMasterEtsyFile(clientClean, data.category);
+    var file = findClientMasterEtsyFile(clientClean, data.category, data.gstin);
     if (!file) return { status: 'error', message: clientClean + ' ki Master Etsy Statement Drive me nahi mili.' };
     var url = file.getUrl();
     var tabFound = false;
@@ -4390,7 +4402,7 @@ function uploadClientDocument(data) {
     var clientClean = String(data.client || '').replace(/\*/g, '').trim();
     if (!clientClean || !data.data) return { status: 'error', message: 'Client ya file data missing hai.' };
 
-    var folder = getClientFolder(clientClean, data.category, true);
+    var folder = getClientFolder(clientClean, data.category, true, data.gstin);
 
     var dIt = folder.getFoldersByName('Documents');
     var docs = dIt.hasNext() ? dIt.next() : folder.createFolder('Documents');
@@ -4421,7 +4433,7 @@ function processEtsyStatement(data) {
     if (!clientClean || !data.months || !data.months.length) {
       return { status: 'error', message: 'Client ya statement data missing hai.' };
     }
-    var file = findClientMasterEtsyFile(clientClean, data.category);
+    var file = findClientMasterEtsyFile(clientClean, data.category, data.gstin);
     if (!file) return { status: 'error', message: clientClean + ' ki Master Etsy Statement Drive me nahi mili.' };
 
     var clientSS = SpreadsheetApp.open(file);
@@ -4440,16 +4452,12 @@ function processEtsyStatement(data) {
         if (mainSheet) {
           var mainCols = getTabCols(mainSheet); ensureRovColumn(mainSheet, mainCols);
           if (mainCols.rov &gt; 0) {
-            var lastR = Math.min(Math.max(mainSheet.getLastRow(), 2), 500);
-            var names = mainSheet.getRange(1, mainCols.client, lastR, 1).getValues();
-            for (var i = 1; i &lt; names.length; i++) {
-              if (cleanClientName(names[i][0]) === clientClean.toUpperCase()) {
-                var rovCell = mainSheet.getRange(i + 1, mainCols.rov);
-                var newRovVal = Number(data.rov) || 0;
-                if (!rovCell.getFormula() || Math.abs((Number(rovCell.getValue()) || 0) - newRovVal) &gt; 0.005) {
-                  rovCell.setValue(newRovVal);
-                }
-                break;
+            var clientRow = findClientRow(clientClean, data.category, data.gstin);
+            if (clientRow &amp;&amp; clientRow.sheet.getName() === mainSheet.getName()) {
+              var rovCell = mainSheet.getRange(clientRow.row, mainCols.rov);
+              var newRovVal = Number(data.rov) || 0;
+              if (!rovCell.getFormula() || Math.abs((Number(rovCell.getValue()) || 0) - newRovVal) &gt; 0.005) {
+                rovCell.setValue(newRovVal);
               }
             }
           }
@@ -5325,7 +5333,7 @@ function doGet(e) {
           var nKey = tabName.toUpperCase() + ':' + cleanUpper;
           var hOut = {};
           var fromG = (gKey &amp;&amp; portalHistMaps.byGstin[gKey]) ? portalHistMaps.byGstin[gKey] : null;
-          var fromN = portalHistMaps.byName[nKey] || null;
+          var fromN = !gKey &amp;&amp; portalHistMaps.byName[nKey] || null;
           if (fromN) { Object.keys(fromN).forEach(function(pk) { hOut[pk] = fromN[pk]; }); }
           if (fromG) { Object.keys(fromG).forEach(function(pk) { hOut[pk] = fromG[pk]; }); }
           return Object.keys(hOut).length ? hOut : null;
@@ -5394,7 +5402,7 @@ function upsertPortalHistory_(ss, rec) {
         var rGst = String(vals[i][2] || '').trim().toUpperCase();
         var rPer = normPortalPeriod_(vals[i][3]);
         if (rPer !== perKey) continue;
-        if ((wantGst &amp;&amp; rGst &amp;&amp; rGst === wantGst) || (wantClean &amp;&amp; rClean &amp;&amp; rClean === wantClean &amp;&amp; (!wantCat || !rCat || rCat === wantCat))) {
+        if ((wantGst &amp;&amp; rGst === wantGst) || (!wantGst &amp;&amp; !rGst &amp;&amp; wantClean &amp;&amp; rClean &amp;&amp; rClean === wantClean &amp;&amp; (!wantCat || !rCat || rCat === wantCat))) {
           matchRow = i + 2;
           break;
         }
@@ -5447,7 +5455,7 @@ function updatePortalHistoryDoc_(ss, category, client, gstin, period, docCollect
       var rGst = String(vals[i][2] || '').trim().toUpperCase();
       var rPer = normPortalPeriod_(vals[i][3]);
       if (rPer !== perKey) continue;
-      if ((wantGst &amp;&amp; rGst &amp;&amp; rGst === wantGst) || (wantClean &amp;&amp; rClean &amp;&amp; rClean === wantClean &amp;&amp; (!wantCat || !rCat || rCat === wantCat))) {
+      if ((wantGst &amp;&amp; rGst === wantGst) || (!wantGst &amp;&amp; !rGst &amp;&amp; wantClean &amp;&amp; rClean &amp;&amp; rClean === wantClean &amp;&amp; (!wantCat || !rCat || rCat === wantCat))) {
         var cCell = sh.getRange(i + 2, 19);
         cCell.insertCheckboxes();
         cCell.setValue(Boolean(docCollected));
@@ -5511,7 +5519,7 @@ function readPortalHistoryMap_(ss) {
         if (!byGstin[gst]) byGstin[gst] = {};
         byGstin[gst][perKey] = obj;
       }
-      if (cleanUpper) {
+      if (!gst &amp;&amp; cleanUpper) {
         var nk = (cat || 'PAID CLINTS') + ':' + cleanUpper;
         if (!byName[nk]) byName[nk] = {};
         byName[nk][perKey] = obj;
@@ -5753,14 +5761,8 @@ function handleSyncAction(ss, data) {
           if (uLastR &gt;= 2) {
             var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
             var uGstins = uCols.gstin &gt; 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
-            for (var ur = 1; ur &lt; uNames.length; ur++) {
-              var rName = cleanClientName(uNames[ur][0]);
-              var rGstin = uGstins.length &gt; ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
-              if ((wantClient &amp;&amp; rName === wantClient) || (wantGstin.length === 15 &amp;&amp; rGstin === wantGstin)) {
-                uRow = ur + 1;
-                break;
-              }
-            }
+            uRow = clientRow_(uNames.slice(1), uGstins.slice(1), data, 2);
+            if (!uRow) return {status:'error', message:'Notice client not found. Check GSTIN.'};
             if (uRow &gt;= 2) {
               uSheet.getRange(uRow, uCols.noticeStatus).setValue(nextNoticeVal);
               if (data.noticeDate !== undefined) {
@@ -5795,7 +5797,7 @@ function handleSyncAction(ss, data) {
           var hitById = (wantMsgId &amp;&amp; rMsgId === wantMsgId) || (wantLogRow &gt;= 2 &amp;&amp; absRow === wantLogRow);
           var hitByClient = !data.logOnly &amp;&amp; rSt !== 'closed' &amp;&amp; rSt !== 'cleared' &amp;&amp; (
             (wantGstin.length === 15 &amp;&amp; rG === wantGstin) ||
-            (wantClient &amp;&amp; rCl === wantClient)
+            (!wantGstin &amp;&amp; !rG &amp;&amp; wantClient &amp;&amp; rCl === wantClient)
           );
           if (hitById || hitByClient) {
             logSh.getRange(absRow, 10).setValue(logStatusLabel);
@@ -5836,22 +5838,14 @@ function handleSyncAction(ss, data) {
         if (lastR &lt; 2) return;
         var nameVals = sh.getRange(2, tabCols.client, lastR - 1, 1).getDisplayValues();
         var gstVals = tabCols.gstin &gt; 0 ? sh.getRange(2, tabCols.gstin, lastR - 1, 1).getDisplayValues() : [];
-        var byName = {};
-        var byGstin = {};
+        var curPwVals = sh.getRange(2, pwCol, lastR - 1, 1).getValues();
+        var changedAny = false;
         for (var i = 0; i &lt; items.length; i++) {
           var it = items[i];
           if (it.category &amp;&amp; it.category !== tabName) continue;
-          var cn = cleanClientName(it.client);
-          var cg = String(it.gstin || '').trim().toUpperCase();
-          if (cn) byName[cn] = String(it.password || '');
-          if (cg) byGstin[cg] = String(it.password || '');
-        }
-        var curPwVals = sh.getRange(2, pwCol, lastR - 1, 1).getValues();
-        var changedAny = false;
-        for (var r = 0; r &lt; nameVals.length; r++) {
-          var rn = cleanClientName(nameVals[r][0]);
-          var rg = (gstVals[r] &amp;&amp; gstVals[r][0]) ? String(gstVals[r][0]).trim().toUpperCase() : '';
-          var nextPw = (rg &amp;&amp; byGstin.hasOwnProperty(rg)) ? byGstin[rg] : (rn &amp;&amp; byName.hasOwnProperty(rn) ? byName[rn] : null);
+          var r = clientRow_(nameVals, gstVals, it, 2) - 2;
+          if (r &lt; 0) continue;
+          var nextPw = String(it.password || '');
           if (nextPw !== null &amp;&amp; nextPw !== '' &amp;&amp; String(curPwVals[r][0] || '') !== nextPw) {
             curPwVals[r][0] = nextPw;
             changedAny = true;
@@ -5871,7 +5865,7 @@ function handleSyncAction(ss, data) {
     var pLock = LockService.getScriptLock();
     try { pLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
     try {
-      var tabsToCheck = data.category ? [data.category, data.category === 'Apne' ? 'PAID CLINTS' : 'Apne'] : ['PAID CLINTS', 'Apne'];
+      var tabsToCheck = data.category ? [data.category] : ['PAID CLINTS', 'Apne'];
       var targetSheet = null;
       var targetCols = null;
       var targetRow = 0;
@@ -5886,17 +5880,8 @@ function handleSyncAction(ss, data) {
         var lastR = sh.getLastRow();
         var nVals = sh.getRange(2, cMap.client, lastR - 1, 1).getDisplayValues();
         var gVals = cMap.gstin &gt; 0 ? sh.getRange(2, cMap.gstin, lastR - 1, 1).getDisplayValues() : [];
-        for (var r = 0; r &lt; nVals.length; r++) {
-          var rg = (gVals[r] &amp;&amp; gVals[r][0]) ? String(gVals[r][0]).trim().toUpperCase() : '';
-          var rn = cleanClientName(nVals[r][0]);
-          if ((wantGstin &amp;&amp; rg &amp;&amp; rg === wantGstin) || (wantClean &amp;&amp; rn &amp;&amp; rn === wantClean)) {
-            targetSheet = sh;
-            targetCols = cMap;
-            targetRow = r + 2;
-            targetTab = tabsToCheck[t];
-            break;
-          }
-        }
+        var row = clientRow_(nVals, gVals, data, 2);
+        if (row) { targetSheet = sh; targetCols = cMap; targetRow = row; targetTab = tabsToCheck[t]; }
       }
       if (!targetSheet || !targetRow) {
         return { status: 'error', message: 'Client row GST Details Sheet me nahi mili: ' + (data.client || data.gstin || '') };
@@ -5908,17 +5893,20 @@ function handleSyncAction(ss, data) {
       var existingDrive = targetCols.gstr2bDriveLink &gt; 0 ? String(targetSheet.getRange(targetRow, targetCols.gstr2bDriveLink).getDisplayValue() || '').trim() : '';
       if (data.saveDrive &amp;&amp; data.gstr2bJsonBase64) {
         try {
-          var folder = getClientFolder(data.client, targetTab, true);
+          var folder = getClientFolder(data.client, targetTab, true, wantGstin);
           if (folder) {
             var fname = data.gstr2bFileName || ('GSTR2B_' + (wantGstin || wantClean) + '_' + String(data.period || '').replace(/[^A-Za-z0-9_-]/g, '') + '.json');
             var rawB64 = String(data.gstr2bJsonBase64).indexOf(',') &gt;= 0 ? String(data.gstr2bJsonBase64).split(',')[1] : String(data.gstr2bJsonBase64);
-            var blob = Utilities.newBlob(Utilities.base64Decode(rawB64), 'application/json', fname);
+            var blob = Utilities.newBlob(Utilities.base64Decode(rawB64), /\.zip$/i.test(fname) ? 'application/zip' : 'application/json', fname);
             var oldFiles = folder.getFilesByName(fname);
-            while (oldFiles.hasNext()) oldFiles.next().setTrashed(true);
             var createdFile = folder.createFile(blob);
             driveLink = createdFile.getUrl();
+            while (oldFiles.hasNext()) {
+              var previousFile = oldFiles.next();
+              if (previousFile.getId() !== createdFile.getId()) previousFile.setTrashed(true);
+            }
           }
-        } catch (de) { try { console.error('GSTR-2B Drive file save failed for ' + (data.client || wantGstin) + ': ' + de); } catch (_) {} }
+        } catch (de) { return {status:'error', message:'GSTR-2B Drive save failed. Check client folder and retry.'}; }
       } else {
         driveLink = existingDrive;
       }
@@ -5973,7 +5961,7 @@ function handleSyncAction(ss, data) {
     var dLock = LockService.getScriptLock();
     try { dLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
     try {
-      var dTabs = data.category ? [data.category, data.category === 'Apne' ? 'PAID CLINTS' : 'Apne'] : ['PAID CLINTS', 'Apne'];
+      var dTabs = data.category ? [data.category] : ['PAID CLINTS', 'Apne'];
       var dSheet = null, dCols = null, dRow = 0;
       var wClean = cleanClientName(data.client);
       var wGst = String(data.gstin || '').trim().toUpperCase();
@@ -5984,13 +5972,8 @@ function handleSyncAction(ss, data) {
         var lastR = sh.getLastRow();
         var nVals = sh.getRange(2, cMap.client, lastR - 1, 1).getDisplayValues();
         var gVals = cMap.gstin &gt; 0 ? sh.getRange(2, cMap.gstin, lastR - 1, 1).getDisplayValues() : [];
-        for (var r = 0; r &lt; nVals.length; r++) {
-          var rg = (gVals[r] &amp;&amp; gVals[r][0]) ? String(gVals[r][0]).trim().toUpperCase() : '';
-          var rn = cleanClientName(nVals[r][0]);
-          if ((wGst &amp;&amp; rg &amp;&amp; rg === wGst) || (wClean &amp;&amp; rn &amp;&amp; rn === wClean)) {
-            dSheet = sh; dCols = cMap; dRow = r + 2; break;
-          }
-        }
+        var row = clientRow_(nVals, gVals, data, 2);
+        if (row) { dSheet = sh; dCols = cMap; dRow = row; }
       }
       if (!dSheet || !dRow) return { status: 'error', message: 'Client row nahi mili.' };
       ensurePortalColumns(dSheet, dCols);
@@ -6030,30 +6013,20 @@ function handleSyncAction(ss, data) {
     var ssTz = (ss &amp;&amp; ss.getSpreadsheetTimeZone ? ss.getSpreadsheetTimeZone() : '') || (typeof Session !== 'undefined' &amp;&amp; Session.getScriptTimeZone ? Session.getScriptTimeZone() : '') || 'Asia/Kolkata';
     var sheetClientType = data.clientType === 'Regular Client' ? 'Regular' : 'Etsy';
     var isEtsy = (sheetClientType === 'Etsy');
-    var maxCheckRow = Math.min(Math.max(sheet.getLastRow(), 300), 1000);
+    var maxCheckRow = Math.max(sheet.getLastRow(), 2);
     var names = sheet.getRange(1, cols.client, maxCheckRow, 1).getValues();
 
     var parentFolder = null;
     try { parentFolder = DriveApp.getFolderById(CLIENTS_FOLDER_ID); } catch(err) {}
 
+    var gstRows = cols.gstin &gt; 0 ? sheet.getRange(1, cols.gstin, maxCheckRow, 1).getValues() : [];
+    var existingRow = clientRow_(names.slice(1), gstRows.slice(1), data, 2);
     if (data.action === 'update') {
-      var wantName = String(data.client || '').trim().toUpperCase();
-      var wantClean = cleanClientName(data.client);
-      var matchedRow = 0;
-      for (var i = 1; i &lt; names.length; i++) {
-        var existingName = String(names[i][0] || '').trim().toUpperCase();
-        if (existingName &amp;&amp; existingName === wantName) {
-          matchedRow = i + 1;
-          break;
-        }
-      }
-      if (!matchedRow &amp;&amp; wantClean) {
-        for (var j = 1; j &lt; names.length; j++) {
-          if (cleanClientName(names[j][0]) === wantClean) {
-            matchedRow = j + 1;
-            break;
-          }
-        }
+      var original = data.originalIdentity || data;
+      var matchedRow = clientRow_(names.slice(1), gstRows.slice(1), original, 2);
+      if (existingRow &amp;&amp; matchedRow !== existingRow) return {status:'error', message:'GSTIN belongs to another client.'};
+      if (matchedRow &amp;&amp; !original.gstin &amp;&amp; String((gstRows[matchedRow-1] || [])[0] || '').trim()) {
+        return {status:'error', message:'GSTIN required for this client. Refresh and retry.'};
       }
       if (matchedRow) {
         var rowNum = matchedRow;
@@ -6112,13 +6085,8 @@ function handleSyncAction(ss, data) {
       }
       return { status: 'error', message: 'Client row sheet me nahi mili: ' + data.client };
     } else if (data.action === 'add') {
-      var wantAddClean = cleanClientName(data.client);
-      for (var k = 1; k &lt; names.length; k++) {
-        if (cleanClientName(names[k][0]) === wantAddClean &amp;&amp; wantAddClean) {
-          return { status: 'ok', duplicate: true, row: k + 1 };
-        }
-      }
-
+      if (existingRow) return {status:'ok', duplicate:true, row:existingRow};
+      var sameName = names.slice(1).some(function(n) { return cleanClientName(n[0]) === cleanClientName(data.client); });
       var targetRow = names.length + 1;
       for (var r = 1; r &lt; names.length; r++) {
         var val = String(names[r][0] || '').trim();
@@ -6179,8 +6147,9 @@ function handleSyncAction(ss, data) {
       if (parentFolder) {
         try {
           var clean = data.client.replace(/\*/g, '').trim();
-          var it = parentFolder.getFoldersByName(clean);
-          var f = it.hasNext() ? it.next() : parentFolder.createFolder(clean);
+          var folderName = sameName ? clean + ' - ' + data.gstin : clean;
+          var it = parentFolder.getFoldersByName(folderName);
+          var f = it.hasNext() ? it.next() : parentFolder.createFolder(folderName);
           if (cols.folderId &gt; 0) sheet.getRange(targetRow, cols.folderId).setValue(f.getId());
           if (isEtsy) {
             var cp = DriveApp.getFileById(ETSY_MASTER_TEMPLATE_ID).makeCopy(clean + ' Master Etsy Statement', f);
@@ -6284,7 +6253,7 @@ function formatSheetDateDisplay(rawCell, dispCell, tz) {
 function readMasterEtsyFull(data) {
   try {
     var clientClean = String(data.client || '').replace(/\*/g, '').trim();
-    var file = findClientMasterEtsyFile(clientClean, data.category);
+    var file = findClientMasterEtsyFile(clientClean, data.category, data.gstin);
     if (!file) return { status: 'error', message: clientClean + ' ki Master Etsy Statement Drive me nahi mili.' };
     var ss = SpreadsheetApp.open(file);
     var tz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
@@ -6559,7 +6528,7 @@ function saveMasterEtsyTab(data) {
   try { lock.waitLock(25000); } catch (e) { return { status: 'error', message: 'Script busy' }; }
   try {
     var clientClean = String(data.client || '').replace(/\*/g, '').trim();
-    var file = findClientMasterEtsyFile(clientClean, data.category);
+    var file = findClientMasterEtsyFile(clientClean, data.category, data.gstin);
     if (!file) return { status: 'error', message: 'Master Etsy file nahi mili.' };
     var ss = SpreadsheetApp.open(file);
 
@@ -6582,16 +6551,12 @@ function saveMasterEtsyTab(data) {
       if (mainSheet) {
         var mainCols = getTabCols(mainSheet); ensureRovColumn(mainSheet, mainCols);
         if (mainCols.rov &gt; 0) {
-          var lastR = Math.min(Math.max(mainSheet.getLastRow(), 2), 500);
-          var names = mainSheet.getRange(1, mainCols.client, lastR, 1).getValues();
-          for (var k = 1; k &lt; names.length; k++) {
-            if (cleanClientName(names[k][0]) === clientClean.toUpperCase()) {
-              var rovCell = mainSheet.getRange(k + 1, mainCols.rov);
-              var newRovVal = Number(data.rov) || 0;
-              if (!rovCell.getFormula() || Math.abs((Number(rovCell.getValue()) || 0) - newRovVal) &gt; 0.005) {
-                rovCell.setValue(newRovVal);
-              }
-              break;
+          var clientRow = findClientRow(clientClean, data.category, data.gstin);
+          if (clientRow &amp;&amp; clientRow.sheet.getName() === mainSheet.getName()) {
+            var rovCell = mainSheet.getRange(clientRow.row, mainCols.rov);
+            var newRovVal = Number(data.rov) || 0;
+            if (!rovCell.getFormula() || Math.abs((Number(rovCell.getValue()) || 0) - newRovVal) &gt; 0.005) {
+              rovCell.setValue(newRovVal);
             }
           }
         }
@@ -6636,7 +6601,10 @@ function doPost(e) {
   else if (act === 'saveGstr1Json') { resObj = saveGstr1Json(data); }
   else if (act === 'listGstr1Json') { resObj = listGstr1Json(data); }
   else if (act === 'readGstr1Json') { resObj = readGstr1Json(data); }
-  else { resObj = handleSyncAction(ss, data); }
+  else {
+    try { resObj = handleSyncAction(ss, data); }
+    catch (err) { return jsonOut({status:'error', message:String(err)}); }
+  }
 
   var isReadOnlyPost = (act === 'getEtsyMasterUrl' || act === 'readMasterEtsyFull' || act === 'getAllRov' || act === 'listGstr1Json' || act === 'readGstr1Json' || act === 'scanGstCerts');
   if (resObj &amp;&amp; resObj.status === 'ok' &amp;&amp; !isReadOnlyPost) {
@@ -7145,104 +7113,10 @@ function removeNoticeTrigger() {
         </button>
         <div id="forgotPinBox" class="hidden w-full bg-rose-50 border border-rose-200 rounded-xl p-3 text-left space-y-2 mt-2">
           <p class="text-[11px] text-rose-800 font-bold">⚠️ Password bhool gaye? Is device ko reset karein</p>
-          <p class="text-[10px] text-rose-700">Reset par is device ka saara local data (saved GST passwords, Sheet URL, fingerprint) hamesha ke liye mit jayega. Sheet mein sync hua data wahin rahega: URL dobara connect karne par clients wapas aa jayenge, par GST passwords dobara daalne honge.</p>
+          <p class="text-[10px] text-rose-700">Reset par is device ka saara local data (saved GST passwords, Sheet URL, fingerprint, registration records, PAN/Aadhaar scans aur documents) hamesha ke liye mit jayega. Sheet mein sync hua data wahin rahega: URL dobara connect karne par clients wapas aa jayenge, par GST passwords dobara daalne honge.</p>
           <input id="resetConfirmInput" type="text" placeholder="Confirm ke liye RESET likhein" class="w-full px-2.5 py-1.5 text-xs font-mono font-bold rounded-lg border border-rose-300 bg-white" />
           <button id="wipeDeviceBtn" type="button" class="w-full py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white transition">🗑️ Data mita kar Reset karein</button>
           <p id="resetErrorMsg" class="hidden text-[10px] font-semibold text-rose-600"></p>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ===================== WHATSAPP QUEUE MODE MODAL ("Send & Next ->") ===================== -->
-  <div id="waQueueModalOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
-      <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2">
-        <div>
-          <h3 class="text-sm sm:text-base font-extrabold flex items-center gap-2">
-            <span>📣 WhatsApp Queue Mode</span>
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">100% Free • Send &amp; Next</span>
-          </h3>
-          <p class="text-[11px] text-slate-300 mt-0.5">Personalized messages har client ke liye ready — bas Send &amp; Next dabate jayein!</p>
-        </div>
-        <button id="closeWaQueueModalBtn" type="button" class="text-slate-300 hover:text-white text-lg font-bold px-2 py-0.5 rounded-lg">✕</button>
-      </div>
-
-      <div class="p-4 sm:p-5 overflow-y-auto space-y-3.5 flex-1">
-        <!-- Preset Selector Strip -->
-        <div id="waQueuePresetStrip" class="flex flex-wrap items-center gap-1.5"></div>
-
-        <!-- Optional Sub-Filter for Fee Due -->
-        <div id="waQueueFeeSubWrap" class="flex flex-wrap items-center justify-between gap-2 bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-2 text-xs">
-          <span class="font-bold text-amber-900">💰 Fee Due Filter:</span>
-          <select id="waQueueFeeSubSelect" class="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-800">
-            <option value="ALL_DUE">Sabhi Pending Fee Clients (Highest Due First)</option>
-            <option value="CRITICAL_2M">Sirf Critical Delay (&ge; 2 Months Due)</option>
-          </select>
-        </div>
-
-        <!-- Optional Custom Message Builder -->
-        <div id="waQueueCustomWrap" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-bold text-slate-700">🎯 Audience:</span>
-            <select id="waQueueCustomAudienceSelect" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800">
-              <option value="ALL_ACTIVE">All Active Clients</option>
-              <option value="ETSY">Only Etsy Clients</option>
-              <option value="REGULAR">Only Regular Clients</option>
-              <option value="FEE_DUE">Only Fee Due Clients</option>
-              <option value="PENDING">Only Return Pending Clients</option>
-              <option value="TABLE_FILTERED">Current Filtered Table List</option>
-            </select>
-          </div>
-          <div class="flex flex-wrap items-center gap-1 text-[10px]">
-            <span class="font-semibold text-slate-500 mr-1">Auto-Fill Tags:</span>
-            <button type="button" data-token="{client}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{client}</button>
-            <button type="button" data-token="{firm}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{firm}</button>
-            <button type="button" data-token="{gstin}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{gstin}</button>
-            <button type="button" data-token="{due}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{due}</button>
-            <button type="button" data-token="{ptDate}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{ptDate}</button>
-            <button type="button" data-token="{month}" class="waq-chip-btn px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold hover:bg-indigo-100">{month}</button>
-            <button type="button" data-token="{upi}" class="waq-chip-btn px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold hover:bg-emerald-100">{upi}</button>
-          </div>
-          <textarea id="waQueueCustomTplInput" rows="3" class="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Apna custom message likhein..."></textarea>
-        </div>
-
-        <!-- Progress Strip -->
-        <div class="space-y-1.5">
-          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
-            <span id="waQueueStatsText">0 Clients</span>
-            <button id="waQueueResetSentBtn" type="button" class="text-[11px] font-bold text-slate-500 hover:text-indigo-600 underline">🔄 Reset Today's Sent</button>
-          </div>
-          <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden border border-slate-200">
-            <div id="waQueueProgressBar" class="h-full bg-emerald-500 transition-all duration-300" style="width:0%"></div>
-          </div>
-        </div>
-
-        <!-- Active Client Card -->
-        <div id="waQueueCurrentCard" class="rounded-xl bg-slate-50 border border-slate-200 p-3.5"></div>
-
-        <!-- Editable Message Preview -->
-        <div>
-          <label for="waQueueMessageInput" class="block text-[11px] font-bold text-slate-600 mb-1">💬 Message Preview (Edit bhi kar sakte hain):</label>
-          <textarea id="waQueueMessageInput" rows="5" class="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
-        </div>
-
-        <!-- Primary Action Bar -->
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div class="flex items-center gap-1.5">
-            <button id="waQueuePrevBtn" type="button" class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 disabled:opacity-40 transition">⬅️ Prev</button>
-            <button id="waQueueSkipBtn" type="button" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 disabled:opacity-40 transition">⏭️ Skip</button>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <button id="waQueueBillQrBtn" type="button" class="hidden px-3.5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs transition">📱 Bill + QR PDF</button>
-            <button id="waQueueSendNextBtn" type="button" class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold bg-[#25D366] hover:bg-emerald-500 text-white shadow-sm disabled:opacity-40 transition">💬 Send &amp; Next →</button>
-          </div>
-        </div>
-
-        <!-- Clickable Queue Roster -->
-        <div class="pt-2 border-t border-slate-100 space-y-1.5">
-          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Queue List (Kisi bhi client par click karke jump karein):</div>
-          <div id="waQueueRosterList" class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1"></div>
         </div>
       </div>
     </div>
@@ -7268,17 +7142,18 @@ function removeNoticeTrigger() {
   </div>
 
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/reg-workbench.js?v=6.4.1"></script>
-  <script src="js/jna-pdf.js?v=6.4.1"></script>
-  <script src="js/initial-data.js?v=6.4.1"></script>
-  <script src="js/tracker-and-sync.js?v=6.4.1"></script>
-  <script src="js/etsy-parser.js?v=6.4.1"></script>
-  <script src="js/fee-module.js?v=6.4.1"></script>
-  <script src="js/wa-queue.js?v=6.4.1"></script>
-  <script src="js/json-generator.js?v=6.4.1"></script>
-  <script src="js/master-etsy.js?v=6.4.1"></script>
-  <script src="js/ui-helpers.js?v=6.4.1"></script>
-  <script src="js/gstr2b-parser.js?v=6.4.1"></script>
-  <script src="js/portal-module.js?v=6.4.1"></script>
+  <script src="js/reg-workbench.js?v=6.4.2"></script>
+  <script src="js/jna-pdf.js?v=6.4.2"></script>
+  <script src="js/initial-data.js?v=6.4.2"></script>
+  <script src="js/tracker-and-sync.js?v=6.4.2"></script>
+  <script src="js/reg-basket.js?v=6.4.2"></script>
+  <script src="js/etsy-parser.js?v=6.4.2"></script>
+  <script src="js/fee-module.js?v=6.4.2"></script>
+  <script src="js/json-generator.js?v=6.4.2"></script>
+  <script src="js/master-etsy.js?v=6.4.2"></script>
+  <script src="js/ui-helpers.js?v=6.4.2"></script>
+  <script src="vendor/fflate.js?v=0.8.2"></script>
+  <script src="js/gstr2b-parser.js?v=6.4.2"></script>
+  <script src="js/portal-module.js?v=6.4.2"></script>
 </body>
 </html>

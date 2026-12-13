@@ -263,6 +263,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             hasBiometric: function() { return C.bioStatus !== 'none'; },
             bioStatus: function() { return C.bioStatus; },
             isBioLockEnabled: function() { return !!C.bioEnabled; },
+            resetRegistration: function() { post({ cmd: 'resetRegistration' }); },
             setBioLock: function(en) { C.bioEnabled = !!en; post({ cmd: 'setBioLock', enable: !!en }); },
             saveBase64: function(name, b64) { post({ cmd: 'saveBase64', name: String(name || 'file'), b64: String(b64 || '') }); },
             shareBase64: function(name, b64, text) { post({ cmd: 'shareBase64', name: String(name || 'file'), b64: String(b64 || ''), text: String(text || '') }); },
@@ -615,6 +616,30 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         case "copyText":
             let txt = body["text"] as? String ?? ""
             UIPasteboard.general.string = txt
+
+        case "resetRegistration":
+            guard message.frameInfo.isMainFrame, message.webView === webView else { return }
+            // Registration uses a nonpersistent WKWebsiteDataStore. Remove its
+            // separate native backup and queued share batches before acknowledging.
+            var cleared = activeRegBrowser?.viewIfLoaded?.window == nil
+            if cleared {
+                do {
+                    if let root = RegistrationShareGroup.container {
+                        let fm = FileManager.default
+                        for url in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                            if url.lastPathComponent.hasPrefix("incoming-") || url.lastPathComponent.hasPrefix(".import-") {
+                                try fm.removeItem(at: url)
+                            }
+                        }
+                    }
+                    pendingShares.removeAll()
+                    RegBrowserViewController.resetSavedScans()
+                    UserDefaults.standard.removeObject(forKey: Self.prefBioLock)
+                    bioUnlocked = false
+                } catch { cleared = false }
+            }
+            let result = cleared ? "true" : "false"
+            webView?.evaluateJavaScript("window.__cgResetFinished && window.__cgResetFinished(\(result))", completionHandler: nil)
 
         case "setBioLock":
             let en = body["enable"] as? Bool ?? false

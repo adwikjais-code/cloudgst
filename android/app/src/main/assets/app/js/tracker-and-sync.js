@@ -366,21 +366,14 @@
     }
     function findClientByReceipt(item) {
       if (!item) return null;
-      if (item.clientKey) {
-        const byKey = clients.find(c => getClientKey(c) === item.clientKey);
-        if (byKey) return byKey;
-      }
-      if (item.gstin) {
-        const g = String(item.gstin).trim().toUpperCase();
-        const byG = clients.find(c => String(c.gstin || "").trim().toUpperCase() === g);
-        if (byG) return byG;
-      }
-      if (item.client) {
-        const nm = cleanClientKeyName(item.client);
-        const byN = clients.find(c => cleanClientKeyName(c.client) === nm);
-        if (byN) return byN;
-      }
-      return clients.find(c => c.sr === item.sr) || null;
+      const gst = String(item.gstin || "").trim().toUpperCase();
+      const matches = clients.filter(c => {
+        if (gst) return String(c.gstin || "").trim().toUpperCase() === gst;
+        if (item.clientKey) return getClientKey(c) === item.clientKey;
+        if (item.client) return cleanClientKeyName(c.client) === cleanClientKeyName(item.client);
+        return item.sr != null && c.sr === item.sr;
+      });
+      return matches.length === 1 ? matches[0] : null;
     }
 
     // Delete/clear se pehle sabse confirmation lene wala common helper
@@ -412,7 +405,7 @@
       const copy = Object.assign({}, clientObj);
       // Client password GST Details Sheet ke Password column me sync hoga
       const idx = q.findIndex(it => it.action === action && it.key === key);
-      const entry = { action, key, clientObj: copy, ts: Date.now() };
+      const entry = { action, key, clientObj: copy, ts: Math.max(Date.now(), idx < 0 ? 0 : Number(q[idx].ts || 0) + 1) };
       if (idx >= 0) q[idx] = entry;
       else q.push(entry);
       savePendingSyncQueue(q);
@@ -502,7 +495,29 @@
       return { ok: true, data: parsed };
     }
 
-    async function pushClientToSheet(action, clientObj, opts = {}) {
+    // Serialize edits and background retries per client. A stale flush snapshot
+    // must never be sent after a newer successful save, even with a slow network.
+    const clientWrites = new Map();
+    function pushClientToSheet(action, clientObj, opts = {}) {
+      const key = getClientKey(clientObj);
+      const snapshot = { ...clientObj };
+      const previous = clientWrites.get(key) || Promise.resolve();
+      const task = previous.catch(() => {}).then(async () => {
+        const matches = it => it.key === key && it.action === action;
+        const pending = getPendingSyncQueue().find(matches);
+        if (opts.retry && (!pending || pending.ts !== opts.retry.ts)) return { ok: false, stale: true };
+        const result = await sendClientToSheet(action, snapshot, opts);
+        if (result.ok && pending) {
+          savePendingSyncQueue(getPendingSyncQueue().filter(it => !matches(it) || it.ts !== pending.ts));
+          updateSyncBanner();
+        }
+        return result;
+      }).finally(() => { if (clientWrites.get(key) === task) clientWrites.delete(key); });
+      clientWrites.set(key, task);
+      return task;
+    }
+
+    async function sendClientToSheet(action, clientObj, opts) {
       if (!scriptUrl) {
         setSyncHealth("offline", "Sheet Sync URL nahi mila");
         if (!opts.silent) showToast("⚠️ Sirf browser me save hua — Sheet Sync URL set nahi hai!");
@@ -605,16 +620,10 @@
       if (flushQueueInFlight) return false;
       flushQueueInFlight = true;
       try {
-        const done = new Set();
         for (const item of q) {
-          const r = await pushClientToSheet(item.action, item.clientObj, { silent: true, skipQueue: true });
-          if (r.ok) done.add(item.action + "|" + item.key + "|" + item.ts);
+          await pushClientToSheet(item.action, item.clientObj, { silent: true, skipQueue: true, retry: item });
         }
-        // Flush ke dauran jo naye items queue me aaye wo bhi bachaye jaayein: sirf bheje ja chuke items hatao
-        const latest = getPendingSyncQueue().filter(it => !done.has(it.action + "|" + it.key + "|" + it.ts));
-        savePendingSyncQueue(latest);
-        updateSyncBanner();
-        return latest.length === 0;
+        return getPendingSyncQueue().length === 0;
       } finally {
         flushQueueInFlight = false;
       }
@@ -808,7 +817,7 @@
         const flushedOk = await flushPendingSheetQueue();
 
         const syncSec = getSyncSecret();
-        const lastVer = (!forceFull && clients.length > 0) ? getLastSyncVer() : "";
+        const lastVer = (!forceFull && !isFeeDirty() && clients.length > 0) ? getLastSyncVer() : "";
         let queryUrl = scriptUrl + (scriptUrl.includes("?") ? "&" : "?") + "t=" + Date.now();
         if (syncSec) queryUrl += "&syncSecret=" + encodeURIComponent(syncSec);
         if (forceFull) queryUrl += "&force=1";
@@ -873,13 +882,22 @@
               const m1 = sp.match(/^(\d{4}-\d{2})\s*\/\s*(\d{1,2})$/);
               return m1 ? `${m1[1]} / ${m1[2].padStart(2, "0")}` : sp;
             };
+            // Prefer a stable GSTIN/UID. A name-only key is usable only when
+            // unique in both the old snapshot and the refreshed client list.
+            const duplicateKeys = new Set();
+            for (const list of [clients, data.clients]) {
+              const seen = new Set();
+              for (const c of list) {
+                const key = getClientKey(c);
+                if (seen.has(key)) duplicateKeys.add(key);
+                seen.add(key);
+              }
+            }
             const portalByKey = new Map();
-            const portalByName = new Map();
             const portalHistByKey = new Map();
-            const portalHistByName = new Map();
             clients.forEach(c => {
-              const k = getClientKey(c);
-              const nm = `${String(c.category || "").toUpperCase()}:${cleanClientKeyName(c.client)}`;
+              const key = getClientKey(c);
+              const k = duplicateKeys.has(key) ? null : key;
               const hist = {};
               if (c.portalHistory && typeof c.portalHistory === "object") {
                 Object.keys(c.portalHistory).forEach(pk => {
@@ -889,50 +907,38 @@
               }
               if (c.portalData) {
                 if (k) portalByKey.set(k, c.portalData);
-                portalByName.set(nm, c.portalData);
                 const pk = _normPer(c.portalData.period);
                 if (pk) hist[pk] = c.portalData;
               }
               if (Object.keys(hist).length) {
                 if (k) portalHistByKey.set(k, hist);
-                portalHistByName.set(nm, hist);
               }
             });
-            const pwByUid = new Map();
-            const pwByGstin = new Map();
-            const pwByName = new Map();
             const pwByKey = new Map();
             const rovByKey = new Map();
-            const rovByName = new Map();
             clients.forEach(c => {
-              const k = getClientKey(c);
-              const nm = `${String(c.category || "").toUpperCase()}:${cleanClientKeyName(c.client)}`;
+              const key = getClientKey(c);
+              const k = duplicateKeys.has(key) ? null : key;
               if (c._rovLocal) {
                 const rovEntry = { rov: Number(c.rov) || 0, ts: Number(c._rovTs) || 0 };
                 if (k) rovByKey.set(k, rovEntry);
-                rovByName.set(nm, rovEntry);
               }
               if (!c.password) return;
               if (k) pwByKey.set(k, c.password);
-              if (c.uid) pwByUid.set(String(c.uid).trim().toUpperCase(), c.password);
-              if (c.gstin) pwByGstin.set(String(c.gstin).trim().toUpperCase(), c.password);
-              pwByName.set(nm, c.password);
             });
             clients = overlayPendingQueueOnClients(data.clients);
             clients.forEach(c => {
-              const k = getClientKey(c);
-              const uid = c.uid ? String(c.uid).trim().toUpperCase() : "";
-              const gst = c.gstin ? String(c.gstin).trim().toUpperCase() : "";
-              const nm = `${String(c.category || "").toUpperCase()}:${cleanClientKeyName(c.client)}`;
+              const key = getClientKey(c);
+              const k = duplicateKeys.has(key) ? null : key;
               // Sheet ROV hi authoritative hai — sirf TTL ke andar wala local override ya missing ROV column par local rakhte hain
               {
-                const loc = (k && rovByKey.get(k)) || rovByName.get(nm);
+                const loc = (k && rovByKey.get(k));
                 if (loc && (!c.hasRovCol || (Date.now() - (loc.ts || 0) < ROV_LOCAL_TTL_MS))) {
                   c.rov = loc.rov; c._rovLocal = true; c._rovTs = loc.ts || Date.now();
                 }
               }
               const sheetHistRaw = (c.portalHistory && typeof c.portalHistory === "object") ? c.portalHistory : null;
-              const locHist = (k && portalHistByKey.get(k)) || portalHistByName.get(nm) || null;
+              const locHist = (k && portalHistByKey.get(k)) || null;
               const mergedHist = {};
               if (locHist) {
                 Object.keys(locHist).forEach(pk => {
@@ -960,7 +966,6 @@
               const sheetPeriodKey = c.portalData ? _normPer(c.portalData.period) : "";
               const locPortal = (sheetPeriodKey && c.portalHistory[sheetPeriodKey])
                 || (k && portalByKey.get(k))
-                || portalByName.get(nm)
                 || null;
               if (!c.portalData) {
                 if (locPortal) c.portalData = locPortal;
@@ -998,11 +1003,7 @@
                 if (pk) c.portalHistory[pk] = c.portalData;
               }
               if (c.password) return;
-              const matchedPw =
-                (uid && pwByUid.get(uid)) ||
-                (gst && pwByGstin.get(gst)) ||
-                (k && pwByKey.get(k)) ||
-                pwByName.get(nm) || "";
+              const matchedPw = k && pwByKey.get(k);
               if (matchedPw) c.password = matchedPw;
             });
             migrateLegacySrKeys();
@@ -1852,7 +1853,7 @@
         if (!entry) return;
         const hit = (msgId && entry.messageId === msgId) ||
           (logRow && Number(entry.logRow) === Number(logRow)) ||
-          (!isLogEntryClosed(entry) && ((cg.length === 15 && normNoticeGstin(entry.gstin) === cg) || (cn && normNoticeName(entry.client) === cn)));
+          (!isLogEntryClosed(entry) && ((cg.length === 15 && normNoticeGstin(entry.gstin) === cg) || (!cg && !entry.gstin && cn && normNoticeName(entry.client) === cn)));
         if (hit) {
           entry.matchStatus = logLabel;
           entry.closedAt = nowStamp;
@@ -2377,6 +2378,7 @@
         }
         if (target) {
           const oldKey = getClientKey(target);
+          const originalIdentity = { client: target.client, gstin: target.gstin || "" };
           target.category = category;
           target.clientType = clientType;
           target.status = status;
@@ -2403,7 +2405,7 @@
             saveMasterWorkbooks();
           }
           pendingPushAction = "update";
-          pendingPushObj = Object.assign({}, target, { explicitNoticeEdit: true });
+          pendingPushObj = Object.assign({}, target, { explicitNoticeEdit: true, originalIdentity });
           okMsg = `${clientName} Sheet me update ho gaya!`;
         }
       } else {
@@ -2600,7 +2602,7 @@
       const autoId = `Ad${cleanWord}${new Date().getFullYear()}`;
 
       // Check if client with this name or GSTIN already exists
-      const existing = clients.find(c => (gstin && c.gstin === gstin) || (c.client && c.client.toUpperCase() === clientName.toUpperCase()));
+      const existing = clients.find(c => gstin ? String(c.gstin || "").trim().toUpperCase() === gstin : cleanClientKeyName(c.client) === cleanClientKeyName(clientName));
       if (existing) {
         showToast(`⚠️ ${clientName} pehle se list me maujood hai!`);
         searchQuery = clientName;
@@ -3406,16 +3408,44 @@
         } catch (e) { try { db.close(); } catch (x) {} resolve(null); }
       });
     }
-    async function idbClearSec() {
-      const db = await openSecIdb();
-      if (!db) return;
-      await new Promise(resolve => {
-        try {
-          const tx = db.transaction(SEC_IDB_STORE, "readwrite");
-          tx.objectStore(SEC_IDB_STORE).clear();
-          tx.oncomplete = () => { try { db.close(); } catch (e) {} resolve(); };
-          tx.onerror = () => { try { db.close(); } catch (e) {} resolve(); };
-        } catch (e) { try { db.close(); } catch (x) {} resolve(); }
+    function deleteLocalDb(name) {
+      if (!window.indexedDB) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = () => resolve();
+        request.onerror = request.onblocked = () => reject(new Error("Database busy"));
+      });
+    }
+
+    async function resetLocalDevice() {
+      const native = window.CloudGSTNative;
+      if (native) {
+        if (!native.resetRegistration) throw new Error("Update app before reset");
+        // Android/iOS acknowledge asynchronously; Electron returns a Promise.
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => finish(false), 15000);
+          function finish(ok) {
+            clearTimeout(timer);
+            delete window.__cgResetFinished;
+            if (ok === true) resolve(); else reject(new Error("Registration reset incomplete"));
+          }
+          window.__cgResetFinished = finish;
+          try {
+            const result = native.resetRegistration();
+            if (result && typeof result.then === "function") result.then(finish, () => finish(false));
+          } catch (_) { finish(false); }
+        });
+      }
+      await deleteLocalDb("cgRegistrationBasket");
+      await deleteLocalDb("cgRegVault");
+      await deleteLocalDb(SEC_IDB_NAME);
+      memAuthRaw = null;
+      memVaultSalt = null;
+      localStorage.clear();
+      sessionStorage.clear();
+      document.cookie.split(";").forEach(c => {
+        const n = c.split("=")[0].trim();
+        if (n) document.cookie = n + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/";
       });
     }
 
@@ -3858,12 +3888,16 @@
       if (document.getElementById("resetConfirmInput").value.trim().toUpperCase() !== "RESET") {
         er.textContent = "❌ Confirm ke liye RESET likhein."; er.classList.remove("hidden"); return;
       }
-      memAuthRaw = null;
-      memVaultSalt = null;
-      try { await idbClearSec(); } catch (e) {}
-      try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}
-      try { document.cookie.split(";").forEach(c => { const n = c.split("=")[0].trim(); if (n) document.cookie = n + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/"; }); } catch (e) {}
-      location.reload();
+      const btn = document.getElementById("wipeDeviceBtn");
+      btn.disabled = true;
+      try {
+        await resetLocalDevice();
+        location.reload();
+      } catch (_) {
+        er.textContent = "Reset पूरा नहीं हुआ। Registration और दूसरे tabs बंद करके दोबारा कोशिश करें।";
+        er.classList.remove("hidden");
+        btn.disabled = false;
+      }
     });
 
     document.getElementById("openChangePinModalBtn").addEventListener("click", () => openPwModal("change"));

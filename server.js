@@ -381,8 +381,19 @@ function timingSafeEq(a, b) {
   return crypto.timingSafeEqual(x, y);
 }
 
-const ERR_TEXT_RE = /error|invalid|fail|reject|incorrect|unable|not\s+(allowed|valid|uploaded)|mismatch/i;
+const ERR_TEXT_RE = /error|invalid|fail|reject|incorrect|unable|unsuccessful|not\s+(allowed|valid|uploaded|processed|accepted|successful)|mismatch/i;
 const OK_TEXT_RE = /success|uploaded|processed|generated|saved|complet/i;
+
+function uploadFeedback(before, after) {
+  const previous = new Set(before.alertText.split(" | "));
+  const alertText = after.alertText.split(" | ").filter(a => !previous.has(a)).join(" | ");
+  const latestRow = after.latestRow.join(" ") === before.latestRow.join(" ") ? [] : after.latestRow;
+  const text = [alertText, ...latestRow].join(" ").trim();
+  const error = ERR_TEXT_RE.test(text);
+  const verified = !error && /\b(success(?:ful(?:ly)?)?|uploaded|processed|accepted)\b/i.test(text) &&
+    !/\b(in\s+progress|pending|queued|processing)\b/i.test(text);
+  return {error, verified, text, portalStatus: {alertText, latestRow}};
+}
 
 /* ---- GSTR-2B download kabhi plain JSON, kabhi ZIP (PK...) aata hai: dono padhta hai ---- */
 const zlib = require("zlib");
@@ -1930,7 +1941,7 @@ function startServer() {
             }
           }
           setProgress(s, "gstr2b_card", "GSTR-2B ka DOWNLOAD button dhundh rahe hain…");
-          const gstr2bCard = page.locator("div").filter({ hasText: /GSTR-?2B/i }).filter({ has: page.locator("button:has-text('DOWNLOAD'), a:has-text('DOWNLOAD')") }).last();
+          const gstr2bCard = page.locator("div").filter({ hasText: /GSTR-?2B/i, hasNotText: /GSTR-?(?!2B)\d/i }).filter({ has: page.locator("button:has-text('DOWNLOAD'), a:has-text('DOWNLOAD')") }).last();
           const downloadBtn = gstr2bCard.locator("button:has-text('DOWNLOAD'), a:has-text('DOWNLOAD')").first();
           dbg.steps.gstr2bCardFound = await downloadBtn.count();
 
@@ -2357,7 +2368,7 @@ function startServer() {
       fs.writeFileSync(tmpFile, JSON.stringify(obj, null, 2), "utf8");
       page = await openReturnsDashboardAndSearch(page, per.fy, per.month, null, "gstr1");
       s.page = page;
-      const gstr1Card = page.locator("div").filter({ hasText: /GSTR-?1/i }).filter({ has: page.locator("button:has-text('PREPARE OFFLINE'), a:has-text('PREPARE OFFLINE')") }).last();
+      const gstr1Card = page.locator("div").filter({ hasText: /GSTR-?1(?!A|\d)/i, hasNotText: /GSTR-?(?!1(?!A|\d))\d/i }).filter({ has: page.locator("button:has-text('PREPARE OFFLINE'), a:has-text('PREPARE OFFLINE')") }).last();
       const offlineBtn = gstr1Card.locator("button:has-text('PREPARE OFFLINE'), a:has-text('PREPARE OFFLINE')").first();
       if (!(await offlineBtn.count())) throw new Error("GSTR-1 PREPARE OFFLINE button nahi mila.");
       await offlineBtn.click({ force: true });
@@ -2375,15 +2386,11 @@ function startServer() {
       const before = await readStatus();
       await fileInput.setInputFiles(tmpFile);
       await page.waitForTimeout(6000);
-      const statusInfo = await readStatus();
-      // An unchanged history row belongs to the previous upload, not this request.
-      const alert = before.alertText === statusInfo.alertText ? "" : statusInfo.alertText;
-      const row = statusInfo.latestRow.join(" ");
-      const text = alert + " " + (row === before.latestRow.join(" ") ? "" : row);
-      if (ERR_TEXT_RE.test(text)) {
+      const {error, verified, text, portalStatus: statusInfo} = uploadFeedback(before, await readStatus());
+      if (error) {
         return res.status(400).json({ ok: false, error: "Portal ne upload me error diya: " + text.trim(), portalStatus: statusInfo });
       }
-      if (OK_TEXT_RE.test(text)) {
+      if (verified) {
         return res.json({ ok: true, verified: true, message: "GSTR-1 JSON portal par upload ho gayi (portal ne confirm kiya). Ab portal par jaakar summary check karke Submit & File (EVC/DSC) karein.", portalStatus: statusInfo });
       }
       return res.json({ ok: true, verified: false, message: "⚠️ File portal ko bhej di gayi, par portal ki taraf se success/error ka message padh nahi paya. Portal par jaakar upload status zaroor check karein.", portalStatus: statusInfo });
@@ -2454,7 +2461,7 @@ function startServer() {
 
 module.exports = {
   parseTcsRecordCount, parseAmt, buildColumnLabels, mapTcsColumns, parseTcsTables, parseNoticeTables, tcsTaxPeriodToFp, filterTcsRowsByPeriod,
-  summarizeGstr2B, periodFor, safeFileName, getQuarterForMonth, ERR_TEXT_RE, OK_TEXT_RE,
+  summarizeGstr2B, periodFor, safeFileName, getQuarterForMonth, ERR_TEXT_RE, OK_TEXT_RE, uploadFeedback,
   // naye helpers bhi test ke liye bahar (browser ke bina testable)
   readJsonFilesFromBuffer, buildB2bSellers, partialOutcome, getMonthName, normalizePeriod,
   isGstr2bNotGenerated, GSTR2B_NOT_GENERATED_RE, isGstr2bNotGeneratedFast, isReturnsDashboardUrl, ensureReturnsDashboard, clickReturnsDashboardLink, openServicesMenuReturnsDashboard, waitForAuthDashboardReady, waitForReturnsSelectsSmart, GSTR2B_NOT_GENERATED_FAST_RE, gstr2bPageSaysNotGenerated, gstr2bPageSaysSessionExpired, isTcsEmpty, TCS_EMPTY_RE, waitForBodyMatch,

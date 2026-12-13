@@ -683,7 +683,7 @@
         // Include root-level orders, topInvoices, fees, manualGov alongside tabs[] so both old and new Apps Script deployments write all rows properly!
         const payload = {
           action: "saveMasterEtsyTab",
-          client: c.client,
+          client: c.client, gstin: c.gstin || "",
           category: c.category,
           tab: firstTab.tab,
           prevTab: firstTab.prevTab,
@@ -713,7 +713,7 @@
             try {
               const retryRes = await postVerifiedToAppsScript({
                 action: "saveMasterEtsyTab",
-                client: c.client,
+                client: c.client, gstin: c.gstin || "",
                 category: c.category,
                 tab: tp.tab,
                 prevTab: tp.prevTab,
@@ -775,7 +775,7 @@
       masterPullInFlight.add(c.sr);
       if (!isSilent) showStickyToast(`⏳ ${c.client} ki Master Etsy Statement Google Drive se la raha hoon...`, 4000);
       try {
-        const res = await callAppsScript({ action: "readMasterEtsyFull", client: c.client, category: c.category });
+        const res = await callAppsScript({ action: "readMasterEtsyFull", client: c.client, gstin: c.gstin || "", category: c.category });
         if (res && res.status === "ok" && res.tabs) {
           masterAutoPulledClients.add(c.sr);
           const wb = getClientWorkbook(c.sr);

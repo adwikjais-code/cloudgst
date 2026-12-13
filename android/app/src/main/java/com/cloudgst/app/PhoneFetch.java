@@ -485,9 +485,10 @@ public class PhoneFetch {
                 + "Q('.modal button').forEach(b=>V(b)&&/REMIND|SKIP|CLOSE/i.test(F(b))&&b.click());"
                 // 1) Offline Upload page: input[type=file] present
                 + "var fi=D.querySelector('input[type=\"file\"]');"
-                + "if(fi){"
+                + "if(fi && (W.__cgUpPo || /gstr-?1\\b/i.test(href) || (/gstr-?1\\b/i.test(B) && !/gstr-?1a\\b/i.test(B))) && !/gstr-?1a\\b/i.test(href)){"
+                + "  var readAlerts=()=>Q('.alert-success,.alert-info,.alert-danger,.err,.text-danger,.alert-warning').filter(V).map(F).filter(Boolean);"
                 + "  if(!W.__cgUpSent){"
-                + "    var tr0=D.querySelector('table tbody tr');W.__cgUpPrevRow=tr0?F(tr0):'';"
+                + "    var tr0=D.querySelector('table tbody tr');W.__cgUpPrevRow=tr0?F(tr0):'';W.__cgUpPrevAlerts=readAlerts();"
                 + "    var bin=atob(B64),bytes=new Uint8Array(bin.length);"
                 + "    for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);"
                 + "    var file=new File([bytes],FNAME,{type:'application/json'});"
@@ -499,16 +500,17 @@ public class PhoneFetch {
                 + "  }"
                 + "  W.__cgUpTicks=(W.__cgUpTicks||0)+1;"
                 + "  if(W.__cgUpTicks<2)return O('UP_WAIT');"
-                + "  var alerts=Q('.alert-success,.alert-info,.alert-danger,.err,.text-danger,.alert-warning').filter(V).map(F).filter(Boolean);"
+                + "  var alerts=readAlerts().filter(a=>!W.__cgUpPrevAlerts.includes(a));"
                 + "  var alertText=alerts.join(' | ');"
                 + "  var tr=D.querySelector('table tbody tr');"
                 + "  var rowArr=tr?[...tr.querySelectorAll('td')].map(F):[];"
                 + "  var rowStr=tr?F(tr):'';"
-                + "  var ERR_RE=/\\b(error|failed|invalid|unable|reject|corrupt|mismatch|not\\s+valid|already\\s+filed|cannot\\s+be\\s+uploaded|something\\s+went\\s+wrong)\\b/i;"
-                + "  var OK_RE=/\\b(success|uploaded|processed|in\\s+progress|accepted|reference|received|queued)\\b/i;"
-                + "  if(alertText&&ERR_RE.test(alertText))return O('UP_ERR',{msg:alertText,row:rowArr});"
+                + "  if(rowStr===W.__cgUpPrevRow){rowStr='';rowArr=[];}"
                 + "  var comb=alertText+' '+rowStr;"
-                + "  if(OK_RE.test(comb)&&(alertText||(rowStr&&rowStr!==W.__cgUpPrevRow)))return O('UP_OK',{verified:true,msg:alertText,row:rowArr});"
+                + "  var ERR_RE=/\\b(errors?|failed|invalid|unable|reject(?:ed)?|corrupt|mismatch|unsuccessful|not\\s+(?:valid|uploaded|processed|accepted|successful)|already\\s+filed|cannot\\s+be\\s+uploaded|something\\s+went\\s+wrong)\\b/i;"
+                + "  var OK_RE=/\\b(success(?:ful(?:ly)?)?|uploaded|processed|accepted)\\b/i;"
+                + "  if(ERR_RE.test(comb))return O('UP_ERR',{msg:comb.trim(),row:rowArr});"
+                + "  if(OK_RE.test(comb)&&!/\\b(in\\s+progress|pending|queued|processing)\\b/i.test(comb))return O('UP_OK',{verified:true,msg:alertText,row:rowArr});"
                 + "  if(W.__cgUpTicks>=8)return O('UP_OK',{verified:false,msg:alertText,row:rowArr});"
                 + "  return O('UP_WAIT');"
                 + "}"
@@ -529,7 +531,7 @@ public class PhoneFetch {
                 + "    for(var b of bs){if(!V(b))continue;var t=F(b);"
                 + "      if(/PREPARE\\s+OFFLINE/i.test(t)){"
                 + "        for(var p=b.parentNode,h=0;p&&h<6;p=p.parentNode,h++){"
-                + "          var pt=F(p);if(pt.length>1200)break;"
+                + "          var pt=F(p);if(pt.length>1200||/GSTR-?(?!1\\b)\\d/i.test(pt))break;"
                 + "          if(/GSTR-?1(?!A)\\b/i.test(pt)&&!/GSTR-?1A/i.test(pt))return !W.__cgUpPo?(W.__cgUpPo=1,b.click(),O('OPENING')):O('DASH');"
                 + "        }"
                 + "      }"
@@ -580,7 +582,7 @@ public class PhoneFetch {
                 + "for(var o=0;o<ops.length;o++){var ot=ops[o].text.toUpperCase().trim();if(/^$|SELECT/.test(ot))continue;"
                 + "if((iF&&ot.includes(FY))||(iQ&&qn&&(ot.includes('QUARTER '+qn)||qR[qn].test(ot)))||(!iF&&!iQ&&(ot.includes(MONF)||(mR&&mR.test(ot))))){"
                 + "if(sl.selectedIndex-o)sl.selectedIndex=o,sl.dispatchEvent(new Event('change',{bubbles:1})),ch=1;break;}}});"
-                + "return ch?O('SETTING'):(sv=fv(bs,/^SEARCH$/i))?(sv.click(),O('SEARCHED')):O('DASH');};"
+                + "return ch?O('SETTING'):(sv=fv(bs,/^SEARCH$/i))?(W.__cg2bSearched=1,sv.click(),O('SEARCHED')):O('DASH');};"
                 // --- E-Commerce / TCS branch (exact v19_stable logic) ---
                 + "if(FY.startsWith('TCS|')){FY=FY.slice(4);"
                 + "var si=B.search(/TCS Credit Received - Summary/i),sb2=si<0?'':B.slice(si,si+1500),"
@@ -596,12 +598,18 @@ public class PhoneFetch {
                 + "return cl(m==1?sv:m==2?cr:Q('*',cr).find(x=>/records/i.test(F(x))&&!x.children.length)||cr);}"
                 + "if(/tdstcs|TDS and TCS/i.test(href+B)){if(sv=fv(bs,/PREPARE ONLINE|^VIEW\\b/i))return cl(sv);if(sv=P(Q('select')))return sv;}"
                 + "return (sv=Q('a').find(a=>/TDS and TCS|tdstcs/i.test(F(a)+a.href))||fv(al,/^(RETURNS|SERVICES)$/i))?cl(sv):O('NONE');}"
-                // --- GSTR-2B branch (exact proven working logic) ---
+                // --- GSTR-2B branch (select period before choosing the 2B tile) ---
+                + "var sels=Q('select'),dashboard=href.includes('/returns')&&sels.length&&fv(bs,/^SEARCH$/i);"
+                + "if(dashboard&&!W.__cg2bSearched)return P(sels);"
                 + "if(/no record for gstr.?2b|gstr.?2b.*not .*generated/i.test(B)||(/(not\\s+generated|could\\s+not\\s+be\\s+generated)/i.test(B)&&/2B/i.test(B)))return O('NOTGEN');"
                 + "for(var b of bs){if(!V(b))continue;var t=F(b);"
-                + "if(/GENERATE JSON FILE TO DOWNLOAD/i.test(t))return !W.__cG?(W.__cG=1,b.click(),O('CLICKED')):O('DASH');"
-                + "if(/DOWNLOAD/i.test(t))for(var p=b.parentNode,h=0;p&&h<5;p=p.parentNode,h++)if(/GSTR-?2B/i.test(F(p)))return b.click(),O('CLICKED');}"
-                + "if(href.includes('/returns')&&(sv=P(Q('select'))))return sv;"
+                + "if(/^GENERATE JSON(?: FILE)?(?: TO DOWNLOAD)?$/i.test(t))return !W.__cG?(W.__cG=1,b.click(),O('CLICKED')):O('DASH');"
+                + "if(/DOWNLOAD/i.test(t)&&!/EXCEL|PDF|GENERATE/i.test(t))for(var p=b.parentNode,h=0;p&&h<5;p=p.parentNode,h++){"
+                + "  var pt=F(p);if(/GSTR-?(?!2B)\\d/i.test(pt))break;"
+                + "  if(/GSTR-?2B/i.test(pt))return b.click(),O('CLICKED');"
+                + "}}"
+                + "if(dashboard)return O('DASH');"
+                + "if(href.includes('/returns')&&(sv=P(sels)))return sv;"
                 + "if(sv=D.querySelector('a[href*=\"/returns/auth/dash\"]'))return cl(sv);"
                 + "return (sv=fv(al,/^RETURNS? DASHBOARD$/i)||fv(al,/^(RETURNS|SERVICES)$/i))?cl(sv):O('NONE');"
                 + "}catch(e){return O('ERR:'+e);}})()";
@@ -705,6 +713,11 @@ public class PhoneFetch {
     private void handleBytes(byte[] bytes, String ua) {
         if (finished) return;
         try {
+            if (!fyLabel.startsWith("TCS|") && bytes != null && bytes.length >= 2 && bytes[0] == 80 && bytes[1] == 75) {
+                JSONObject archive = new JSONObject().put("zipBase64", Base64.encodeToString(bytes, Base64.NO_WRAP)).put("bytes", bytes.length);
+                deliver(reqId, baseOk().put("gstr2b", archive).put("warnings", new JSONArray()).toString());
+                return;
+            }
             String json = extractJson(bytes);
             if (json == null || json.length() < 40) {
                 deliver(reqId, err("bad_file", "Phone mode: download me valid JSON nahi mila."));

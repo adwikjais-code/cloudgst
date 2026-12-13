@@ -709,7 +709,7 @@
       }
       showStickyToast("⏳ " + c.client + ": Master Etsy File (" + tab + ") dhoondh raha hoon...");
       try {
-        const res = await callAppsScript({ action: "getEtsyMasterUrl", client: c.client, category: c.category, tab: tab });
+        const res = await callAppsScript({ action: "getEtsyMasterUrl", client: c.client, gstin: c.gstin || "", category: c.category, tab: tab });
         if (!res || res.status !== "ok" || !res.url) {
           const msg = (res && res.message) ? res.message : "Apps Script purani hai — nayi AppSync.gs code paste karke 'New deployment' karein.";
           if (w) w.close();
@@ -760,7 +760,7 @@
         try {
           const data = await fileToBase64(f);
           const res = await callAppsScript({
-            action: "uploadDocument", client: c.client, category: c.category,
+            action: "uploadDocument", client: c.client, gstin: c.gstin || "", category: c.category,
             fileName: f.name, mimeType: f.type || "application/octet-stream", data: data
           });
           if (res && res.status === "ok" && res.uploaded) { ok++; }
@@ -790,7 +790,7 @@
       btn.innerHTML = "<span>⏳ Sheet me bhej raha hoon...</span>";
       let taxableTotal = 0;
       currentParsedOrders.forEach(o => { taxableTotal += etsyTaxable(o); });
-      const payload = { action: "etsyStatement", client: c.client, category: c.category, rov: taxableTotal, months: lastEtsyParsed.months };
+      const payload = { action: "etsyStatement", client: c.client, gstin: c.gstin || "", category: c.category, rov: taxableTotal, months: lastEtsyParsed.months };
       const body = JSON.stringify(typeof withSyncSecret === "function" ? withSyncSecret(payload) : payload);
       const sub = document.getElementById("orderWiseSubtitle");
       try {
@@ -1221,6 +1221,12 @@
               <div id="shareInboxFilesList" class="space-y-1" style="max-height:260px;overflow-y:auto;"></div>
               <div id="shareInboxStatus" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200"></div>
 
+              <div id="shareBasketTools" hidden class="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50 p-2">
+                <button id="shareBasketSave" type="button" class="w-full rounded-lg bg-indigo-700 px-3 py-2.5 text-white font-bold text-xs disabled:opacity-50">📥 New Registration के लिए जमा करें</button>
+                <div class="flex items-center justify-between gap-2 text-xs"><span class="text-slate-600">एक-एक करके और शेयर कर सकते हैं।</span>
+                  <button id="shareBasketOpen" type="button" class="font-bold text-indigo-800 shrink-0">📥 Basket देखें</button>
+                </div>
+              </div>
               <button id="shareInboxRegBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
                 🪪 New Registration me bhejo
               </button>
@@ -1229,7 +1235,7 @@
               </button>
 
 
-              <div style="border-top:1px solid #e2e8f0;padding-top:8px;">
+              <div id="shareClientTools" style="border-top:1px solid #e2e8f0;padding-top:8px;">
                 <div class="flex items-center justify-between mb-1.5 gap-2">
                   <label for="shareInboxSearchInp" class="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Existing Client (Doc / Etsy ke liye)</label>
                   <span id="shareInboxSelectedBadge" class="text-[11px] font-semibold text-indigo-700 truncate max-w-[50%]">Koi client chuna nahi</span>
@@ -1273,6 +1279,35 @@
           if (!shareFiles.length) return closeShareModal();
           renderShareFiles(); renderShareClients(); updateShareButtons();
         };
+        const basket = window.regBasket;
+        if (basket) {
+          const lock = document.getElementById('pinLockOverlay');
+          if (lock) {
+            const protect = () => { ov.style.visibility = lock.classList.contains('hidden') ? '' : 'hidden'; };
+            new MutationObserver(protect).observe(lock,{attributes:true,attributeFilter:['class']});
+            protect();
+          }
+          document.getElementById('shareBasketOpen').onclick = () => {
+            if (!shareFiles.length) closeShareModal();
+            basket.open();
+          };
+          document.getElementById('shareBasketSave').onclick = async () => {
+            if (shareBusy) return;
+            const batch = shareFiles.filter(basket.supported);
+            if (!batch.length) return;
+            shareBusy = true; updateShareButtons();
+            setShareStatus('Basket में जमा कर रहे हैं…');
+            try {
+              const message = await basket.add(batch);
+              // Remove only the committed files; keep spreadsheets and late arrivals.
+              shareFiles = shareFiles.filter(f => !batch.includes(f));
+              renderShareFiles();
+              setShareStatus(message + '। अब WhatsApp से अगली फ़ाइल शेयर करें या Basket खोलें।', 'ok');
+            } catch (_) {
+              setShareStatus('जमा नहीं हुआ। हर Photo / PDF 20 MB तक रखें और खाली जगह जाँचें।', 'err');
+            } finally { shareBusy = false; updateShareButtons(); }
+          };
+        }
         document.getElementById("shareInboxRegBtn").addEventListener("click", handleShareRegBtn);
         return ov;
       }
@@ -1404,6 +1439,20 @@
       }
 
       function updateShareButtons() {
+        const basket = window.regBasket;
+        const tools = document.getElementById('shareBasketTools');
+        if (basket && tools) {
+          const n = shareFiles.filter(basket.supported).length;
+          tools.hidden = !n && !basket.count();
+          document.getElementById('shareClientTools').hidden = !shareFiles.length;
+          document.getElementById('shareInboxAddClientBtn').hidden = !shareFiles.length;
+          const save = document.getElementById('shareBasketSave');
+          save.hidden = !n;
+          save.disabled = shareBusy;
+          save.textContent = `📥 New Registration के लिए जमा करें (${n})`;
+          document.getElementById('shareBasketOpen').disabled = shareBusy;
+          document.getElementById('shareBasketOpen').textContent = `📥 Basket देखें (${basket.count()})`;
+        }
         const more = document.getElementById("shareInboxMore");
         if (more) more.disabled = shareBusy;
         if (regPick) regPick.disabled = shareBusy;
@@ -1416,6 +1465,7 @@
         if (etsyBtn) etsyBtn.disabled = shareBusy || !c || !shareFiles.length;
         if (addBtn) addBtn.disabled = shareBusy || !shareFiles.length;
         if (regBtn) {
+          regBtn.hidden = !shareFiles.length;
           regBtn.disabled = shareBusy || !shareFiles.length;
           regBtn.textContent = shareFiles.length > 1
             ? "🪪 Sab " + shareFiles.length + " files New Registration me bhejo"
@@ -1585,7 +1635,7 @@
         }
         const res = await callAppsScript({
           action: "uploadDocument",
-          client: c.client,
+          client: c.client, gstin: c.gstin || "",
           category: c.category,
           fileName: f.name,
           mimeType: f.mime || "application/octet-stream",
@@ -1668,7 +1718,7 @@
               (parsed.flat || []).forEach(o => { taxableTotal += etsyTaxable(o); });
               const res = await callAppsScript({
                 action: "etsyStatement",
-                client: c.client,
+                client: c.client, gstin: c.gstin || "",
                 category: c.category,
                 rov: taxableTotal,
                 months: parsed.months
