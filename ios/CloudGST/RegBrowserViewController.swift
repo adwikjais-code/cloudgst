@@ -18,6 +18,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         UserDefaults.standard.removeObject(forKey: scanStoreKey)
     }
 
+    weak var basketHost: MainViewController?
     private let topBar = UIView()
     private let webView: WKWebView
     /// Share inbox (WhatsApp) se aaye photos — page load ke baad panel me inject hote hain
@@ -53,6 +54,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
           if (window.CloudGSTNative) return;
           window.CloudGSTNative = {
             toast: function (m) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'toast', message: String(m || '') }); } catch (e) {} },
+            regBasketSave: function (json) { window.webkit.messageHandlers.regScanBridge.postMessage({action:'basket',json:json}); },
             regScanSave: function (json) { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'save', json: String(json || '') }); } catch (e) {} },
             regScanLoad: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'load' }); } catch (e) {} },
             regScanClear: function () { try { window.webkit.messageHandlers.regScanBridge.postMessage({ action: 'clear' }); } catch (e) {} },
@@ -225,7 +227,7 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     private func flushRegImports(_ webView: WKWebView) {
-        guard !importFiles.isEmpty else { return }
+        guard !importFiles.isEmpty, webView.url?.scheme == "https", webView.url?.host == "reg.gst.gov.in" else { return }
         let files = importFiles
         importFiles.removeAll()
         let chunkSize = 200_000
@@ -311,6 +313,10 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
         case "toast":
             let text = (body["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { showToast(text) }
+        case "basket":
+            guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "reg.gst.gov.in",
+                  let json = body["json"] as? String else { return }
+            basketHost?.receiveBasket(json)
         case "save":
             UserDefaults.standard.set((body["json"] as? String ?? ""), forKey: Self.scanStoreKey)
         case "clear":

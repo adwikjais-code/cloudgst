@@ -1017,6 +1017,71 @@
     if (el) el.textContent = msg || '';
   }
 
+  // Return only this session's working copy to the host app, never savedRecords,
+  // portal inputs, OTP or login information. The host alone can sync to Drive.
+  var scanLoadPending = false;
+  var basketSession = '', basketTimer, basketLoading = false, pendingFiles = [];
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('pagehide', function () { if (basketTimer || saveScanTimer) returnBasket(false); });
+  function returnBasket(manual) {
+    if (!basketSession || basketLoading || !vaultReady || !sharedReady) return;
+    if (scanJobs.length) { if (manual) waitForScans(); else scheduleBasket(); return; }
+    clearTimeout(basketTimer); basketTimer = null;
+    try {
+      syncScanDataFromInputs();
+      var scanner = docsSnapshot();
+      scanner.fields = recordToScanData(scanData);
+      window.CloudGSTNative.regBasketSave(JSON.stringify({session:basketSession,scanner:scanner}));
+      if (manual) setStatus('Basket को भेजा। वापस जाकर Cloud Save दबाएँ।');
+    } catch (_) { setStatus('Basket में भेजने में समस्या। फिर कोशिश करें।'); }
+  }
+  function scheduleBasket() {
+    if (!basketSession || basketLoading) return;
+    clearTimeout(basketTimer);
+    basketTimer = setTimeout(function () { returnBasket(false); }, 650);
+  }
+  function bindBasketButton(label) {
+    var save = panelEl.querySelector('#__cgRSBasketSave');
+    save.hidden = false;
+    save.textContent = '💾 Basket में रखें' + (label ? ' · ' + label : '');
+    save.onclick = function () { returnBasket(true); };
+  }
+  function restoreBasket(encoded) {
+    var bytes = atob(encoded), buf = new Uint8Array(bytes.length);
+    for (var i=0; i<bytes.length; i++) buf[i] = bytes.charCodeAt(i);
+    var payload = JSON.parse(new TextDecoder().decode(buf));
+    if (!/^[a-f0-9]{32}$/.test(payload.session) || !window.CloudGSTNative?.regBasketSave) return false;
+    clearTimeout(basketTimer);
+    basketLoading = true; basketSession = payload.session; pendingFiles = [];
+    var attempts = 0;
+    (function restore() {
+      if (basketSession !== payload.session) return;
+      if (!vaultReady || !sharedReady || scanLoadPending || scanJobs.length) {
+        if (attempts++ < 200) return setTimeout(restore,100);
+        setStatus('Basket नहीं खुली। Registration बंद करके दोबारा खोलें।');
+        return;
+      }
+      var copy = payload.scanner || {};
+      // The token survives same-tab GST reloads, never a new WebView or another client.
+      try { window.sessionStorage.setItem('__cgBasketSession',basketSession); } catch (_) {}
+      panelEl.querySelector('#__cgRSRecName').value = '';
+      markPreviousDocuments(); loadedRecordId = pendingOpenId = null;
+      scanData = recordToScanData(copy.fields);
+      sharedMenuIdx = pendingSharedDelete = -1;
+      applyDocs(copy);
+      docsBaseSig = docsSig(docsSnapshot());
+      renderFields(); setPanelCollapsed(false);
+      bindBasketButton(payload.label);
+      basketLoading = false;
+      pendingFiles.splice(0).forEach(function (args) { addSharedDoc.apply(null,args); });
+      saveScan();
+      if (payload.part && window.__cgRegApplyRegData) {
+        window.__cgRegApplyRegData(payload.part.part, payload.part.data, payload.part.rule14a);
+      }
+      setStatus('Basket खुली। बदलाव के बाद 💾 दबाएँ, फिर app में Cloud Save करें।');
+    })();
+    return true;
+  }
+
   var saveScanTimer = null;
   function saveScanSoon() {   // typing par har key pe poora envelope (photo ke saath) na likhein
     try { if (saveScanTimer) clearTimeout(saveScanTimer); } catch (_) {}
@@ -1025,6 +1090,7 @@
 
   var bigDataWarned = false;
   function saveScan() {
+    scheduleBasket();
     try {
       // Envelope v2: {v:2, current, records} — legacy flat payload se back-compat.
       var json = JSON.stringify(buildScanEnvelope(scanData, savedRecords));
@@ -1054,7 +1120,7 @@
       savedRecords = mergeSavedRecords(savedRecords, normalizeSavedRecords(parsed.records));
       renderRecordsList();
     }
-    applyScanData(parsed.current);
+    if (!basketSession) applyScanData(parsed.current);
   }
 
   var PAN_KEYS = ['panFirst', 'panMiddle', 'panLast', 'fatherFirst', 'fatherMiddle', 'fatherLast', 'panNo', 'dob'];
@@ -1178,6 +1244,7 @@
   }
   function openRecord(id) {
     if (waitForScans()) return;
+    if (basketSession && !confirm('स्थानीय रिकॉर्ड खोलने पर यह Scanner मौजूदा Basket से अलग हो जाएगा। जारी रखें?')) return;
     var rec = null;
     savedRecords.forEach(function (r) { if (r.id === id) rec = r; });
     if (!rec) { setStatus('Record nahi mila.'); return; }
@@ -1191,6 +1258,12 @@
       return;
     }
     pendingOpenId = null;
+    if (basketSession) {
+      basketSession = ''; clearTimeout(basketTimer);
+      try { window.sessionStorage.removeItem('__cgBasketSession'); } catch (_) {}
+      panelEl.querySelector('#__cgRSBasketSave').hidden = true;
+      applyDocs({docs:{},shared:[]});
+    }
     // Full replace — record kholne par pura data hi aana chahiye (merge nahi).
     markPreviousDocuments();
     scanData = recordToScanData(rec.data);
@@ -1244,6 +1317,7 @@
 
   function newForm() {
     if (waitForScans()) return;
+    if (basketSession) { setStatus('दूसरे क्लाइंट के लिए वापस जाकर New दबाएँ।'); return; }
     // Naya form — current khali, saved records jaise ke taise (dubara mil jayenge).
     markPreviousDocuments();
     scanData = emptyScanData();
@@ -1329,6 +1403,7 @@
       try { rawSess = window.sessionStorage.getItem('__cg_reg_scan'); } catch (_) {}
       if (rawSess) { try { absorbLoadedPayload(JSON.parse(rawSess)); } catch (_) {} }
       if (window.CloudGSTNative && window.CloudGSTNative.regScanLoad) {
+        scanLoadPending = true;
         window.CloudGSTNative.regScanLoad(); // native wapas window.__cgRegScanLoaded(json) call karega
         return;
       }
@@ -2062,6 +2137,7 @@
     });
   }
   function vaultTx(mode, fn) {
+    if (mode === 'readwrite') scheduleBasket();
     return vaultDb().then(function (db) {
       return new Promise(function (resolve, reject) {
         var tx = db.transaction('docs', mode), st = tx.objectStore('docs'), out = fn(st);
@@ -2331,6 +2407,7 @@
   }
 
   function addSharedDoc(name, mime, b64) {
+    if (basketSession && sharedItems.some(function (it) { return it.data === b64; })) return true;
     try {
       if (!b64) return false;
       var it = { name: String(name || 'photo'), mime: String(mime || 'image/jpeg'), size: 0, data: String(b64 || '') };
@@ -2833,6 +2910,10 @@
     })();
   }
   window.__cgRegShareImport = function (name, mime, b64) {
+    if (mime === 'application/x-cloudgst-basket') {
+      try { return restoreBasket(b64); } catch (_) { setStatus('Basket नहीं खुली।'); return false; }
+    }
+    if (basketLoading) { pendingFiles.push([name,mime,b64]); return true; }
     try {
       // Share sheet se type file ke naam me aata hai: "cgtype-<type>--<asli naam>"
       var m = /^cgtype-([a-z]+)--([\s\S]*)$/.exec(String(name || ''));
@@ -3104,6 +3185,7 @@
           '<input type="file" accept="image/*" id="__cgRSPhotoFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSDocFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSShareFile" multiple style="display:none" />' +
+          '<button type="button" id="__cgRSBasketSave" hidden style="width:100%;padding:8px;background:#eef2ff;color:#4338ca;font-weight:bold;border-radius:8px;border:0"></button>' +
           '<div id="__cgRSStatus">फाइल पर प्रकार चुनें → PAN / Aadhaar Front / Back।</div>' +
           '<div class="__cgRSGroup">📥 Shared Documents <span style="font-weight:600;color:#64748b;font-size:9px;">— Photo / PDF चुनें, फिर हर फाइल का प्रकार चुनें</span></div>' +
           '<div id="__cgRSShareBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
@@ -3186,6 +3268,13 @@
     renderFields();
     renderRecordsList();
     loadScanFromStorage();
+    try {
+      var session = window.sessionStorage.getItem('__cgBasketSession');
+      if (session && window.CloudGSTNative?.regBasketSave) {
+        basketSession = session;
+        bindBasketButton('');
+      }
+    } catch (_) {}
     return host;
   }
 
@@ -3345,6 +3434,7 @@
   };
 
   window.__cgRegScanLoaded = function (json) {
+    scanLoadPending = false;
     try { absorbLoadedPayload(JSON.parse(String(json || 'null'))); } catch (_) {}
   };
   }

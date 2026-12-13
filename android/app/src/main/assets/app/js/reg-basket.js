@@ -15,24 +15,119 @@
   // Do not keep the DB open: a device reset needs to delete it immediately.
   function transaction(mode, run) {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open(dbName, 1);
+      const request = indexedDB.open(dbName, 2);
       request.onupgradeneeded = () => {
+        request.result.createObjectStore('state');
+        if (request.result.objectStoreNames.contains('items')) return;
         request.result.createObjectStore('items', {keyPath:'id', autoIncrement:true}).createIndex('hash','hash',{unique:true});
         request.result.createObjectStore('content');
       };
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         const db = request.result;
-        const tx = db.transaction(['items','content'], mode);
+        const tx = db.transaction(['items','content','state'], mode);
         db.close();
         tx.onabort = () => reject(tx.error || new Error('Storage unavailable'));
         try {
-          const result = run(tx.objectStore('items'), tx.objectStore('content'));
+          const result = run(tx.objectStore('items'), tx.objectStore('content'), tx.objectStore('state'));
           tx.oncomplete = () => resolve(result?.result);
         } catch (err) { tx.abort(); reject(err); }
       };
     });
   }
+
+  // The scanner shares only the current working copy; saved records, sessions and
+  // cloud keys never travel to the GST WebView. Replacing a copy invalidates old callbacks.
+  const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
+  const draft = () => transaction('readonly',(_,__,state) => state.get('active'));
+  async function editDraft(change) {
+    let updated;
+    await transaction('readwrite',(_,__,state) => {
+      const request = state.get('active');
+      request.onsuccess = () => {
+        const value = request.result || {token:randomId()};
+        if (change(value) === false) return;
+        updated = value;
+        state.put(value,'active');
+      };
+    });
+    return updated;
+  }
+  function base64(buffer) {
+    const bytes = new Uint8Array(buffer), parts = [];
+    for (let off=0; off<bytes.length; off+=24576) parts.push(btoa(String.fromCharCode(...bytes.subarray(off,off+24576))));
+    return parts.join('');
+  }
+  const unbase64 = text => {
+    const binary = atob(text), bytes = new Uint8Array(binary.length);
+    for (let i=0; i<bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  };
+  async function snapshot() {
+    if (rows.reduce((sum,row)=>sum+row.size,0) > 144*1024*1024) throw new Error('Basket बहुत बड़ी है। अलग कॉपी बनाएँ।');
+    let items, content, active;
+    await transaction('readonly',(meta,files,state) => {
+      items = meta.getAll(); content = files.getAll(); active = state.get('active');
+    });
+    const originals = items.result.map((row,i) => {
+      const bytes = content.result[i];
+      if (!bytes || bytes.byteLength !== row.size) throw new Error('Basket में अधूरी फ़ाइल है।');
+      return {name:row.name,mime:row.mime,b64:base64(bytes)};
+    });
+    return {version:1, originals, form:window.regWorkbench.export(), scanner:active.result?.scanner || null};
+  }
+  async function replace(copy, link) {
+    if (busy || locked() || copy.version !== 1 || !Array.isArray(copy.originals) || !copy.form?.fields) throw new Error('Basket बदल नहीं सके।');
+    if (copy.scanner && (!copy.scanner.fields || !copy.scanner.docs || !Array.isArray(copy.scanner.shared))) throw new Error('Scanner डेटा अधूरा है।');
+    const files = [];
+    for (const file of copy.originals) {
+      const bytes = unbase64(file.b64);
+      if (!supported(file) || !bytes.length || bytes.length > maxBytes) throw new Error('Basket में गलत फ़ाइल है।');
+      const hash = base64(await crypto.subtle.digest('SHA-256',bytes));
+      files.push({meta:{name:file.name,mime:file.mime,size:bytes.length,hash},bytes});
+    }
+    if (locked()) throw new Error('Unlock करके फिर खोलें।');
+    await transaction('readwrite',(items,content,state) => {
+      items.clear(); content.clear();
+      for (const file of files) {
+        const put = items.add(file.meta);
+        put.onsuccess = () => content.put(file.bytes.buffer,put.result);
+      }
+      state.put({token:randomId(),link,scanner:copy.scanner || null},'active');
+    });
+    window.regWorkbench.replace(copy.form);
+    close(); await refresh();
+  }
+  async function launch(batch, part) {
+    if (!window.CloudGSTNative.basketBridge) return window.CloudGSTNative.openRegWithFiles(JSON.stringify(batch));
+    const active = await editDraft(value => { value.session = randomId(); });
+    if (locked()) return;
+    const message = {session:active.session, label:active.link?.name || '', scanner:active.scanner, part};
+    const payload = base64(new TextEncoder().encode(JSON.stringify(message)));
+    // Use the existing chunked attachment transport, never a URL/query string.
+    window.CloudGSTNative.openRegWithFiles(JSON.stringify([
+      {name:'basket.v1',mime:'application/x-cloudgst-basket',b64:payload}, ...batch
+    ]));
+  }
+  let incoming = '';
+  window.__cgBasketChunk = (chunk, first, last) => {
+    incoming = first ? chunk : incoming + chunk;
+    if (last) {
+      const encoded = incoming; incoming = '';
+      window.__cgBasketReceive(new TextDecoder().decode(unbase64(encoded)));
+    }
+  };
+  window.__cgBasketReceive = async json => {
+    try {
+      const {session, scanner} = JSON.parse(json);
+      if (!session || !scanner?.fields || !scanner.docs || !Array.isArray(scanner.shared)) return;
+      const updated = await editDraft(value => {
+        if (value.session !== session) return false;
+        value.scanner = scanner;
+      });
+      if (updated) window.regCloud?.describe();
+    } catch (_) { if (!locked()) alert('Scanner data Basket में नहीं आया। खाली जगह जाँचें।'); }
+  };
 
   async function add(files) {
     const batch = new Map();
@@ -78,9 +173,10 @@
     <div class="basket-card bg-white rounded-2xl shadow-xl">
       <header class="flex items-center justify-between gap-2 px-4 py-3 bg-slate-900 text-white">
         <div><h2 class="font-bold text-sm">📥 Document Basket <span id="basketTotal"></span></h2>
-        <p class="text-xs text-slate-300">New Registration · सिर्फ़ इस डिवाइस पर</p></div>
+        <p id="basketActiveName" class="text-xs text-slate-300">New Registration · स्थानीय कॉपी</p></div>
         <button type="button" id="basketClose" aria-label="बंद करें" class="px-3 py-2 rounded-xl bg-slate-700">✕</button>
       </header>
+      <button type="button" id="basketCloud" class="text-indigo-800 font-bold bg-indigo-50 py-2 text-xs">☁ Client Files · Save / Open</button>
       <div id="basketTools" class="flex items-center justify-between gap-2 px-4 py-2 text-xs font-bold border-b">
         <label class="flex items-center gap-2"><input id="basketAll" type="checkbox"> सभी चुनें</label>
         <input type="file" id="basketPicker" accept="image/*,application/pdf,.pdf" multiple hidden>
@@ -224,10 +320,15 @@
   async function open() {
     if (locked()) return;
     back(); panel.hidden = false; selected.clear();
-    try { await refresh(); } catch (_) { status(storageError); }
+    try {
+      const active = await draft();
+      $('basketActiveName').textContent = (active?.link?.name || 'नई Basket') + ' · स्थानीय कॉपी';
+      await refresh();
+    } catch (_) { status(storageError); }
   }
   button.hidden = false;
   button.onclick = open;
+  $('basketCloud').onclick = () => { if (!busy && window.regCloud) { close(); window.regCloud.menu(); } };
   $('basketAll').onchange = e => { selected = new Set(e.target.checked ? rows.map(r => r.id) : []); render(); };
   $('basketClose').onclick = close;
   $('basketClear').onclick = () => remove();
@@ -248,15 +349,13 @@
       const data = await contentFor(row.id);
       if (token !== generation || locked()) return;
       if (!data || data.byteLength !== row.size) throw new Error('फ़ाइल अधूरी है। Basket दोबारा खोलें।');
-      const bytes = new Uint8Array(data), parts = [];
-      // Multiples of 3 keep base64 padding confined to the last chunk.
-      for (let off=0; off<bytes.length; off+=24576) parts.push(btoa(String.fromCharCode(...bytes.subarray(off,off+24576))));
-      batch.push({name:row.name, mime:row.mime, b64:parts.join('')});
+      batch.push({name:row.name, mime:row.mime, b64:base64(data)});
     }
-    window.CloudGSTNative.openRegWithFiles(JSON.stringify(batch));
+    await launch(batch);
     close(); // Keep originals until the user explicitly removes them.
   });
   if (lock) new MutationObserver(() => { if (locked()) close(); }).observe(lock,{attributes:true,attributeFilter:['class']});
-  window.regBasket = {open, add, supported, refresh, count:()=>rows.length};
+  window.regBasket = {open, close, add, supported, refresh, count:()=>rows.length,
+    draft, editDraft, launch, snapshot, replace, randomId, base64, unbase64, locked};
   refresh().catch(() => {});
 })();

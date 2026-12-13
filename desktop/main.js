@@ -427,6 +427,7 @@ function registerIpc() {
   const flushRegImports = (target) => {
     try {
       if (!target || target.isDestroyed()) return;
+      if (!target.getURL().startsWith('https://reg.gst.gov.in/')) return;
       const files = pendingRegImports;
       pendingRegImports = [];
       for (const f of files) {
@@ -484,6 +485,11 @@ function registerIpc() {
     }
   });
 
+  ipcMain.on('cg:basketReturn', (event,json) => {
+    if (event.sender !== regWinRef?.webContents || !event.sender.getURL().startsWith('https://reg.gst.gov.in/')) return;
+    if (!mainWin || mainWin.isDestroyed()) return;
+    mainWin.webContents.executeJavaScript(`window.__cgBasketReceive && window.__cgBasketReceive(${JSON.stringify(json)})`).catch(()=>{});
+  });
   ipcMain.on("cg:regScanStore", (_ev, arg) => {
     try {
       const file = REG_SCAN_STORE_FILE();

@@ -50,10 +50,10 @@
   })();
   </script>
 
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.4.2" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.4.2" />
-  <link rel="stylesheet" href="css/liquid-glass.css?v=6.4.2" />
-  <script src="vendor/pdf.min.js?v=6.4.2"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.4.3" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.4.3" />
+  <link rel="stylesheet" href="css/liquid-glass.css?v=6.4.3" />
+  <script src="vendor/pdf.min.js?v=6.4.3"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -159,7 +159,7 @@
     </div>
   </nav>
 
-  <!-- NEW GST REGISTRATION — workbench (v6.4.2): WhatsApp Import + Part A/B + Autofill bar -->
+  <!-- NEW GST REGISTRATION — workbench (v6.4.3): WhatsApp Import + Part A/B + Autofill bar -->
   <section id="pageNewRegMain" aria-label="New GST Registration" class="hidden max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28">
     <style>
       .reg-field label { display:block; font-size:11px; font-weight:800; color:#475569; margin-bottom:3px; letter-spacing:.02em; }
@@ -184,6 +184,18 @@
       </button>
     </div>
 
+    <div id="regCloudBar" hidden class="rounded-2xl border border-indigo-200 bg-indigo-50 p-3 mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0"><div id="cloudCurrent" class="text-sm font-bold text-indigo-950 truncate">📄 नई Basket</div>
+          <div id="cloudDetails" class="text-xs text-slate-600 mt-1"></div></div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-case="new">＋ New</button><button type="button" data-case="open">📂 Open</button>
+          <button type="button" data-case="save">💾 Save</button><button type="button" data-case="copy">Save As</button>
+          <button type="button" data-case="sync">↻ Sync</button>
+        </div>
+      </div>
+      <p class="text-xs text-indigo-800 mt-2">Scanner में बदलाव के बाद “Basket में रखें” दबाएँ। फिर यहाँ Save करें। दूसरे क्लाइंट के लिए पहले New दबाएँ।</p>
+    </div>
     <!-- 1) WhatsApp Quick Import -->
     <div id="regImportBox" class="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 mb-4">
       <div class="flex flex-wrap items-center gap-2 mb-2">
@@ -3170,7 +3182,7 @@
         </div>
 
         <div class="space-y-1.5">
-          <label for="syncSecretInput" class="block text-xs font-bold text-slate-700">🔐 Apps Script SYNC_SECRET (optional — security ke liye):</label>
+          <label for="syncSecretInput" class="block text-xs font-bold text-slate-700">🔐 Apps Script SYNC_SECRET (Cloud Basket के लिए ज़रूरी):</label>
           <div class="flex flex-col sm:flex-row gap-2">
             <input id="syncSecretInput" type="password" autocomplete="off" placeholder="Script Properties ka SYNC_SECRET (khaali chhodein agar set nahi)" class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:ring-2 focus:ring-indigo-500" />
             <button id="saveSyncSecretBtn" type="button" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 text-white hover:bg-slate-700 transition">Save Secret</button>
@@ -3427,19 +3439,54 @@
     Toast message
   </div>
 
+  <div hidden id="regCloud" role="dialog" aria-modal="true" aria-label="Registration client files">
+    <section class="rounded-2xl bg-white shadow-xl">
+      <header class="flex items-center justify-between p-4 bg-slate-900 text-white">
+        <h2 class="font-bold text-sm">☁ Registration · Client Files</h2>
+        <button type="button" id="cloudClose" aria-label="बंद करें" class="px-3 py-1 bg-slate-700 rounded-lg">✕</button>
+      </header>
+      <div class="p-4 space-y-3">
+        <div id="cloudMenu" class="flex flex-wrap gap-2">
+          <button type="button" data-case="new">＋ New</button><button type="button" data-case="open">📂 Open</button>
+          <button type="button" data-case="save">💾 Save</button><button type="button" data-case="copy">Save As</button>
+          <button type="button" data-case="sync">↻ Sync</button>
+        </div>
+        <div id="cloudStatus" role="status" class="text-sm font-semibold text-indigo-900 break-words"></div>
+        <form id="cloudUnlock" hidden class="space-y-2">
+          <label>Basket Password<input id="cloudPassword" type="password" autocomplete="off" minlength="12" required></label>
+          <label id="cloudRepeatRow">Password दोबारा डालें<input id="cloudRepeat" type="password" autocomplete="off"></label>
+          <p>सभी डिवाइस पर यही अलग पासवर्ड डालें। यह Cloud पर नहीं जाता। भूलने पर फ़ाइलें वापस नहीं मिलेंगी।</p>
+          <button type="submit">🔓 Unlock</button>
+        </form>
+        <form id="cloudNameForm" hidden class="space-y-3">
+          <label>Client Name<input id="cloudName" required maxlength="90" autocomplete="off"></label>
+          <label>Firm Name<input id="cloudFirm" maxlength="90" autocomplete="off"></label>
+          <label>Mobile<input id="cloudMobile" type="tel" maxlength="20" autocomplete="off"></label>
+          <p>सभी जमा फाइलें, Part A/B, PAN, Aadhaar, बैंक और Scanner के दस्तावेज़ एन्क्रिप्ट होकर आपके Drive में जाएँगे।</p>
+          <button type="submit">💾 Cloud में Save करें</button>
+        </form>
+        <div id="cloudChooser" hidden>
+          <input id="cloudSearch" type="search" placeholder="Client, Firm या Mobile खोजें" autocomplete="off" aria-label="Client खोजें">
+          <div id="cloudList"></div>
+        </div>
+        <button id="cloudContinue" hidden type="button">📥 Basket देखें</button>
+      </div>
+    </section>
+  </div>
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/reg-workbench.js?v=6.4.2"></script>
-  <script src="js/jna-pdf.js?v=6.4.2"></script>
-  <script src="js/initial-data.js?v=6.4.2"></script>
-  <script src="js/tracker-and-sync.js?v=6.4.2"></script>
-  <script src="js/reg-basket.js?v=6.4.2"></script>
-  <script src="js/etsy-parser.js?v=6.4.2"></script>
-  <script src="js/fee-module.js?v=6.4.2"></script>
-  <script src="js/json-generator.js?v=6.4.2"></script>
-  <script src="js/master-etsy.js?v=6.4.2"></script>
-  <script src="js/ui-helpers.js?v=6.4.2"></script>
+  <script src="js/reg-workbench.js?v=6.4.3"></script>
+  <script src="js/jna-pdf.js?v=6.4.3"></script>
+  <script src="js/initial-data.js?v=6.4.3"></script>
+  <script src="js/tracker-and-sync.js?v=6.4.3"></script>
+  <script src="js/reg-basket.js?v=6.4.3"></script>
+  <script src="js/reg-cloud.js?v=6.4.3"></script>
+  <script src="js/etsy-parser.js?v=6.4.3"></script>
+  <script src="js/fee-module.js?v=6.4.3"></script>
+  <script src="js/json-generator.js?v=6.4.3"></script>
+  <script src="js/master-etsy.js?v=6.4.3"></script>
+  <script src="js/ui-helpers.js?v=6.4.3"></script>
   <script src="vendor/fflate.js?v=0.8.2"></script>
-  <script src="js/gstr2b-parser.js?v=6.4.2"></script>
-  <script src="js/portal-module.js?v=6.4.2"></script>
+  <script src="js/gstr2b-parser.js?v=6.4.3"></script>
+  <script src="js/portal-module.js?v=6.4.3"></script>
 </body>
 </html>

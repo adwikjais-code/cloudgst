@@ -227,6 +227,10 @@
       return;
     }
     var native = window.CloudGSTNative;
+    if (native?.basketBridge && window.regBasket) {
+      window.regBasket.launch([], payload).catch(function () { toast('Basket नहीं खुली।'); });
+      return;
+    }
     if (native && typeof native.openRegWithData === 'function') {
       try {
         native.openRegWithData(JSON.stringify(payload));
@@ -320,6 +324,21 @@
     if (no) no.addEventListener('click', function () { state.rule14a = false; paint14a(); saveState(); });
     paint14a();
 
+    window.regWorkbench = {
+      export: function () {
+        var fields = {};
+        ALL_FIELDS.forEach(function (f) { if (typeof state.fields[f.key] === 'string') fields[f.key] = state.fields[f.key]; });
+        return {fields:fields,rule14a:state.rule14a};
+      },
+      replace: function (form) {
+        state = {fields:{}, rule14a:form.rule14a !== false};
+        ALL_FIELDS.forEach(function (field) {
+          if (typeof form.fields[field.key] === 'string') state.fields[field.key] = form.fields[field.key];
+        });
+        if (el('regImportText')) el('regImportText').value = '';
+        saveState(); render(); paint14a();
+      }
+    };
     var runA = el('regRunPartABtn');
     if (runA) runA.addEventListener('click', function () { runAutofill('A'); });
     var runB = el('regRunPartBBtn');
