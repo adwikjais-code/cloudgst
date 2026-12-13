@@ -1,7 +1,7 @@
 // New GST Registration — PAN / Aadhaar Scanner (on-device, nothing uploaded)
 //
 // In-app registration browser me drag panel khulta hai jisme:
-//   - 📷 PAN Scan + 📷 Aadhaar (Dono sides ek saath) buttons (camera ya gallery)
+//   - Shared Documents → प्रकार चुनें → PAN / Aadhaar Front / Aadhaar Back
 //   - OCR/QR decoding sirf device pe hota hai; image kabhi kisi server pe NAHI jati
 //   - Extracted fields (naam, pita ka naam — first/last, PAN no, DOB, gender,
 //     address, Aadhaar no) editable hain aur device pe SAVE hote hain
@@ -426,12 +426,13 @@
     try {
       if (kind !== 'aadhaar') return;
       if (!qr || parseAadhaarQrXml(qr) || !looksLikeSecureQr(qr)) return;
-      decodeSecureAadhaarQr(qr).then(function (parsed) {
+      return decodeSecureAadhaarQr(qr).then(function (parsed) {
         if (!parsed) return;
         applyParsed('aadhaar', parsed);
         renderFields();
         saveScan();
         setStatus('Secure QR decode ✓ — Aadhaar fields fill ho gaye (naam/DOB/gender/address/UID/PIN) — verify karke ⤵ se bharein.');
+        return true;
       });
     } catch (_) {}
   }
@@ -934,16 +935,6 @@
   // Aadhaar two-side scan: FRONT = identity (naam/DOB/Aadhaar no/gender), BACK = address (address/PIN/state/district)
   var AADHAAR_FRONT_KEYS = ['aadhaarNo', 'aadhaarFirst', 'aadhaarMiddle', 'aadhaarLast', 'gender', 'dobAadhaar'];
   var AADHAAR_BACK_KEYS = ['address', 'pincode', 'state', 'district'];
-  var pendingAadhaarSides = [];
-  function setPendingAadhaarSide(side) {
-    pendingAadhaarSides.length = 0;
-    if (side === 'front' || side === 'back') pendingAadhaarSides.push(side);
-  }
-
-  // Dual scan (dono sides ek saath): camera mode = 2 sequential shots; gallery mode = multi-select 2 photos
-  var dualScan = { mode: null, results: [], nativeSequence: false };
-  function resetDualScan() { dualScan.mode = null; dualScan.results = []; dualScan.nativeSequence = false; dualScan.queue = []; }
-
   var PAN_FIELDS = [
     { key: 'panFirst', label: 'First Name (Cardholder)' },
     { key: 'panMiddle', label: 'Middle Name' },
@@ -1120,6 +1111,7 @@
   }
 
   function saveRecord() {
+    if (waitForScans()) return;
     syncScanDataFromInputs();
     var hasAny = PAN_KEYS.concat(AADHAAR_KEYS).some(function (k) { return !!scanData[k]; }) || !!scanData.photoData;
     if (!hasAny) {
@@ -1160,6 +1152,7 @@
   }
 
   function openRecord(id) {
+    if (waitForScans()) return;
     var rec = null;
     savedRecords.forEach(function (r) { if (r.id === id) rec = r; });
     if (!rec) { setStatus('Record nahi mila.'); return; }
@@ -1222,6 +1215,7 @@
   }
 
   function newForm() {
+    if (waitForScans()) return;
     // Naya form — current khali, saved records jaise ke taise (dubara mil jayenge).
     scanData = emptyScanData();
     renderFields();
@@ -1316,6 +1310,7 @@
   }
 
   function clearScan() {
+    if (waitForScans()) return;
     // Sirf CURRENT data delete — saved records surakshit (v6.3.67). Records
     // mitane ke liye unki row ka 🗑️ hai. Native regScanClear poori store mita
     // deta tha (records bhi), isliye ab envelope overwrite se current khali karte hain.
@@ -2252,8 +2247,8 @@
             return !stored.some(function (s) { return s && s.name === it.name && s.size === it.size && s.data === it.data; });
           });
           sharedItems = stored.concat(fresh);
-          if (fresh.length) { try { persistShared().catch(function () {}); } catch (_) {} }
-        }
+          if (fresh.length) persistShared().catch(function () {});
+        } else if (sharedItems.length) persistShared().catch(function () {});
         try { db.close(); } catch (_) {}
         sharedReady = true; renderSharedBox();
       };
@@ -2316,6 +2311,7 @@
     }
   }
 
+  function isSharedPdf(it) { return it.mime === 'application/pdf' || /\.pdf$/i.test(it.name); }
   function renderSharedBox() {
     if (!panelEl) panelEl = document.getElementById('__cgRegScanPanel') || panelEl;
     var box = panelEl && panelEl.querySelector && panelEl.querySelector('#__cgRSShareBox');
@@ -2327,11 +2323,13 @@
     }
     sharedItems.forEach(function (it, i) {
       var isImg = isImageMime(it.mime) || isImageName(it.name);
+      var tags = (it.scanRoles || []).map(function (r) { return '✓ ' + scanLabels[r]; });
+      scanJobs.forEach(function (job) { if (job.item === it) tags.push('⏳ ' + scanLabels[job.role]); });
       html += '<div style="padding:5px 0;border-bottom:1px solid #e2e8f0;">' +
         '<div data-act="addto" data-i="' + i + '" style="display:flex;align-items:center;gap:6px;cursor:pointer;">' +
         (isImg ? '<img alt="" src="' + esc(sharedDataUrl(it)) + '" style="width:38px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;background:#fff;flex:0 0 auto;"/>' : '<span style="font-size:18px;flex:0 0 auto;">📄</span>') +
         '<div style="flex:1 1 auto;min-width:0;"><div style="font-size:10.5px;font-weight:800;color:#0f172a;word-break:break-all;">' + esc(it.name) + '</div>' +
-        '<div style="font-size:9.5px;color:#64748b;">' + esc(photoKB(it.size)) + '</div></div></div>' +
+        '<div style="font-size:9.5px;color:#64748b;">' + esc(photoKB(it.size)) + (tags.length ? ' · ' + esc(tags.join(' · ')) : '') + '</div></div></div>' +
         '<div style="display:flex;gap:4px;margin-top:3px;flex-wrap:wrap;">' +
         '<button type="button" data-act="addto" data-i="' + i + '" style="' + bs + 'background:' + (sharedMenuIdx === i ? '#4c1d95' : '#7c3aed') + ';">📁 प्रकार चुनें</button>' +
         '<button type="button" data-act="use" data-i="' + i + '" style="' + bs + 'background:#0ea5e9;flex:1 1 auto;">⤵ Form me lagao</button>' +
@@ -2340,6 +2338,16 @@
         '</div>' +
         (sharedMenuIdx === i
           ? '<div style="margin-top:5px;padding:6px;border:1px solid #c4b5fd;border-radius:8px;background:#f5f3ff;">' +
+            (isImg || isSharedPdf(it)
+              ? '<div style="font-size:10px;font-weight:800;color:#0f766e;margin:7px 0 4px;">🪪 Form data भरें · on-device</div>' +
+                '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;">' +
+                '<button type="button" data-act="toscan" data-k="pan" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 PAN</button>' +
+                (isImg ? '<button type="button" data-act="tophoto" data-i="' + i + '" style="' + bs + 'background:#0ea5e9;padding:8px 4px;">📸 Photo</button>' : '') +
+                '<button type="button" data-act="toscan" data-k="aadhaar" data-s="front" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 Aadhaar Front</button>' +
+                '<button type="button" data-act="toscan" data-k="aadhaar" data-s="back" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 Aadhaar Back</button>' +
+                '</div>' + (isSharedPdf(it) ? '<div style="font-size:10px;">PAN / Front: पेज 1 · Back: पेज 2, एक पेज हो तो पेज 1</div>' : '') +
+                '<div style="height:7px;"></div>'
+              : '') +
             '<div style="font-size:10px;font-weight:800;color:#4c1d95;margin-bottom:4px;">📁 Documents me add karo</div>' +
             '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;">' +
             VAULT_TYPES.map(function (ty) {
@@ -2347,15 +2355,6 @@
               return '<button type="button" data-act="addtype" data-i="' + i + '" data-t="' + ty.id + '" style="' + bs + 'background:' + (occ ? '#64748b' : '#7c3aed') + ';padding:8px 4px;">' + ty.label + (occ ? ' (पहले से है)' : '') + '</button>';
             }).join('') +
             '</div>' +
-            (isImg
-              ? '<div style="font-size:10px;font-weight:800;color:#0f766e;margin:7px 0 4px;">🪪 Scan / Photo (data nikalna)</div>' +
-                '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;">' +
-                '<button type="button" data-act="toscan" data-k="pan" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 PAN scan</button>' +
-                '<button type="button" data-act="tophoto" data-i="' + i + '" style="' + bs + 'background:#0ea5e9;padding:8px 4px;">📸 Photo</button>' +
-                '<button type="button" data-act="toscan" data-k="aadhaar" data-s="front" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 Aadhaar Front</button>' +
-                '<button type="button" data-act="toscan" data-k="aadhaar" data-s="back" data-i="' + i + '" style="' + bs + 'background:#16a34a;padding:8px 4px;">🪪 Aadhaar Back</button>' +
-                '</div>'
-              : '<div style="font-size:9.5px;color:#64748b;margin-top:6px;">PDF Documents me hi add hoti hai (PAN/Aadhaar scan/photo sirf image se).</div>') +
             '</div>'
           : '') +
         '</div>';
@@ -2365,7 +2364,7 @@
       (sharedItems.length ? '<button type="button" data-act="clearall" style="' + bs + 'background:' + (pendingSharedClearAll ? '#b91c1c' : '#64748b') + ';\">' + (pendingSharedClearAll ? 'Pakka? Sab hatao' : '🧹 Sab hatao') + '</button>' : '') +
       '</div>';
     box.innerHTML = '<button type="button" data-act="add" style="' + bs + 'background:#6d28d9;width:100%;padding:10px;font-size:12px;">＋ Photos / PDF एक साथ चुनें</button>' +
-      '<div style="font-size:11px;font-weight:700;padding:6px 0;">' + sharedItems.length + ' files · Bijli Bill / Khatauni / NOC / Bank</div>' + html;
+      '<div style="font-size:11px;font-weight:700;padding:6px 0;">' + sharedItems.length + ' files · PAN / Aadhaar / अन्य दस्तावेज़</div>' + html;
   }
 
   // Shared Documents ki file ko Documents ke kisi type (Bijli bill, Khatauni, Consent…) me daalo
@@ -2398,26 +2397,94 @@
     });
   }
 
-  // Shared photo ko PAN / Aadhaar scan me bhejo (OCR on-device). File Shared me rehti hai (galti ho to dobara try kar sakte ho).
+  // One job at a time: native OCR returns only the document kind, not the
+  // selected side. Keep the original file and its intended side together.
+  var scanJobs = [], nativeJob = null;
+  var scanLabels = { pan: 'PAN', front: 'Aadhaar Front', back: 'Aadhaar Back' };
+  function waitForScans() {
+    if (!scanJobs.length) return false;
+    setStatus('पहले ' + scanJobs.length + ' scan पूरे होने दें।');
+    return true;
+  }
   function sendSharedToScan(i, kind, side) {
-    var it = sharedItems[i];
-    if (!it || (kind !== 'pan' && kind !== 'aadhaar')) return;
-    var bytes;
-    try {
-      var u = atob(String(it.data || ''));
-      bytes = new Uint8Array(u.length);
-      for (var k = 0; k < u.length; k++) bytes[k] = u.charCodeAt(k);
-    } catch (_) { setStatus('File padh nahi payi.'); return; }
-    var f;
-    try { f = new File([bytes], String(it.name || 'photo.jpg'), { type: String(it.mime || 'image/jpeg') }); }
-    catch (_) { f = new Blob([bytes], { type: String(it.mime || 'image/jpeg') }); f.name = String(it.name || 'photo.jpg'); }
+    var item = sharedItems[i];
+    if (!item || (kind !== 'pan' && kind !== 'aadhaar')) return;
+    var role = kind === 'pan' ? 'pan' : side;
+    if (!scanLabels[role] || scanJobs.some(function (j) { return j.item === item && j.role === role; })) return;
     sharedMenuIdx = -1;
+    scanJobs.push({ item: item, kind: kind, side: side, role: role });
     renderSharedBox();
-    var sd = (kind === 'aadhaar') ? (side === 'back' ? 'back' : 'front') : null;
-    setPendingAadhaarSide(kind === 'aadhaar' ? sd : null);
-    setStatus('🔎 ' + (kind === 'pan' ? 'PAN' : 'Aadhaar ' + (sd === 'back' ? 'BACK' : 'FRONT')) + ' padh raha hai (on-device)…');
-    setPanelCollapsed(false);
-    processScanFile(f, kind, sd);
+    if (scanJobs.length === 1) runSharedScans();
+    else setStatus(scanLabels[role] + ' · scan queue में जोड़ा।');
+  }
+
+  async function sharedScanImage(job) {
+    var it = job.item;
+    if (!isSharedPdf(it)) return it.data;
+    var lib = ensurePdfLib();
+    if (!lib) throw Error('PDF reader उपलब्ध नहीं है।');
+    var task = lib.getDocument({ data: await blobToU8(dataUrlToBlob(sharedDataUrl(it))), isEvalSupported: false, disableFontFace: true, verbosity: 0 });
+    var pg;
+    try {
+      var pdf = await task.promise;
+      var number = job.side === 'back' && pdf.numPages > 1 ? 2 : 1;
+      pg = await pdfDefaultHooks.render(await pdf.getPage(number), 2200);
+      return await readFileAsBase64(await canvasToBlob(pg.canvas, 0.94));
+    } catch (_) { throw Error('PDF नहीं खुली। बिना password की PDF या photo चुनें।'); }
+    finally { if (pg) pdfDefaultHooks.free(pg); await task.destroy(); }
+  }
+
+  async function recognizeShared(job, b64) {
+    if (!window.CloudGSTNative || typeof window.CloudGSTNative.regScanProcess !== 'function') {
+      var file = dataUrlToBlob('data:' + (isSharedPdf(job.item) ? 'image/jpeg' : job.item.mime) + ';base64,' + b64);
+      var qr = tryQrDecode(imageToCanvas(await fileToImage(file), 1600));
+      if (!qr) throw Error('QR नहीं मिला। OCR के लिए CloudGST app में खोलें।');
+      return { qr: qr };
+    }
+    return new Promise(function (resolve, reject) {
+      // After a timeout do not attribute the late callback to a different side.
+      if (nativeJob) return reject(Error('पिछला scan बाकी है। जवाब न मिले तो registration दोबारा खोलें।'));
+      nativeJob = { kind: job.kind, resolve: resolve, reject: reject, timer: setTimeout(function () {
+        reject(Error('Scan timeout — जवाब न मिले तो registration दोबारा खोलें।'));
+      }, 45000) };
+      try { window.CloudGSTNative.regScanProcess(job.kind, b64); }
+      catch (e) { clearTimeout(nativeJob.timer); nativeJob = null; reject(e); }
+    });
+  }
+
+  function updateRawView(text, qr) {
+    var rawView = panelEl && panelEl.querySelector('#__cgRSRawText');
+    var rawWrap = panelEl && panelEl.querySelector('#__cgRSRawWrap');
+    if (!rawView || !rawWrap) return;
+    var rawTxt = text || '';
+    rawView.textContent = rawTxt && rawTxt !== 'ERROR'
+      ? rawTxt.slice(0, 4000)
+      : '(OCR text nahi mila' + (qr ? ' — sirf QR mila' : '') + ')';
+    rawWrap.style.display = 'block';
+  }
+
+  async function runSharedScans() {
+    while (scanJobs.length) {
+      var job = scanJobs[0], item = job.item, label = scanLabels[job.role];
+      try {
+        setStatus('🔎 ' + label + ' पढ़ रहे हैं…');
+        var result = await recognizeShared(job, await sharedScanImage(job));
+        if (sharedItems.indexOf(item) < 0) continue;
+        var qr = result.qr || null, text = result.text || null;
+        updateRawView(text, qr);
+        if (job.kind === 'pan' && parseAadhaarQrXml(qr)) throw Error('यह Aadhaar है। सही प्रकार चुनें।');
+        var found = applyScanResult(job.kind, qr, text, job.side);
+        var secure = await enhanceAadhaarSecureQr(job.kind, qr);
+        if (found || secure) {
+          sharedItems.forEach(function (it) {
+            if (Array.isArray(it.scanRoles)) it.scanRoles = it.scanRoles.filter(function (r) { return r !== job.role; });
+          });
+          item.scanRoles = (item.scanRoles || []).concat(job.role);
+          if (sharedReady) await persistShared().catch(function () { setStatus('Scan हुआ, file label केवल इस session में है।'); });
+        }
+      } catch (e) { setStatus(label + ': ' + (e.message || 'Scan नहीं हुआ।')); }
+      finally { scanJobs.shift(); renderSharedBox(); }
+    }
   }
 
   function onSharedClick(ev) {
@@ -2425,6 +2492,7 @@
     if (!b) return;
     ev.preventDefault(); ev.stopPropagation();
     var act = b.getAttribute('data-act'), i = parseInt(b.getAttribute('data-i'), 10);
+    if (['addtype', 'del', 'clearall'].indexOf(act) >= 0 && waitForScans()) return;
     if (act === 'addto') {
       sharedMenuIdx = (sharedMenuIdx === i) ? -1 : i;
       renderSharedBox();
@@ -2652,19 +2720,10 @@
         '.__cgRSHead{display:flex;align-items:center;gap:6px;margin-bottom:8px;}' +
         '.__cgRSTitle{font-size:13px;font-weight:800;color:#0f172a;flex:1 1 auto;}' +
         '.__cgRSIconBtn{border:none;background:#e2e8f0;color:#0f172a;border-radius:8px;width:28px;height:28px;cursor:pointer;font-size:13px;font-weight:800;}' +
-        '.__cgRSScanRow{display:flex;gap:6px;margin:6px 0;}' +
-        '.__cgRSScanBtn{flex:1 1 auto;border:none;border-radius:10px;padding:9px 6px;font-size:12px;font-weight:800;color:#fff;cursor:pointer;}' +
-        '#__cgRSPanBtn{background:#16a34a;}' +
         '#__cgRSStatus{font-size:10.5px;color:#475569;min-height:14px;margin:2px 2px 6px;}' +
         '.__cgRSGroup{font-size:11px;font-weight:800;color:#1e293b;margin:6px 2px 4px;display:flex;align-items:center;gap:6px;}' +
         '.__cgRSClear{background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;font-size:10.5px;padding:3px 8px;cursor:pointer;font-weight:800;margin-left:auto;}' +
         '#__cgRSFab{display:none;align-items:center;justify-content:center;width:46px;height:46px;border-radius:23px;border:none;background:#12265C;color:#fff;font-size:22px;cursor:pointer;box-shadow:0 6px 18px rgba(18,38,92,.45);}' +
-        '.__cgRSMenuWrap{position:relative;}' +
-        '.__cgRSChoiceMenu{display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:10;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 10px 28px rgba(2,6,23,.28);padding:6px;flex-direction:column;gap:4px;}' +
-        '.__cgRSChoiceMenu.open{display:flex;}' +
-        '.__cgRSChoiceItem{border:none;background:#f8fafc;border-radius:8px;padding:9px 10px;font-size:11.5px;font-weight:800;text-align:left;cursor:pointer;color:#0f172a;}' +
-        '.__cgRSChoiceItem:active{background:#e2e8f0;}' +
-        '.__cgRSSideBtn{flex:1 1 auto;border:1.5px solid #7c3aed;color:#4c1d95;background:#f5f3ff;border-radius:10px;padding:6px 4px;font-size:11px;font-weight:800;cursor:pointer;line-height:1.3;}' +
       '</style>' +
       '<button id="__cgRSFab" title="PAN / Aadhaar Scan">🪪</button>' +
       '<div id="__cgRSCard">' +
@@ -2674,28 +2733,10 @@
             '<button type="button" class="__cgRSIconBtn" id="__cgRSMin" title="Minimize">—</button>' +
             '<button type="button" class="__cgRSIconBtn" id="__cgRSClose" title="Hide">✕</button>' +
           '</div>' +
-          '<div class="__cgRSScanRow">' +
-            '<div class="__cgRSMenuWrap" style="flex:1 1 auto;">' +
-              '<button type="button" id="__cgRSPanBtn" class="__cgRSScanBtn" style="width:100%;">📷 PAN Scan</button>' +
-              '<div class="__cgRSChoiceMenu" id="__cgRSPanMenu">' +
-                '<button type="button" class="__cgRSChoiceItem" data-act="camera">📷 Camera se scan</button>' +
-                '<button type="button" class="__cgRSChoiceItem" data-act="gallery">📁 Gallery/photos se chunein</button>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="__cgRSMenuWrap" style="margin:0 2px 4px;">' +
-            '<button type="button" id="__cgRSAadDualBtn" class="__cgRSSideBtn" style="display:block;width:100%;margin:0;background:#6d28d9;border-color:#6d28d9;color:#fff;font-size:11.5px;padding:8px 4px;">📷 Aadhaar — Dono sides ek saath<span style="display:block;font-size:9px;font-weight:600;color:#e9d5ff;">back to back: FRONT, phir BACK photos — fields auto-merge</span></button>' +
-            '<div class="__cgRSChoiceMenu" id="__cgRSAadDualMenu">' +
-              '<button type="button" class="__cgRSChoiceItem" data-act="camera">📷 Camera — FRONT phir BACK (2 shots)</button>' +
-              '<button type="button" class="__cgRSChoiceItem" data-act="gallery">📁 Gallery se 2 photos chunein</button>' +
-            '</div>' +
-          '</div>' +
-          '<input type="file" accept="image/*" id="__cgRSPanFile" style="display:none" />' +
-          '<input type="file" accept="image/*" id="__cgRSAadDualFile" multiple style="display:none" />' +
           '<input type="file" accept="image/*" id="__cgRSPhotoFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSDocFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSShareFile" multiple style="display:none" />' +
-          '<div id="__cgRSStatus">Form ka field focus karke kisi row ke ⤵ dabayein.</div>' +
+          '<div id="__cgRSStatus">फाइल पर प्रकार चुनें → PAN / Aadhaar Front / Back।</div>' +
           '<div class="__cgRSGroup">📥 Shared Documents <span style="font-weight:600;color:#64748b;font-size:9px;">— Photo / PDF चुनें, फिर हर फाइल का प्रकार चुनें</span></div>' +
           '<div id="__cgRSShareBox" style="margin:0 2px 8px;padding:2px 8px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
           '<div class="__cgRSGroup">📁 Saved Records <span style="font-weight:600;color:#64748b;font-size:9px;">— PAN naam se save, tap se pura data wapas</span></div>' +
@@ -2725,73 +2766,6 @@
     host.querySelector('#__cgRSClose').addEventListener('click', function () { setPanelCollapsed(true); });
     host.querySelector('#__cgRSFab').addEventListener('click', function () { setPanelCollapsed(false); });
     host.querySelector('#__cgRSClearBtn').addEventListener('click', function () { clearScan(); });
-    function openScan(kind, side) {
-      setPendingAadhaarSide(kind === 'aadhaar' ? side || null : null);
-      var nativeCam = window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function';
-      var label = side === 'front' ? 'Aadhaar FRONT' : side === 'back' ? 'Aadhaar BACK' : 'card';
-      if (nativeCam) {
-        setStatus('Camera khul raha hai — ' + label + ' ko frame karke photo lein…');
-        try { window.CloudGSTNative.regScanCamera(kind); return; } catch (_) { /* gallery pe gir jayein */ }
-      }
-      var sel = kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadDualFile';
-      var input = host.querySelector(sel);
-      if (input) input.click();
-    }
-    window.__cgRegScanCameraFallback = function (kind) {
-      setStatus('Camera available nahi — gallery/photos se chunein.');
-      if (kind !== 'pan' && dualScan.mode) resetDualScan();   // native dual sequence gir gaya — state saaf karo
-      setPendingAadhaarSide(kind === 'aadhaar' ? 'front' : null);
-      var sel = kind === 'pan' ? '#__cgRSPanFile' : '#__cgRSAadDualFile';
-      var input = host.querySelector(sel);
-      if (input) input.click();
-    };
-    window.__cgRegScanCameraCancelled = function () {
-      setPendingAadhaarSide(null);
-      if (dualScan.mode) {
-        var got = dualScan.results.length;
-        if (got >= 1) {
-          setStatus('Camera band ho gaya — ek photo mil gayi, wahi apply kar rahe hain…');
-          finalizeDualScan();
-          return;
-        }
-        resetDualScan();
-        setStatus('Camera band ho gaya — dobara 📷 Dono sides dabayein.');
-        return;
-      }
-      setStatus('Camera band ho gaya — dobara 📷 dabayein.');
-    };
-    function hasNativeCam() { return !!(window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function'); }
-    function closeChoiceMenus() {
-      var open = host.querySelectorAll('.__cgRSChoiceMenu.open');
-      for (var i = 0; i < open.length; i++) open[i].classList.remove('open');
-    }
-    function toggleChoiceMenu(id) {
-      var menu = host.querySelector('#' + id);
-      if (!menu) return;
-      var willOpen = !menu.classList.contains('open');
-      closeChoiceMenus();
-      if (willOpen) menu.classList.add('open');
-    }
-    function pickFrom(sel) { var input = host.querySelector(sel); if (input) input.click(); }
-    host.querySelector('#__cgRSPanBtn').addEventListener('click', function () {
-      if (!hasNativeCam()) { openScan('pan'); return; }   // web/browser: seedha gallery/photos picker
-      toggleChoiceMenu('__cgRSPanMenu');
-    });
-    host.querySelector('#__cgRSPanMenu [data-act="camera"]').addEventListener('click', function () { closeChoiceMenus(); openScan('pan'); });
-    host.querySelector('#__cgRSPanMenu [data-act="gallery"]').addEventListener('click', function () { closeChoiceMenus(); pickFrom('#__cgRSPanFile'); });
-    host.querySelector('#__cgRSAadDualMenu [data-act="camera"]').addEventListener('click', function () { closeChoiceMenus(); startDualCameraScan(); });
-    host.querySelector('#__cgRSAadDualMenu [data-act="gallery"]').addEventListener('click', function () { closeChoiceMenus(); pickFrom('#__cgRSAadDualFile'); });
-    document.addEventListener('click', function (ev) {
-      var t = ev.target;
-      var inside = t && t.closest && (t.closest('.__cgRSChoiceMenu') || t.closest('#__cgRSPanBtn') || t.closest('#__cgRSAadDualBtn'));
-      if (!inside) closeChoiceMenus();
-    }, true);
-    host.querySelector('#__cgRSPanFile').addEventListener('change', function (ev) { handleFile(ev, 'pan'); });
-    host.querySelector('#__cgRSAadDualBtn').addEventListener('click', function () {
-      if (!hasNativeCam()) { startDualCameraScan(); return; }   // web: seedha 2-photo picker
-      toggleChoiceMenu('__cgRSAadDualMenu');
-    });
-    host.querySelector('#__cgRSAadDualFile').addEventListener('change', function (ev) { handleDualFiles(ev); });
     host.querySelector('#__cgRSPhotoFile').addEventListener('change', function (ev) {
       var inp = ev.target, f = inp && inp.files && inp.files[0];
       try { if (inp) inp.value = ''; } catch (_) {}
@@ -2978,67 +2952,13 @@
       ask(control);
     }, true);
   })();
-  function updateRawView(text, qr) {
-    var rawView = panelEl && panelEl.querySelector('#__cgRSRawText');
-    var rawWrap = panelEl && panelEl.querySelector('#__cgRSRawWrap');
-    if (!rawView || !rawWrap) return;
-    var rawTxt = text || '';
-    rawView.textContent = rawTxt && rawTxt !== 'ERROR'
-      ? rawTxt.slice(0, 4000)
-      : '(OCR text nahi mila' + (qr ? ' — sirf QR mila' : '') + ')';
-    rawWrap.style.display = 'block';
-  }
   window.__cgRegScanProcessed = function (kind, payload) {
-    try { if (window.__cgRSWatchdog) { clearTimeout(window.__cgRSWatchdog); window.__cgRSWatchdog = null; } } catch (_) {}
-    try {
-      var obj = payload && typeof payload === 'object' ? payload : JSON.parse(String(payload || '{}'));
-      var qr0 = obj && obj.qr ? String(obj.qr) : null;
-      var text0 = obj && obj.text ? String(obj.text) : null;
-      var sideHint = obj && (obj.side === 'front' || obj.side === 'back') ? obj.side : null;
-      if (dualScan.mode) {
-        if (pendingAadhaarSides.length) pendingAadhaarSides.shift();
-        dualScan.results.push({ qr: qr0, text: text0, side: sideHint });
-        try { enhanceAadhaarSecureQr('aadhaar', qr0); } catch (_) {}
-        try { updateRawView(text0, qr0); } catch (_) {}
-        if (dualScan.nativeSequence) {          // aadhaar_dual: native back-to-back capture — camera JS se dubara nahi kholna
-          if (dualScan.results.length < 2) {
-            setStatus(sideHint === 'back' ? 'Back ✓ — Front bhi processing me hai…' : 'Front ✓ ho gaya — Back bhi processing me hai…');
-            armNativeDualWatchdog();
-            return;
-          }
-          finalizeDualScan();
-          return;
-        }
-        if (dualScan.mode === 'camera' && dualScan.results.length === 1) {
-          setStatus('Front ✓ ho gaya — ab CARD KA BACK side dikhayein (camera 1-2 sec me dobara khulega)…');
-          setTimeout(function () {
-            openAadhaarCamera('back');
-          }, 1500);
-          return;
-        }
-        if (dualScan.results.length < 2) {
-          setStatus('Photo 1/2 ho gayi — doosri scan ho rahi hai…');
-          if (dualScan.mode === 'gallery' && dualScan.queue && dualScan.queue.length) {
-            processScanFile(dualScan.queue.shift(), 'aadhaar', 'back');
-          }
-          return;
-        }
-        finalizeDualScan();
-        return;
-      }
-      var side = pendingAadhaarSides.length ? pendingAadhaarSides.shift() : null;
-      if (!side && String(kind || '') === 'aadhaar') {
-        try {
-          var sc0 = scoreAadhaarSide(text0, qr0);
-          if ((sc0.label === 'front' || sc0.label === 'back') && Math.abs(sc0.frontScore - sc0.backScore) >= 2) side = sc0.label;
-        } catch (_) {}
-      }
-      try { enhanceAadhaarSecureQr(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null); } catch (_) {}
-      try { updateRawView(obj && obj.text ? String(obj.text) : '', obj && obj.qr ? String(obj.qr) : null); } catch (_) {}
-      applyScanResult(String(kind || 'pan'), obj && obj.qr ? String(obj.qr) : null, obj && obj.text ? String(obj.text) : null, side);
-    } catch (e) {
-      setStatus('Scan parse fail — clear photo try karein.');
-    }
+    var job = nativeJob;
+    if (!job || job.kind !== kind) return;
+    nativeJob = null;
+    clearTimeout(job.timer);
+    try { job.resolve(typeof payload === 'string' ? JSON.parse(payload) : payload); }
+    catch (err) { job.reject(err); }
   };
 
   window.__cgRegScanLoaded = function (json) {
@@ -3171,7 +3091,7 @@
     var tag = side === 'front' ? 'FRONT' : 'BACK';
     var via = (qr && text) ? 'QR + OCR se' : (qr ? 'QR se' : (text ? 'OCR se' : ''));
     if (got.length) {
-      setStatus(tag + ' side scan ✓ ' + via + ': ' + got.join(', ') + ' mile' + (side === 'front' ? ' — ab 📷 Back scan karein (address ke liye).' : '.'));
+      setStatus(tag + ' side scan ✓ ' + via + ': ' + got.join(', ') + ' mile' + (side === 'front' ? ' — address के लिए Aadhaar Back चुनें।' : '.'));
       return true;
     }
     if (text === 'ERROR' || (!qr && !text)) {
@@ -3181,100 +3101,6 @@
     setStatus(tag + ' side padha gaya par is side ke fields nahi mile — sahi side ki photo hai? Clear, poori photo try karein.');
     return false;
   }
-  // Dual scan ka result merge: dono images classify -> sahi side -> fields -> ek saath render
-  function finalizeDualScan() {
-    var res = dualScan.results.slice();
-    resetDualScan();
-    if (!res.length) { setStatus('Dono sides scan nahi ho payi — dobara try karein.'); return; }
-    var assign = assignDualSides(res);
-    var single = res.length === 1;
-    var singleQr = single && res[0].qr && parseAadhaarQrXml(res[0].qr);
-    if (singleQr) {
-      assign = [{ side: 'front', idx: 0 }, { side: 'back', idx: 0 }];   // QR me poora data — dono sides bharo
-    }
-    if (assign.length >= 2) {
-      resetKindFields('aadhaar');
-    } else {
-      assign.forEach(function (a) {      // sirf wahi side saaf karo jo ab scan hui; doosri side surakshit
-        (a.side === 'front' ? AADHAAR_FRONT_KEYS : AADHAAR_BACK_KEYS).forEach(function (k) { scanData[k] = ''; });
-      });
-    }
-    var parts = [];
-    assign.forEach(function (a) {
-      var r = applySideValues(a.side, res[a.idx].qr, res[a.idx].text);
-      var tag = a.side === 'front' ? 'Front' : 'Back';
-      parts.push(tag + ': ' + (r.found.length ? r.found.join(', ') : 'kuch nahi mila'));
-    });
-    if (assign.length < res.length) parts.push('(1 photo classify nahi hui — order se assign kiya)');
-    renderFields(); saveScan();
-    setPanelCollapsed(false);
-    toast('Aadhaar front + back scan ho gaya ✓');
-    setStatus('Dono sides merge ho gaya ✓ — ' + parts.join(' | ') + ' — verify karke ⤵ se bharein.');
-  }
-  // Aadhaar camera (re)open — module scope se callable (openScan sirf ensurePanel ke closure me hai)
-  function openAadhaarCamera(side) {
-    setPendingAadhaarSide(side);
-    setPanelCollapsed(false);
-    var label = side === 'back' ? 'CARD KA BACK side' : 'CARD KA FRONT side';
-    setStatus('Camera khul raha hai — ' + label + ' ki photo lein…');
-    try {
-      if (window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function') {
-        window.CloudGSTNative.regScanCamera('aadhaar');
-        return;
-      }
-    } catch (_) { /* gallery/file pe gir jayein */ }
-    var input = panelEl && panelEl.querySelector('#__cgRSAadDualFile');
-    if (input) input.click();
-  }
-  // Safety net: native camera sequence ke 2nd result ke na aane par bhi flow dobhi na rahe
-  function armNativeDualWatchdog() {
-    try { if (window.__cgRSWatchdog) clearTimeout(window.__cgRSWatchdog); } catch (_) {}
-    window.__cgRSWatchdog = setTimeout(function () {
-      if (!dualScan.mode) return;
-      if (dualScan.results.length >= 1) {
-        setStatus('Back side scan timeout — jo photo mili wahi apply kar rahe hain…');
-        finalizeDualScan();
-      } else {
-        resetDualScan();
-        setStatus('Scan timeout — dobara try karein.');
-      }
-    }, 90000);
-  }
-  function startDualCameraScan() {
-    var nativeCam = window.CloudGSTNative && typeof window.CloudGSTNative.regScanCamera === 'function';
-    if (nativeCam) {
-      dualScan.mode = 'camera';
-      dualScan.results = [];
-      dualScan.nativeSequence = true;   // native dono shots ek ke baad ek khud dikhayega
-      setPendingAadhaarSide('front');
-      setPanelCollapsed(false);
-      setStatus('Camera khul raha hai — pehle FRONT photo lo, BACK wala camera khud khulega…');
-      armNativeDualWatchdog();
-      try { window.CloudGSTNative.regScanCamera('aadhaar_dual'); return; } catch (_) { resetDualScan(); /* gallery pe gir jayein */ }
-    }
-    var input = panelEl && panelEl.querySelector('#__cgRSAadDualFile');
-    if (input) input.click();
-  }
-  function handleDualFiles(ev) {
-    var files = Array.prototype.slice.call((ev && ev.target && ev.target.files) || []).slice(0, 2);
-    try { if (ev && ev.target) ev.target.value = ''; } catch (_) {}
-    if (!files.length) return;
-    setPanelCollapsed(false);
-    if (files.length === 1) {   // sirf ek chuni — side photo ke content se apne aap pehchani jayegi (front/back)
-      setPendingAadhaarSide(null);
-      setStatus('Ek photo chuni — Front ya Back apne aap pehchan rahe hain…');
-      processScanFile(files[0], 'aadhaar', null);
-      return;
-    }
-    dualScan.mode = 'gallery';
-    dualScan.results = [];
-    dualScan.nativeSequence = false;
-    dualScan.queue = files.slice(1);      // doosri photo pehli ka result aane ke BAAD hi scan hogi
-    setPendingAadhaarSide(null);
-    setStatus('Photo 1/2 scan ho rahi hai…');
-    processScanFile(files[0], 'aadhaar', 'front');
-  }
-
   // QR-pan (structured) wins per-field; OCR fills baaki; weak QR panNo sirf tab jab OCR me panNo na ho
   function mergePanParsed(qrPan, ocr) {
     if (!qrPan && !ocr) return null;
@@ -3303,76 +3129,6 @@
       scanData.aadhaarMiddle = parsed.aadhaarMiddle;
       scanData.aadhaarLast = parsed.aadhaarLast;
     }
-  }
-
-  function browserFallback(file, kind) {
-    setStatus('QR scan try ho raha hai…');
-    fileToImage(file).then(function (img) {
-      var canvas = imageToCanvas(img, 1600);
-      var qr = tryQrDecode(canvas);
-      if (dualScan.mode === 'gallery') {          // browser me OCR bridge nahi — QR-only dual
-        if (pendingAadhaarSides.length) pendingAadhaarSides.shift();
-        dualScan.results.push({ qr: qr || null, text: null });
-        if (dualScan.results.length < 2) {
-          setStatus('Ek photo ho gayi — QR doosri se try ho raha hai…');
-          if (dualScan.queue && dualScan.queue.length) processScanFile(dualScan.queue.shift(), 'aadhaar', 'back');
-          return;
-        }
-        finalizeDualScan();
-        return;
-      }
-      if (qr) {
-        if (applyScanResult(kind, qr, null)) return;
-        setStatus('QR mila par data samajh nahi aaya — app ke in-app window me try karein.');
-        return;
-      }
-      setStatus('QR nahi mila; is browser me OCR bridge nahi hai — app ke in-app registration window me try karein.');
-    }).catch(function () {
-      setStatus('Image load fail — clear photo try karein.');
-    });
-  }
-
-  function processScanFile(file, kind, side) {
-    readFileAsBase64(file).then(function (b64) {
-      var nativeProcess = window.CloudGSTNative && typeof window.CloudGSTNative.regScanProcess === 'function'
-        ? window.CloudGSTNative.regScanProcess
-        : null;
-      if (nativeProcess) {
-        try {
-          nativeProcess.call(window.CloudGSTNative, kind, b64);
-          setStatus('On-device scan chal raha hai…');
-          try { if (window.__cgRSWatchdog) clearTimeout(window.__cgRSWatchdog); } catch (_) {}
-          window.__cgRSWatchdog = setTimeout(function () {
-            if (dualScan.mode) {
-              if (dualScan.results.length >= 1) {
-                setStatus('Doosri photo ka result nahi aaya — jo photo mili wahi apply kar rahe hain…');
-                finalizeDualScan();
-              } else {
-                resetDualScan();
-                setStatus('Scan timeout — clear/seedhi photo ke saath dobara try karein.');
-              }
-              return;
-            }
-            setStatus('Scan timeout — clear/seedhi photo ke saath dobara try karein.');
-          }, 45000);
-          return;
-        } catch (_) { /* fall through to browser fallback */ }
-      }
-      browserFallback(file, kind);
-    }).catch(function () {
-      setStatus('File read fail — dobara try karein.');
-    });
-  }
-
-  function handleFile(ev, kind, side) {
-    var input = ev && ev.target;
-    var file = input && input.files && input.files[0];
-    try { if (input) input.value = ''; } catch (_) {}
-    if (!file) return;
-    setPendingAadhaarSide(kind === 'aadhaar' ? side || null : null);
-    setStatus((side === 'front' ? 'Aadhaar FRONT' : side === 'back' ? 'Aadhaar BACK' : 'Document') + ' padh raha hai (on-device)…');
-    setPanelCollapsed(false);
-    processScanFile(file, kind, side);
   }
 
   function installUI() {
