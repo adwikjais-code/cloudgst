@@ -3045,7 +3045,7 @@
     refreshPageButton();
     var section = btn.dataset.step;
     if (section === 'unsupported') { setStatus('यह पेज पहचान नहीं आया। सही tab या form खोलें, या ⤵ इस्तेमाल करें।'); return; }
-    if (previous !== section) { setStatus('पेज बदल गया है। बटन जाँचकर दोबारा दबाएँ।'); return; }
+    if (previous !== section && previous !== 'unsupported') { setStatus('पेज बदल गया है। बटन जाँचकर दोबारा दबाएँ।'); return; }
     if (section === 'signatory' && !panelEl.querySelector('#__cgRSSameSigner').checked) {
       setStatus('PAN वाला व्यक्ति ही signatory है तो ऊपर पुष्टि करें। अन्यथा जानकारी खुद भरें।'); return;
     }

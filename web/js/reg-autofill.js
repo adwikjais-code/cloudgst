@@ -85,9 +85,11 @@
       return !/(non|practitioner|deductor|collector|tourist|evec|evc)/.test(h);
     }
 
-    function step() {
-      flags.tries++;
-      if (flags.tries > MAX_TRIES) return;
+    function step(recheck) {
+      if (recheck === true) {
+        // The portal can recreate the dropdowns after the first render.
+        flags.amaSel = flags.stateSel = flags.email = false;
+      } else if (++flags.tries > MAX_TRIES) return;
 
       // Part A defaults must not leak into a later address or contact step.
       if (currentSection() !== 'registration') return;
@@ -97,7 +99,8 @@
         var radios = document.querySelectorAll('input[type="radio"]');
         for (var i = 0; i < radios.length; i++) {
           var r = radios[i];
-          var hint = nearbyText(r) + ' ' + (r.value || '') + ' ' + (r.name || '') + ' ' + (r.id || '');
+          if (!visiblePortalNode(r) || r.disabled) continue;
+          var hint = controlHint(r) + ' ' + (r.value || '');
           if (looksLikeTaxpayer(hint)) {
             if (!r.checked) { try { r.click(); } catch (_) {} }
             flags.amaSel = true;
@@ -109,11 +112,15 @@
           var sels = document.querySelectorAll('select');
           for (var j = 0; j < sels.length; j++) {
             var s = sels[j];
-            if (s.dataset.cgAtu === '1') { flags.amaSel = true; break; }
+            if (!visiblePortalNode(s) || s.disabled) continue;
             var cur = s.options && s.options[s.selectedIndex];
-            if (cur && looksLikeTaxpayer(cur.text || '')) { s.dataset.cgAtu = '1'; flags.amaSel = true; break; }
+            if (cur && looksLikeTaxpayer(cur.text || '')) { flags.amaSel = true; break; }
             var o = findOption(s, TAXPAYER_RE);
-            if (o) { setSelect(s, o); s.dataset.cgAtu = '1'; flags.amaSel = true; break; }
+            if (o) {
+              if (!cur || !cur.value || /^[-\s]*(?:please )?(select|choose|i am a)/i.test(cur.text)) setSelect(s, o);
+              flags.amaSel = true;
+              break;
+            }
           }
         }
         // 1c) Angular Material mat-select / ng-select fallback
@@ -150,7 +157,7 @@
         var sels2 = document.querySelectorAll('select');
         for (var k = 0; k < sels2.length; k++) {
           var s2 = sels2[k];
-          if (s2.dataset.cgUp === '1') { flags.stateSel = true; break; }
+          if (!visiblePortalNode(s2) || s2.disabled) continue;
           var cur2 = s2.options && s2.options[s2.selectedIndex];
           var curTxt = cur2 ? String(cur2.text || '') : '';
           if (UP_RE.test(curTxt)) { s2.dataset.cgUp = '1'; flags.stateSel = true; break; }
@@ -199,10 +206,12 @@
 
       // ---- 3) Email -> default ----
       if (!flags.email) {
-        var em = document.querySelector(
+        var em = Array.from(document.querySelectorAll(
           'input[type="email"], input[name*="email" i], input[id*="email" i], ' +
           'input[placeholder*="email" i], input[formcontrolname*="email" i]'
-        );
+        )).find(function (el) {
+          return visiblePortalNode(el) && !el.disabled && !el.readOnly && !/otp|confirm|alternate|verify|captcha/.test(controlHint(el));
+        });
         if (em) {
           if (!String(em.value || '').trim()) setText(em, EMAIL);
           try { em.dataset.cgEmail = '1'; } catch (_) {}
@@ -314,7 +323,9 @@
       document.querySelectorAll(selector).forEach(function (el) {
         if (!visiblePortalNode(el)) return;
         var text = (el.innerText || el.getAttribute('aria-label') || '').toLowerCase().replace(/^\s*\d+[.)\s-]*/, '').replace(/\s+/g,' ').trim();
-        if (text.length > 90) return;
+        // The government masthead is present on every step. It is not the
+        // Goods & Services tab. An inactive next-step caption is not an OTP form.
+        if (text.length > 90 || /goods\s+(?:and|&)\s+services\s+tax\b/.test(text)) return;
         if (/additional place|authori[sz]ed representative|state specific|aadhaar authentication|otp verification/.test(text)) found.add('unsupported');
         else Object.keys(sections).forEach(function (key) { if (sections[key][1].test(text)) found.add(key); });
       });
@@ -322,19 +333,28 @@
     }
     function currentSection() {
       var active = sectionFrom('[aria-current="step"], [role="tab"][aria-selected="true"], [role="tab"].active, li.active, .nav-link.active, .step.active, .tab.active, .active-step');
+      if (active && active !== 'registration') return active;
+      var controls = Array.from(document.querySelectorAll('input:not([type=hidden]),select,textarea')).filter(visiblePortalNode);
+      var hints = controls.map(controlHint);
+      function has(re) { return hints.some(function (h) { return re.test(h); }); }
+      var checked = controls.filter(function (el) { return el.type === 'radio' && el.checked; });
+      if (checked.some(function (el) { return /temporary reference|\btrn\b/.test(controlHint(el)) || /^trn$/i.test(el.value); })) return 'unsupported';
+      // User Credentials and OTP Verification both appear in the progress bar.
+      // Prefer the visible first-step controls over those static captions.
+      var newRegistration = checked.some(function (el) { return /new registration/.test(controlHint(el)); });
+      var taxpayer = controls.some(function (el) { return el.tagName === 'SELECT' && findOption(el,TAXPAYER_RE); });
+      var statePicker = controls.some(function (el) { return el.tagName === 'SELECT' && findOption(el,UP_RE); });
+      var role = taxpayer || has(/i am a\b|registration type|register as/);
+      var identity = has(/legal\s*name|\blgl?\s*nm\b|name of (the )?business/) && has(/\bpan\b|permanent account/);
+      if ((newRegistration || role) && (identity || statePicker || has(/\bstate\b|e ?mail/))) return 'registration';
       var heading = active || sectionFrom('h1,h2,h3,h4,h5,legend,[role="heading"],.panel-title');
       if (heading && heading !== 'registration') return heading;
-      // Part A often has no heading. Never infer it from a lone PAN or mobile field.
-      var hints = Array.from(document.querySelectorAll('input:not([type=hidden]),select,textarea')).filter(visiblePortalNode).map(controlHint);
-      function has(re) { return hints.some(function (h) { return re.test(h); }); }
       if (has(/\bifsc\b/) && has(/account (?:no|number)/)) return 'bank';
       if (has(/constitution of business/) && has(/trade name/)) return 'business';
       if (has(/\b(hsn|sac)\b/)) return 'goods';
       if (has(/principal place of business/)) return 'principal';
       if (has(/name of (?:the )?authori[sz]ed signatory/) && has(/\bplace\b/)) return 'verification';
-      if (heading === 'registration') return heading;
-      if (has(/i am a|registration type|register as/) && has(/e ?mail/)) return 'registration';
-      if (has(/legal\s*name|\blgl?\s*nm\b|name of (the )?business/) && has(/\bpan\b|permanent account/)) return 'registration';
+      if (identity || (heading === 'registration' && role)) return 'registration';
       return 'unsupported';
     }
     window.__cgRegistrationPage = function () {
@@ -408,7 +428,11 @@
     }
     window.__cgFillRegistrationPage = async function (section, read, attach) {
       if (!sections[section] || currentSection() !== section) return null;
-      if (section === 'registration') return window.__cgFillRegistrationIdentity({legalName:read('legalName'),panNo:read('panNo'),mobile:read('mobile')});
+      if (section === 'registration') {
+        step(true);
+        if (currentSection() !== section) return null;
+        return window.__cgFillRegistrationIdentity({legalName:read('legalName'),panNo:read('panNo'),mobile:read('mobile')});
+      }
       var targets = new Map(), filled = 0, skipped = [], genders = [];
       document.querySelectorAll('input,textarea,select').forEach(function (el) {
         if (el.type === 'radio' && (section === 'promoter' || section === 'signatory') && visiblePortalNode(el) && /gender/i.test(controlHint(el))) genders.push(el);
@@ -532,7 +556,6 @@
     step();
 
     var iv = window.setInterval(function () {
-      flags.tries++;
       if (flags.tries > MAX_TRIES || (flags.email && flags.stateSel && flags.amaSel)) {
         try { window.clearInterval(iv); } catch (_) {}
         return;
