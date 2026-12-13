@@ -1221,14 +1221,9 @@
               <div id="shareInboxFilesList" class="space-y-1" style="max-height:260px;overflow-y:auto;"></div>
               <div id="shareInboxStatus" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200"></div>
 
-              <div class="grid grid-cols-2 gap-2">
-                <button id="shareInboxRegBtn" type="button" class="w-full px-2 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
-                  🪪 New Registration<br/>Photo / PDF Save
-                </button>
-                <button id="shareInboxRegDataBtn" type="button" class="w-full px-2 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
-                  📋 Registration Form<br/>me data bharo
-                </button>
-              </div>
+              <button id="shareInboxRegBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
+                🪪 New Registration me bhejo
+              </button>
               <button id="shareInboxAddClientBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
                 ➕ Naya Client Add Karein (GST Paper + Doc Save)
               </button>
@@ -1279,7 +1274,6 @@
           renderShareFiles(); renderShareClients(); updateShareButtons();
         };
         document.getElementById("shareInboxRegBtn").addEventListener("click", handleShareRegBtn);
-        document.getElementById("shareInboxRegDataBtn").addEventListener("click", runShareRegData);
         return ov;
       }
 
@@ -1423,12 +1417,10 @@
         if (addBtn) addBtn.disabled = shareBusy || !shareFiles.length;
         if (regBtn) {
           regBtn.disabled = shareBusy || !shareFiles.length;
-          regBtn.innerHTML = shareFiles.length > 1
-            ? "🪪 Sab " + shareFiles.length + " files<br/>New Registration me bhejo"
-            : "🪪 New Registration<br/>me bhejo";
+          regBtn.textContent = shareFiles.length > 1
+            ? "🪪 Sab " + shareFiles.length + " files New Registration me bhejo"
+            : "🪪 New Registration me bhejo";
         }
-        const regDataBtn = document.getElementById("shareInboxRegDataBtn");
-        if (regDataBtn) regDataBtn.disabled = shareBusy || !shareFiles.length;
       }
 
       function handleShareRegBtn() {
@@ -1447,43 +1439,6 @@
           closeShareModal(); // no delayed close that can discard the next incoming batch
         } catch (_) {
           setShareStatus("फाइलें नहीं भेज पाए। दोबारा कोशिश करें।", "err");
-        }
-      }
-
-      function shareB64ToText(b64) {
-        try {
-          const bin = atob(String(b64 || ""));
-          const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
-          return new TextDecoder("utf-8").decode(bytes);
-        } catch (_) { return ""; }
-      }
-
-      // WhatsApp shared PDF/text -> New GST Registration form (pageNewRegMain) Smart-Extract fill
-      async function runShareRegData() {
-        if (shareBusy) return;
-        if (!shareFiles.length) return;
-        setShareStatus("📄 Data read ho raha hai...", "");
-        try {
-          let rawText = "";
-          for (const f of shareFiles) {
-            const isTxt = /text\/plain/i.test(String(f.mime || "")) || /\.txt$/i.test(String(f.name || ""));
-            if (isTxt && f.b64) rawText += shareB64ToText(f.b64) + "\n";
-          }
-          let extracted = null;
-          try {
-            const r = await extractGstFromSharedFiles(shareFiles);
-            extracted = (r && r.extracted) || null;
-          } catch (_) { extracted = null; }
-          const payload = Object.assign({}, extracted || {}, rawText.trim() ? { rawText } : {});
-          if (!window.__cgRegWorkbenchFill) {
-            setShareStatus("⚠️ Registration form module abhi load nahi hua — page reload karein.", "warn");
-            return;
-          }
-          window.__cgRegWorkbenchFill(payload);
-          setShareStatus("✅ Data registration form me bhar diya — missing fields check karke Autofill chalayein.", "ok");
-          setTimeout(() => { try { closeShareModal(); } catch (_) {} }, 800);
-        } catch (e) {
-          setShareStatus("❌ Data read nahi ho paya — dobara try karein.", "err");
         }
       }
 
