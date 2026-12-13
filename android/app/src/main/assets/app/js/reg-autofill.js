@@ -36,7 +36,8 @@
 
     function setText(el, value) {
       try {
-        var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+        var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+        var desc = Object.getOwnPropertyDescriptor(proto, 'value');
         if (desc && desc.set) { desc.set.call(el, value); } else { el.value = value; }
       } catch (_) {
         try { el.value = value; } catch (__) {}
@@ -88,6 +89,8 @@
       flags.tries++;
       if (flags.tries > MAX_TRIES) return;
 
+      // Part A defaults must not leak into a later address or contact step.
+      if (currentSection() !== 'registration') return;
       // ---- 1) "I am a" -> Taxpayer ----
       if (!flags.amaSel) {
         // 1a) radio inputs
@@ -234,8 +237,12 @@
     // Part A scanner shortcut. The legal-name caption itself mentions PAN, so
     // match each input's own label/attributes, never text from an entire row.
     var scannerWrites = new WeakMap();
-    function scannerField(el) {
-      var labels = Array.from(el.labels || []).map(function (label) { return label.textContent; });
+    function controlHint(el) {
+      var labels = Array.from(el.labels || []).map(function (label) {
+        var copy = label.cloneNode(true);
+        copy.querySelectorAll('select,textarea').forEach(function (node) { node.remove(); });
+        return copy.textContent;
+      });
       var ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/);
       ids.forEach(function (id) {
         var label = id && document.getElementById(id);
@@ -251,7 +258,10 @@
       }
       var caption = labels.concat([el.placeholder, el.getAttribute('aria-label'), el.title]).join(' ');
       var attrs = [el.id,el.name,el.getAttribute('formcontrolname'),el.getAttribute('ng-model'),el.getAttribute('data-ng-model')].join(' ');
-      var hint = (caption + ' ' + attrs).replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_\-.]+/g,' ').toLowerCase();
+      return (caption + ' ' + attrs).replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_\-.\s]+/g,' ').toLowerCase().trim();
+    }
+    function scannerField(el) {
+      var hint = controlHint(el);
       if (/otp|captcha|password|verify|confirmation|alternate|father|trade\s*name|firm\s*name/.test(hint)) return null;
       if (/legal\s*name|\blgl?\s*nm\b|legal\s*nm|name\s*(?:of\s*(?:the\s*)?business|as\s*(?:mentioned\s*)?(?:in|on|per)\s*pan)/.test(hint)) return 'legalName';
       if (/permanent\s*account|\bpan(?:\s*(?:number|no|num))?\b/.test(hint)) return 'panNo';
@@ -281,6 +291,155 @@
         else skipped.push(titles[key]);
       });
       return {filled:filled, skipped:skipped};
+    };
+
+    // Determine the current step from the live portal, not the order of tabs.
+    // Always resolve targets again on click: Angular can replace the whole form.
+    var sections = {
+      registration: ['Legal Name, PAN और Mobile', /new registration|registration part a/],
+      business: ['Business Details', /business details|details of business/],
+      promoter: ['Promoter / Partners', /promoters?|partners?|proprietor details/],
+      signatory: ['Authorized Signatory', /authori[sz]ed signator/],
+      principal: ['Principal Place of Business', /principal place|principal business address/],
+      goods: ['Goods & Services', /goods.{0,12}services|details of goods|details of services/],
+      bank: ['Bank Accounts', /bank (?:account|details)/],
+      verification: ['Verification', /^verification(?: details)?$/]
+    };
+    function visiblePortalNode(el) {
+      return el.isConnected && !el.closest('#__cgRegScanPanel, #__cgDocumentView, [hidden], [aria-hidden="true"], [inert]') &&
+        el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    }
+    function sectionFrom(selector) {
+      var found = new Set();
+      document.querySelectorAll(selector).forEach(function (el) {
+        if (!visiblePortalNode(el)) return;
+        var text = (el.innerText || el.getAttribute('aria-label') || '').toLowerCase().replace(/^\s*\d+[.)\s-]*/, '').replace(/\s+/g,' ').trim();
+        if (text.length > 90) return;
+        if (/additional place|authori[sz]ed representative|state specific|aadhaar authentication|otp verification/.test(text)) found.add('unsupported');
+        else Object.keys(sections).forEach(function (key) { if (sections[key][1].test(text)) found.add(key); });
+      });
+      return found.size > 1 ? 'unsupported' : Array.from(found)[0];
+    }
+    function currentSection() {
+      var active = sectionFrom('[aria-current="step"], [role="tab"][aria-selected="true"], [role="tab"].active, li.active, .nav-link.active, .step.active, .tab.active, .active-step');
+      var heading = active || sectionFrom('h1,h2,h3,h4,h5,legend,[role="heading"],.panel-title');
+      if (heading && heading !== 'registration') return heading;
+      // Part A often has no heading. Never infer it from a lone PAN or mobile field.
+      var hints = Array.from(document.querySelectorAll('input:not([type=hidden]),select,textarea')).filter(visiblePortalNode).map(controlHint);
+      function has(re) { return hints.some(function (h) { return re.test(h); }); }
+      if (has(/\bifsc\b/) && has(/account (?:no|number)/)) return 'bank';
+      if (has(/constitution of business/) && has(/trade name/)) return 'business';
+      if (has(/\b(hsn|sac)\b/)) return 'goods';
+      if (has(/principal place of business/)) return 'principal';
+      if (has(/name of (?:the )?authori[sz]ed signatory/) && has(/\bplace\b/)) return 'verification';
+      if (heading === 'registration') return heading;
+      if (has(/i am a|registration type|register as/) && has(/e ?mail/)) return 'registration';
+      if (has(/legal\s*name|\blgl?\s*nm\b|name of (the )?business/) && has(/\bpan\b|permanent account/)) return 'registration';
+      return 'unsupported';
+    }
+    window.__cgRegistrationPage = function () {
+      var key = currentSection();
+      return {key:key, title:sections[key] ? sections[key][0] : 'Current Page'};
+    };
+
+    var contactRules = {
+      panNo:/permanent account|\bpan(?: no| number| num)?\b/, mobile:/\bmobile\b|\bmob (?:no|num|number)\b/,
+      email:/\be ?mail\b/, aadhaarNo:/\baadhaa?r(?: no| number| num)?\b/, dob:/date of birth|\bdob\b/,
+      gender:/\bgender\b/, address:/\b(?:residential |full |complete )?address\b(?! line 2)/,
+      pincode:/\bpin ?code\b|postal code/, state:/\bstate\b/, district:/\bdistrict\b/
+    };
+    var pageRules = {
+      business:{firmName:/\b(?:trade|firm) name\b/, constitution:/constitution (?:of )?business|\bconstitution\b/},
+      principal:{businessPin:/pin ?code|postal code/, businessDistrict:/district/, businessState:/\bstate\b/,
+        businessBuilding:/building|house (?:no|number)|flat (?:no|number)|premises name/,
+        businessStreet:/road|street|lane/, businessCity:/\bcity\b|town|village/, businessAddress:/\baddress\b(?! line 2)/},
+      goods:{hsn:/\bhsn\b|harmonized system/, sac:/\bsac\b|service accounting code/},
+      bank:{accountNo:/\b(?:bank )?(?:account|acct|acc) (?:no|number|num)\b/, ifsc:/\bifsc\b/},
+      verification:{signer:/name of (?:the )?authori[sz]ed signatory|\bsignatory name\b|\bauthori[sz]ed signatory\b/, place:/\bplace\b/}
+    };
+    var attachmentRules = {
+      principal:{light:/electricity bill|power bill|bijli/, khatauni:/khatauni|khasra/, consent:/consent|\bnoc\b/, rent:/rent agreement|lease agreement/},
+      bank:{bank:/pass ?book|bank proof|proof of bank|cancelled cheque/},
+      promoter:{photo:/\bphoto(?:graph)?\b/}, signatory:{photo:/\bphoto(?:graph)?\b/}
+    };
+    function matchField(section, el) {
+      var hint = controlHint(el);
+      if (/otp|one time|captcha|password|confirm|re enter|alternate|declaration|signature/.test(hint)) return null;
+      if (section === 'principal' && /e ?mail|additional place|correspondence/.test(hint)) return null;
+      var rules = pageRules[section];
+      if (el.type === 'file') rules = attachmentRules[section];
+      else if (section === 'promoter' || section === 'signatory') {
+        var father = /father/.test(hint);
+        var group = el.closest('fieldset,.form-group,.row');
+        var title = group && group.querySelector(':scope > legend,:scope > label,:scope > .control-label');
+        if (title && /father/i.test(title.textContent) && !group.querySelector('input[id*="pan" i]')) father = true;
+        if (/spouse|mother|guardian|designation|director identification|passport|photo|upload/.test(hint)) return null;
+        var part = hint.match(/\b(first|middle|last|sur)\s*(?:name|nm)\b/);
+        if (part) return (father ? 'father' : 'pan') + ({first:'First',middle:'Middle',last:'Last',sur:'Last'})[part[1]];
+        if (father) return /name/.test(hint) ? 'fatherName' : null;
+        if (/full name|name of (?:the )?(?:person|promoter|partner|authori[sz]ed signatory)/.test(hint)) return 'legalName';
+        if (/aadhaa?r auth|aadhaa?r enrol|aadhaa?r linked/.test(hint)) return null;
+        if (/\be ?mail\b/.test(hint)) return 'email';
+        rules = contactRules;
+      }
+      if (!rules) return null;
+      var keys = Object.keys(rules).filter(function (key) { return rules[key].test(hint); });
+      if (keys.length > 1 && section === 'principal' && keys.includes('businessAddress')) keys.splice(keys.indexOf('businessAddress'),1);
+      return keys.length === 1 ? keys[0] : null;
+    }
+    function writePageField(el, value) {
+      if (!value || !visiblePortalNode(el) || el.disabled || el.readOnly) return false;
+      if (el.tagName === 'SELECT') {
+        var options = Array.from(el.options).filter(function (o) { return !o.disabled && o.text.trim().toLowerCase() === value.toLowerCase(); });
+        if (options.length !== 1) return false;
+        if (el.selectedIndex === options[0].index) return true;
+        if (el.value && !/^[-\s]*(?:please )?(?:select|choose)/i.test(el.options[el.selectedIndex].text) && scannerWrites.get(el) !== el.value) return false;
+        setSelect(el,options[0]);
+        if (el.selectedIndex !== options[0].index) return false;
+      } else {
+        if (el.type === 'date') value = value.replace(/^(\d{2})[/-](\d{2})[/-](\d{4})$/, '$3-$2-$1');
+        if (el.value.trim() === value) return true;
+        if ((el.value.trim() && scannerWrites.get(el) !== el.value) || (el.maxLength >= 0 && value.length > el.maxLength)) return false;
+        setText(el,value);
+        if (el.value.trim() !== value) return false;
+      }
+      scannerWrites.set(el,el.value);
+      return true;
+    }
+    window.__cgFillRegistrationPage = async function (section, read, attach) {
+      if (!sections[section] || currentSection() !== section) return null;
+      if (section === 'registration') return window.__cgFillRegistrationIdentity({legalName:read('legalName'),panNo:read('panNo'),mobile:read('mobile')});
+      var targets = new Map(), filled = 0, skipped = [], genders = [];
+      document.querySelectorAll('input,textarea,select').forEach(function (el) {
+        if (el.type === 'radio' && (section === 'promoter' || section === 'signatory') && visiblePortalNode(el) && /gender/i.test(controlHint(el))) genders.push(el);
+        if (!visiblePortalNode(el) || (el.tagName === 'INPUT' && !/^(text|tel|number|date|email|search|file)$/.test(el.type))) return;
+        var key = matchField(section,el);
+        if (key) targets.set(key,targets.has(key) ? null : el);
+      });
+      // Do not mix the current scanner identity with a different existing PAN.
+      var pan = targets.get('panNo');
+      if (pan && pan.value.trim() && read('panNo') && pan.value.trim().toUpperCase() !== read('panNo')) {
+        return {filled:0,skipped:['PAN अलग है — सही client चुनें']};
+      }
+      if (genders.length && !targets.has('gender')) {
+        var gender = read('gender').toLowerCase();
+        var choices = genders.filter(function (el) {
+          return !el.disabled && gender && [gender,gender[0]].includes(el.value.toLowerCase());
+        });
+        if (choices.length === 1 && !genders.some(function (el) { return el.checked; })) choices[0].click();
+        if (choices.length === 1 && choices[0].checked) filled++; else skipped.push('gender');
+      }
+      for (var entry of targets) {
+        var key = entry[0], el = entry[1], ok = false;
+        if (currentSection() !== section) return null;
+        if (el && visiblePortalNode(el) && !el.disabled) {
+          if (el.type === 'file') {
+            if (!el.files.length) ok = await attach(key,el);
+          } else ok = writePageField(el, read(key));
+        }
+        if (ok) filled++; else skipped.push(key);
+      }
+      return {filled:filled,skipped:skipped};
     };
 
     function findControl(matchers) {

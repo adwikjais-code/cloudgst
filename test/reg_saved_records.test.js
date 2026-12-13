@@ -234,3 +234,15 @@ test('document perspective transform aligns each corner, rejects crossed or flat
   assert.equal(scan.documentTransform([a,c,b,d]),null);
   assert.equal(scan.documentTransform([a,a,c,d]),null);
 });
+
+test('Part B extra fields are restored separately from Aadhaar and cleared for legacy records', () => {
+  const details = {businessAddress:'Office', address:'Home', businessPin:'234567', pincode:'123456',
+    accountNo:'0012345678', ifsc:'TEST0001234', email:'test@example.org', hsn:'1234', sac:'997212',
+    signer:'Example', place:'City', constitution:'Proprietorship'};
+  const restored = scan.recordToScanData(details);
+  const legacy = scan.recordToScanData({panFirst:'Ravi'});
+  for (const [key,value] of Object.entries(details)) {
+    assert.equal(restored[key],value);
+    assert.equal(legacy[key],'');
+  }
+});

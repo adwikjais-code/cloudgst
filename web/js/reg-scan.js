@@ -837,8 +837,19 @@
 
   // ---------- browser-only: panel UI + native OCR bridge ----------
 
+  // Manual Part B values are client-specific, not inferred from unrelated scans.
+  var EXTRA_FIELDS = [
+    {key:'email',label:'Contact Email'}, {key:'constitution',label:'Constitution of Business'},
+    {key:'businessAddress',label:'Business Address'}, {key:'businessBuilding',label:'Building / House No.'},
+    {key:'businessStreet',label:'Road / Street'}, {key:'businessCity',label:'City / Village'},
+    {key:'businessPin',label:'Business PIN'}, {key:'businessState',label:'Business State'},
+    {key:'businessDistrict',label:'Business District'}, {key:'hsn',label:'Goods HSN'}, {key:'sac',label:'Services SAC'},
+    {key:'accountNo',label:'Bank Account No.'}, {key:'ifsc',label:'IFSC'},
+    {key:'signer',label:'Signatory Name'}, {key:'place',label:'Verification Place'}
+  ];
+
   function emptyScanData() {
-    return {
+    var data = {
       panNo: '', dob: '',
       panFirst: '', panMiddle: '', panLast: '',
       fatherFirst: '', fatherMiddle: '', fatherLast: '',
@@ -847,6 +858,8 @@
       mobile: '', firmName: '',
       photoData: '', photoInfo: ''
     };
+    EXTRA_FIELDS.forEach(function (f) { data[f.key] = ''; });
+    return data;
   }
 
   var scanData = emptyScanData();
@@ -1119,7 +1132,7 @@
   function saveRecord() {
     if (waitForScans()) return;
     syncScanDataFromInputs();
-    var hasAny = PAN_KEYS.concat(AADHAAR_KEYS, ['mobile','firmName']).some(function (k) { return !!scanData[k]; }) || !!scanData.photoData;
+    var hasAny = Object.keys(emptyScanData()).some(function (k) { return !!scanData[k]; });
     if (!hasAny) {
       setPanelCollapsed(false);
       setStatus('Pehle PAN/Aadhaar scan karein ya data bharein — phir 💾 Save dabayein.');
@@ -1157,6 +1170,12 @@
     toast('💾 "' + label + '" ' + (existingId ? 'update' : 'save') + ' ho gaya');
   }
 
+  // Documents left in the vault while switching clients are manual-only.
+  var previousClientDocs = new WeakSet();
+  function markPreviousDocuments() {
+    Object.keys(vaultCache).forEach(function (key) { previousClientDocs.add(vaultCache[key]); });
+    panelEl.querySelector('#__cgRSSameSigner').checked = false;
+  }
   function openRecord(id) {
     if (waitForScans()) return;
     var rec = null;
@@ -1173,12 +1192,15 @@
     }
     pendingOpenId = null;
     // Full replace — record kholne par pura data hi aana chahiye (merge nahi).
+    markPreviousDocuments();
     scanData = recordToScanData(rec.data);
     renderFields();
     saveScan();
     var baseMsg = '📂 "' + rec.label + '" ka pura data form me aa gaya — ab ⤵ se fields me bhar sakte hain.';
     setStatus(baseMsg);
+    var opened = scanData;
     loadRecordDocs(id).then(function (row) {
+      if (opened !== scanData) return;
       if (row && (row.docs || row.shared)) {
         applyDocs(row);
         loadedRecordId = id;
@@ -1223,6 +1245,7 @@
   function newForm() {
     if (waitForScans()) return;
     // Naya form — current khali, saved records jaise ke taise (dubara mil jayenge).
+    markPreviousDocuments();
     scanData = emptyScanData();
     renderFields();
     saveScan();
@@ -1320,6 +1343,7 @@
     // Sirf CURRENT data delete — saved records surakshit (v6.3.67). Records
     // mitane ke liye unki row ka 🗑️ hai. Native regScanClear poori store mita
     // deta tha (records bhi), isliye ab envelope overwrite se current khali karte hain.
+    markPreviousDocuments();
     scanData = emptyScanData();
     saveScan();
     renderFields();
@@ -1458,6 +1482,8 @@
     var panBox = panelEl.querySelector('#__cgRSPanFields');
     var adBox = panelEl.querySelector('#__cgRSAadhaarFields');
     if (panBox) panBox.innerHTML = PAN_FIELDS.map(function (f) { return fieldRow('pan', f); }).join('');
+    var extra = panelEl.querySelector('#__cgRSExtraFields');
+    if (extra) extra.innerHTML = EXTRA_FIELDS.map(function (f) { return fieldRow('details',f); }).join('');
     if (adBox) adBox.innerHTML = AADHAAR_FIELDS.map(function (f) { return fieldRow('aadhaar', f); }).join('');
     panelEl.querySelectorAll('input[data-cgkey]').forEach(function (inp) {
       var onEdit = function () {
@@ -2946,26 +2972,95 @@
     });
   }
 
-  function fillRegistrationIdentity() {
+  function registrationPage() {
+    return window.__cgRegistrationPage ? window.__cgRegistrationPage() : {key:'unsupported',title:'Current Page'};
+  }
+  function refreshPageButton() {
+    var btn = panelEl && panelEl.querySelector('#__cgRSFillIdentity');
+    if (!btn || !btn.isConnected) return;
+    var page = registrationPage();
+    var label = '⚡ ' + page.title + ' भरें';
+    if (btn.textContent !== label) btn.textContent = label;
+    if (btn.dataset.step !== page.key) {
+      btn.dataset.step = page.key;
+      var same = panelEl.querySelector('#__cgRSSameSigner');
+      same.checked = false;
+      same.parentElement.hidden = page.key !== 'signatory';
+    }
+  }
+  function registrationValue(key) {
+    function read(k) {
+      var input = panelEl.querySelector('input[data-cgkey="' + k + '"]');
+      return input ? input.value.trim() : '';
+    }
+    if (key === 'legalName' || key === 'fatherName') {
+      var prefix = key === 'legalName' ? 'pan' : 'father';
+      return ['First','Middle','Last'].map(function (part) { return read(prefix+part); }).filter(Boolean).join(' ').replace(/\s+/g,' ');
+    }
+    var value = read(key);
+    if (key === 'mobile') {
+      value = value.replace(/[\s()\-]/g,'').replace(/^(?:\+91|91|0)(?=\d{10}$)/,'');
+      return /^\d{10}$/.test(value) ? value : '';
+    }
+    if (key === 'panNo') {
+      value = value.replace(/\s/g,'').toUpperCase();
+      return /^[A-Z]{5}\d{4}[A-Z]$/.test(value) ? value : '';
+    }
+    if (key === 'aadhaarNo') {
+      value = value.replace(/[\s-]/g,'');
+      return /^\d{12}$/.test(value) ? value : '';
+    }
+    if (key === 'dob') return value || read('dobAadhaar');
+    if (key === 'ifsc') return /^[A-Z]{4}0[A-Z0-9]{6}$/i.test(value) ? value.toUpperCase() : '';
+    if (key === 'accountNo') return /^\d+$/.test(value) ? value : '';
+    return value;
+  }
+  async function attachPageFile(key, input) {
+    if (!input.isConnected || input.type !== 'file' || input.files.length || input.disabled) return false;
+    var rec = vaultCache[key];
+    if (key === 'photo') {
+      if (!scanData.photoData) return false;
+      rec = {name:'photo.jpg',mime:'image/jpeg',data:scanData.photoData};
+    }
+    if (!rec || previousClientDocs.has(rec) || !vaultAcceptOk(input,rec)) return false;
+    if (key === 'bank') {
+      await attachBankCopy(input,rec,function () {
+        return vaultCache.bank === rec && !previousClientDocs.has(rec) && !input.files.length && registrationPage().key === 'bank';
+      });
+      return input.files.length === 1;
+    }
+    var file = vaultB64ToFile(rec);
+    if (!file.size || file.size > (key === 'photo' ? 99999 : VAULT_PDF_LIMIT)) return false;
+    var dt = new DataTransfer(); dt.items.add(file); input.files = dt.files;
+    if (!input.files.length) return false;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+    return true;
+  }
+  async function fillCurrentRegistrationPage() {
     if (waitForScans()) return;
-    if (typeof window.__cgFillRegistrationIdentity !== 'function') {
-      setStatus('Registration का पहला पेज खोलकर फिर कोशिश करें।'); return;
+    var btn = panelEl.querySelector('#__cgRSFillIdentity');
+    panelEl.querySelector('#__cgRSBody').scrollTop = 0;
+    var previous = btn.dataset.step;
+    refreshPageButton();
+    var section = btn.dataset.step;
+    if (section === 'unsupported') { setStatus('यह पेज पहचान नहीं आया। सही tab या form खोलें, या ⤵ इस्तेमाल करें।'); return; }
+    if (previous !== section) { setStatus('पेज बदल गया है। बटन जाँचकर दोबारा दबाएँ।'); return; }
+    if (section === 'signatory' && !panelEl.querySelector('#__cgRSSameSigner').checked) {
+      setStatus('PAN वाला व्यक्ति ही signatory है तो ऊपर पुष्टि करें। अन्यथा जानकारी खुद भरें।'); return;
     }
-    // Use the latest editable PAN fields, not Aadhaar, father or firm name.
-    function read(key) {
-      var input = panelEl.querySelector('input[data-cgkey="' + key + '"]');
-      return String(input ? input.value : scanData[key] || '').trim();
-    }
-    var mobile = read('mobile').replace(/[\s()\-]/g, '').replace(/^(?:\+91|91|0)(?=\d{10}$)/, '');
-    var pan = read('panNo').replace(/\s/g, '').toUpperCase();
-    var result = window.__cgFillRegistrationIdentity({
-      legalName: ['panFirst','panMiddle','panLast'].map(read).filter(Boolean).join(' ').replace(/\s+/g,' '),
-      panNo: /^[A-Z]{5}\d{4}[A-Z]$/.test(pan) ? pan : '',
-      mobile: /^\d{10}$/.test(mobile) ? mobile : ''
-    });
-    setStatus(result.filled + '/3 फ़ील्ड भरे हैं। ' + (result.skipped.length
-      ? 'इनको जाँचें: ' + result.skipped.join(', ') + '। हाथ से भरी जानकारी नहीं बदली गई।'
-      : 'आगे बढ़ने से पहले जाँच लें।'));
+    btn.disabled = true;
+    try {
+      var res = await window.__cgFillRegistrationPage(section,registrationValue,attachPageFile);
+      if (!res || (!res.filled && !res.skipped.length)) { setStatus('सही field नहीं मिली। Form खोलें या ⤵ से भरें।'); return; }
+      var fields = PAN_FIELDS.concat(AADHAAR_FIELDS,EXTRA_FIELDS,VAULT_TYPES);
+      var skipped = res.skipped.map(function (key) {
+        var field = fields.find(function (f) { return f.key === key || f.id === key; });
+        return field ? field.label : key;
+      });
+      setStatus(res.filled + '/' + (res.filled+skipped.length) + ' भरे हैं। ' + (skipped.length ? 'जाँचें: '+skipped.join(', ')+'। ' : '') + 'Save से पहले पूरा पेज जाँचें।');
+    } catch (_) { setStatus('कुछ fields नहीं भर सकीं। पेज जाँचें या ⤵ इस्तेमाल करें।'); }
+    finally { btn.disabled = false; }
   }
 
   function ensurePanel() {
@@ -3004,7 +3099,8 @@
             '<button type="button" class="__cgRSIconBtn" id="__cgRSMin" title="Minimize">—</button>' +
             '<button type="button" class="__cgRSIconBtn" id="__cgRSClose" title="Hide">✕</button>' +
           '</div>' +
-          '<button type="button" id="__cgRSFillIdentity" style="position:sticky;top:0;z-index:1;width:100%;padding:10px 6px;border:0;border-radius:9px;background:#047857;color:#fff;font:700 13px system-ui;cursor:pointer;">⚡ Legal Name, PAN और Mobile भरें</button>' +
+          '<button type="button" id="__cgRSFillIdentity" style="position:sticky;top:0;z-index:1;width:100%;padding:10px 6px;border:0;border-radius:9px;background:#047857;color:#fff;font:700 13px system-ui;cursor:pointer;">⚡ Current Page भरें</button>' +
+          '<label hidden style="font-size:12px;font-weight:700;color:#334155"><input type="checkbox" id="__cgRSSameSigner"> PAN वाला व्यक्ति ही Authorized Signatory है</label>' +
           '<input type="file" accept="image/*" id="__cgRSPhotoFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSDocFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSShareFile" multiple style="display:none" />' +
@@ -3025,6 +3121,9 @@
           '<div id="__cgRSPanFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
           '<div class="__cgRSGroup">🪪 Aadhaar <span style="font-weight:600;color:#64748b;font-size:9px;">— ek tap: दोनों side scan, fields auto-merge</span></div>' +
           '<div id="__cgRSAadhaarFields" style="display:flex;flex-direction:column;gap:4px;"></div>' +
+          '<details id="__cgRSExtra" style="margin:8px 0;font-size:12px;color:#334155"><summary style="cursor:pointer;padding:9px;background:#e0e7ff;border-radius:8px;font-weight:700">Part B · Business, HSN, Bank, Verification</summary>' +
+          '<div style="font-size:11px;padding:6px">व्यवसाय का पता अलग भरें। Bank व अन्य जानकारी इसी device पर record के साथ रहेगी।</div>' +
+          '<div id="__cgRSExtraFields" style="display:flex;flex-direction:column;gap:4px;"></div></details>' +
           '<div class="__cgRSGroup">📸 Photo <span style="font-weight:600;color:#64748b;font-size:9px;">— crop karke 100 KB ke andar save, form me ek tap</span></div>' +
           '<div id="__cgRSPhotoBox" style="margin:0 2px 8px;padding:6px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;"></div>' +
           '<div class="__cgRSGroup">📁 Documents <span style="font-weight:600;color:#64748b;font-size:9px;">— Bank &lt;100 KB · बाकी 500 KB तक</span></div>' +
@@ -3034,7 +3133,18 @@
     (document.body || document.documentElement).appendChild(host);
     panelEl = host;
 
-    host.querySelector('#__cgRSFillIdentity').addEventListener('click', fillRegistrationIdentity);
+    host.querySelector('#__cgRSFillIdentity').addEventListener('click', fillCurrentRegistrationPage);
+    refreshPageButton();
+    // SPA route/tab changes can happen without a page load.
+    var refreshPending = false;
+    var pageObserver = new MutationObserver(function (changes) {
+      if (refreshPending || changes.every(function (change) { return host.contains(change.target); })) return;
+      refreshPending = true;
+      requestAnimationFrame(function () { refreshPending = false; refreshPageButton(); });
+    });
+    pageObserver.observe(document.body, {childList:true, subtree:true, characterData:true, attributes:true,
+      attributeFilter:['class','hidden','aria-selected','aria-hidden','aria-current','style']});
+    window.addEventListener('hashchange',refreshPageButton);
     host.querySelector('#__cgRSMin').addEventListener('click', function () { setPanelCollapsed(true); });
     host.querySelector('#__cgRSClose').addEventListener('click', function () { setPanelCollapsed(true); });
     host.querySelector('#__cgRSFab').addEventListener('click', function () { setPanelCollapsed(false); });
