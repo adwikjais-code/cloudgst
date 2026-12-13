@@ -2946,6 +2946,28 @@
     });
   }
 
+  function fillRegistrationIdentity() {
+    if (waitForScans()) return;
+    if (typeof window.__cgFillRegistrationIdentity !== 'function') {
+      setStatus('Registration का पहला पेज खोलकर फिर कोशिश करें।'); return;
+    }
+    // Use the latest editable PAN fields, not Aadhaar, father or firm name.
+    function read(key) {
+      var input = panelEl.querySelector('input[data-cgkey="' + key + '"]');
+      return String(input ? input.value : scanData[key] || '').trim();
+    }
+    var mobile = read('mobile').replace(/[\s()\-]/g, '').replace(/^(?:\+91|91|0)(?=\d{10}$)/, '');
+    var pan = read('panNo').replace(/\s/g, '').toUpperCase();
+    var result = window.__cgFillRegistrationIdentity({
+      legalName: ['panFirst','panMiddle','panLast'].map(read).filter(Boolean).join(' ').replace(/\s+/g,' '),
+      panNo: /^[A-Z]{5}\d{4}[A-Z]$/.test(pan) ? pan : '',
+      mobile: /^\d{10}$/.test(mobile) ? mobile : ''
+    });
+    setStatus(result.filled + '/3 फ़ील्ड भरे हैं। ' + (result.skipped.length
+      ? 'इनको जाँचें: ' + result.skipped.join(', ') + '। हाथ से भरी जानकारी नहीं बदली गई।'
+      : 'आगे बढ़ने से पहले जाँच लें।'));
+  }
+
   function ensurePanel() {
     if (panelEl) {
       if (!document.body.contains(panelEl)) {
@@ -2982,6 +3004,7 @@
             '<button type="button" class="__cgRSIconBtn" id="__cgRSMin" title="Minimize">—</button>' +
             '<button type="button" class="__cgRSIconBtn" id="__cgRSClose" title="Hide">✕</button>' +
           '</div>' +
+          '<button type="button" id="__cgRSFillIdentity" style="position:sticky;top:0;z-index:1;width:100%;padding:10px 6px;border:0;border-radius:9px;background:#047857;color:#fff;font:700 13px system-ui;cursor:pointer;">⚡ Legal Name, PAN और Mobile भरें</button>' +
           '<input type="file" accept="image/*" id="__cgRSPhotoFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSDocFile" style="display:none" />' +
           '<input type="file" accept="image/*,application/pdf" id="__cgRSShareFile" multiple style="display:none" />' +
@@ -3011,6 +3034,7 @@
     (document.body || document.documentElement).appendChild(host);
     panelEl = host;
 
+    host.querySelector('#__cgRSFillIdentity').addEventListener('click', fillRegistrationIdentity);
     host.querySelector('#__cgRSMin').addEventListener('click', function () { setPanelCollapsed(true); });
     host.querySelector('#__cgRSClose').addEventListener('click', function () { setPanelCollapsed(true); });
     host.querySelector('#__cgRSFab').addEventListener('click', function () { setPanelCollapsed(false); });
