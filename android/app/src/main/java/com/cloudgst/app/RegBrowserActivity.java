@@ -461,6 +461,7 @@ public class RegBrowserActivity extends Activity {
      */
     private void flushRegImports(WebView view) {
         try {
+            if (view == null || view.getUrl() == null || !view.getUrl().startsWith("https://reg.gst.gov.in/")) return;
             String json = pendingImportFiles;
             pendingImportFiles = null;
             if (json == null || json.isEmpty() || "[]".equals(json) || view == null) return;
@@ -525,6 +526,16 @@ public class RegBrowserActivity extends Activity {
                 runOnUiThread(() -> Toast.makeText(RegBrowserActivity.this,
                         String.valueOf(msg), Toast.LENGTH_SHORT).show());
             } catch (Throwable ignored) { }
+        }
+
+        @JavascriptInterface
+        public void regBasketSave(final String json) {
+            runOnUiThread(() -> {
+                MainActivity host = MainActivity.basketHost == null ? null : MainActivity.basketHost.get();
+                if (host != null && web != null && web.getUrl() != null && web.getUrl().startsWith("https://reg.gst.gov.in/")) {
+                    host.receiveBasket(json);
+                }
+            });
         }
 
         @JavascriptInterface

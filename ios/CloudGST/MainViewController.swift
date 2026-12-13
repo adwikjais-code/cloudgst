@@ -272,6 +272,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
               post({ cmd: 'openPortal', u: String(u || ''), p: String(p || ''), g: String(g || ''), fp: String(fp || ''), per: String(per || '') });
             },
             openReg: function() { post({ cmd: 'openReg' }); },
+            basketBridge: true,
             openRegWithFiles: function(filesJson) { post({ cmd: 'openRegWithFiles', files: String(filesJson || '[]') }); },
             openRegWithData: function(dataJson) { post({ cmd: 'openRegWithData', data: String(dataJson || '{}') }); },
             phoneMaxParallel: function() { return \(Self.maxSlots); },
@@ -583,10 +584,12 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 importFiles = arr
             }
             if let active = activeRegBrowser, active.viewIfLoaded?.window != nil {
+                active.basketHost = self
                 active.appendDocuments(importFiles)
                 return
             }
             let regWithFiles = RegBrowserViewController(importFiles: importFiles)
+            regWithFiles.basketHost = self
             activeRegBrowser = regWithFiles
             topMostPresenter().present(regWithFiles, animated: true)
 
@@ -1043,6 +1046,18 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
                 UIView.animate(withDuration: 0.25, animations: { lbl.alpha = 0 }) { _ in lbl.removeFromSuperview() }
             }
+        }
+    }
+
+    func receiveBasket(_ json: String) {
+        let encoded = Data(json.utf8).base64EncodedString()
+        var offset = encoded.startIndex
+        while offset < encoded.endIndex {
+            let end = encoded.index(offset, offsetBy: 200000, limitedBy: encoded.endIndex) ?? encoded.endIndex
+            let chunk = String(encoded[offset..<end])
+            let call = "window.__cgBasketChunk && window.__cgBasketChunk('\(chunk)',\(offset == encoded.startIndex),\(end == encoded.endIndex))"
+            webView?.evaluateJavaScript(call, completionHandler: nil)
+            offset = end
         }
     }
 

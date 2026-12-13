@@ -100,6 +100,16 @@ public class MainActivity extends FragmentActivity {
     private static final String TAG = "CloudGST";
 
     private WebView web;
+    static java.lang.ref.WeakReference<MainActivity> basketHost;
+    void receiveBasket(String json) {
+        if (web == null || isDestroyed() || web.getUrl() == null || !web.getUrl().startsWith(APP_URL)) return;
+        String base64 = android.util.Base64.encodeToString(json.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+        for (int i=0; i<base64.length(); i+=200000) {
+            int end = Math.min(base64.length(), i+200000);
+            web.evaluateJavascript("window.__cgBasketChunk && window.__cgBasketChunk('" + base64.substring(i,end)
+                    + "'," + (i==0) + "," + (end==base64.length()) + ")", null);
+        }
+    }
     private FrameLayout rootView;
     private View lockView;
     private View otpPillDot;
@@ -155,6 +165,7 @@ public class MainActivity extends FragmentActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        basketHost = new java.lang.ref.WeakReference<>(this);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
 
         rootView = new FrameLayout(this);
@@ -1482,6 +1493,9 @@ public class MainActivity extends FragmentActivity {
          * Share inbox (WhatsApp photos) -> New Registration panel: files JSON
          * [{name,mime,b64}] ko reg window ke "Shared Photos" box me forward karta hai.
          */
+        @JavascriptInterface
+        public boolean basketBridge() { return true; }
+
         @JavascriptInterface
         public void openRegWithFiles(final String filesJson) {
             act.runOnUiThread(() -> {

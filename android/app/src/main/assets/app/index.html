@@ -50,10 +50,10 @@
   })();
   </script>
 
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.4.2" />
-  <link rel="stylesheet" href="css/design-system.css?v=6.4.2" />
-  <link rel="stylesheet" href="css/liquid-glass.css?v=6.4.2" />
-  <script src="vendor/pdf.min.js?v=6.4.2"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=6.4.3" />
+  <link rel="stylesheet" href="css/design-system.css?v=6.4.3" />
+  <link rel="stylesheet" href="css/liquid-glass.css?v=6.4.3" />
+  <script src="vendor/pdf.min.js?v=6.4.3"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen pb-16">
 
@@ -159,7 +159,7 @@
     </div>
   </nav>
 
-  <!-- NEW GST REGISTRATION — workbench (v6.4.2): WhatsApp Import + Part A/B + Autofill bar -->
+  <!-- NEW GST REGISTRATION — workbench (v6.4.3): WhatsApp Import + Part A/B + Autofill bar -->
   <section id="pageNewRegMain" aria-label="New GST Registration" class="hidden max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28">
     <style>
       .reg-field label { display:block; font-size:11px; font-weight:800; color:#475569; margin-bottom:3px; letter-spacing:.02em; }
@@ -184,6 +184,18 @@
       </button>
     </div>
 
+    <div id="regCloudBar" hidden class="rounded-2xl border border-indigo-200 bg-indigo-50 p-3 mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0"><div id="cloudCurrent" class="text-sm font-bold text-indigo-950 truncate">📄 नई Basket</div>
+          <div id="cloudDetails" class="text-xs text-slate-600 mt-1"></div></div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-case="new">＋ New</button><button type="button" data-case="open">📂 Open</button>
+          <button type="button" data-case="save">💾 Save</button><button type="button" data-case="copy">Save As</button>
+          <button type="button" data-case="sync">↻ Sync</button>
+        </div>
+      </div>
+      <p class="text-xs text-indigo-800 mt-2">Scanner में बदलाव के बाद “Basket में रखें” दबाएँ। फिर यहाँ Save करें। दूसरे क्लाइंट के लिए पहले New दबाएँ।</p>
+    </div>
     <!-- 1) WhatsApp Quick Import -->
     <div id="regImportBox" class="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 mb-4">
       <div class="flex flex-wrap items-center gap-2 mb-2">
@@ -3170,7 +3182,7 @@
         </div>
 
         <div class="space-y-1.5">
-          <label for="syncSecretInput" class="block text-xs font-bold text-slate-700">🔐 Apps Script SYNC_SECRET (optional — security ke liye):</label>
+          <label for="syncSecretInput" class="block text-xs font-bold text-slate-700">🔐 Apps Script SYNC_SECRET (Cloud Basket के लिए ज़रूरी):</label>
           <div class="flex flex-col sm:flex-row gap-2">
             <input id="syncSecretInput" type="password" autocomplete="off" placeholder="Script Properties ka SYNC_SECRET (khaali chhodein agar set nahi)" class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:ring-2 focus:ring-indigo-500" />
             <button id="saveSyncSecretBtn" type="button" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 text-white hover:bg-slate-700 transition">Save Secret</button>
@@ -6571,6 +6583,107 @@ function saveMasterEtsyTab(data) {
 }
 
 // 5. doPost
+// Registration archives: Drive only receives authenticated ciphertext. The folder
+// and all filenames are generated here, never accepted as paths/Drive IDs from a client.
+function registrationBasket_(data) {
+  var fail = function(message) { return {status:'error', message:message}; };
+  var secret = getSyncSecret_();
+  if (!secret || !timingSafeEqualStr_(String(data.syncSecret || '').trim(), secret)) {
+    return fail('Basket के लिए Script Properties और app में SYNC_SECRET सेट करें।');
+  }
+  var props = PropertiesService.getScriptProperties(), lock = LockService.getScriptLock();
+  var uuid = /^[0-9a-f]{32}$/, prefix = 'CG_BASKET_V1_', action = data.action;
+  var id = String(data.id || ''), rev = String(data.rev || ''), base = String(data.base || '');
+  var validCipher = function(s, max) { return typeof s === 'string' &amp;&amp; s.length &gt;= 40 &amp;&amp; s.length &lt;= max &amp;&amp; /^[A-Za-z0-9+/]+=*$/.test(s); };
+  var conflict = 'दूसरे डिवाइस पर बदलाव हुआ है। Sync करके Open करें या Save As से नई कॉपी बनाएँ।';
+  var root, dir, current, key = prefix + id, stage = 'CG_STAGE_' + rev;
+  try {
+    lock.waitLock(25000);
+    if (action === 'basketList') {
+      var salt = props.getProperty('CG_BASKET_SALT');
+      if (!salt) { salt = Utilities.getUuid(); props.setProperty('CG_BASKET_SALT', salt); }
+      var all = props.getProperties(), entries = [];
+      Object.keys(all).forEach(function(k) {
+        if (k.indexOf(prefix) === 0) entries.push(JSON.parse(all[k]));
+      });
+      return {status:'ok', salt:salt, entries:entries, proof:all.CG_BASKET_PROOF || ''};
+    }
+    if (!uuid.test(id) || !uuid.test(rev)) return fail('Invalid basket identity');
+    current = JSON.parse(props.getProperty(key) || 'null');
+    var folderId = props.getProperty('CG_BASKET_ROOT');
+    if (!folderId &amp;&amp; action === 'basketBegin') {
+      root = DriveApp.createFolder('CloudGST Registration - Encrypted Baskets');
+      props.setProperty('CG_BASKET_ROOT', root.getId());
+    } else if (folderId) root = DriveApp.getFolderById(folderId);
+    if (!root || root.isTrashed()) return fail('Basket folder unavailable');
+    function folder(version) {
+      var matches = root.getFoldersByName(id + '-' + version);
+      if (!matches.hasNext()) throw new Error('Missing basket');
+      return matches.next();
+    }
+    function discard(version) {
+      try { folder(version).setTrashed(true); } catch (_) {}
+    }
+    if (action === 'basketRead' || action === 'basketDelete') {
+      if (!current || current.rev !== rev) return fail(conflict);
+      dir = folder(rev);
+      if (action === 'basketDelete') {
+        dir.setTrashed(true);
+        props.deleteProperty(key);
+        return {status:'ok', deleted:true};
+      }
+      if (!Number.isInteger(data.index) || data.index &lt; 0 || data.index &gt;= current.parts) return fail('Invalid part');
+      var file = dir.getFilesByName(data.index + '.enc').next();
+      lock.releaseLock();
+      return {status:'ok', cipher:file.getBlob().getDataAsString()};
+    }
+    if (action === 'basketBegin') {
+      // Expire incomplete uploads only. Never remove a committed revision.
+      var values = props.getProperties();
+      Object.keys(values).filter(function(k){ return k.indexOf('CG_STAGE_') === 0; }).forEach(function(k){
+        var draft = JSON.parse(values[k]);
+        if (Date.now() - draft.created &lt; 86400000) return;
+        var old = JSON.parse(values[prefix + draft.id] || 'null');
+        if (!old || old.rev !== k.slice(9)) {
+          var orphan = root.getFoldersByName(draft.id + '-' + k.slice(9));
+          if (orphan.hasNext()) orphan.next().setTrashed(true);
+        }
+        props.deleteProperty(k);
+      });
+      if ((current ? current.rev : '') !== base || rev === base || props.getProperty(stage)) return fail(conflict);
+      if (!Number.isInteger(data.parts) || data.parts &lt; 1 || data.parts &gt; 64) return fail('Invalid size');
+      if (root.getFoldersByName(id + '-' + rev).hasNext()) return fail(conflict);
+      root.createFolder(id + '-' + rev);
+      props.setProperty(stage, JSON.stringify({id:id,base:base,parts:data.parts,next:0,created:Date.now()}));
+      return {status:'ok', started:true};
+    }
+    var pending = JSON.parse(props.getProperty(stage) || 'null');
+    if (!pending || pending.id !== id || (current &amp;&amp; current.rev === rev)) return fail(conflict);
+    if (action === 'basketAbort') {
+      discard(rev); props.deleteProperty(stage); return {status:'ok'};
+    }
+    if ((current ? current.rev : '') !== pending.base) return fail(conflict);
+    if (action === 'basketPart') {
+      if (data.index !== pending.next || pending.next &gt;= pending.parts || !validCipher(data.cipher, 4300000)) return fail('Invalid basket part');
+      folder(rev).createFile(data.index + '.enc', data.cipher, MimeType.PLAIN_TEXT);
+      pending.next++;
+      props.setProperty(stage, JSON.stringify(pending));
+      return {status:'ok', received:pending.next};
+    }
+    if (action !== 'basketCommit' || pending.next !== pending.parts || !validCipher(data.header, 4096)) return fail('Incomplete basket');
+    var proof = props.getProperty('CG_BASKET_PROOF');
+    if (!validCipher(data.proof, 256) || (proof &amp;&amp; proof !== data.proof)) return fail('Basket key changed. Sync again.');
+    if (!proof) props.setProperty('CG_BASKET_PROOF',data.proof);
+    var record = {id:id,rev:rev,parts:pending.parts,header:data.header,updated:Date.now()};
+    // This single pointer change publishes a complete immutable version.
+    props.setProperty(key, JSON.stringify(record));
+    props.deleteProperty(stage);
+    if (current) discard(current.rev);
+    return {status:'ok', record:record};
+  } catch (err) { return fail('Basket storage unavailable. Drive access और खाली जगह जाँचें।'); }
+  finally { if (lock.hasLock()) lock.releaseLock(); }
+}
+
 function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var data = null;
@@ -6588,6 +6701,7 @@ function doPost(e) {
   if (!isAppsScriptAuthorized_(e, data)) {
     return jsonOut({ status: 'error', code: 'unauthorized', message: 'SYNC_SECRET required or mismatch.' });
   }
+  if (/^basket/.test(String(data.action || ''))) return jsonOut(registrationBasket_(data));
   try { ensureMonthlyFilingStatusReset_(ss, PropertiesService.getScriptProperties()); } catch (mrErr) {}
   var resObj = null;
   var act = String(data.action || '');
@@ -7141,19 +7255,54 @@ function removeNoticeTrigger() {
     Toast message
   </div>
 
+  <div hidden id="regCloud" role="dialog" aria-modal="true" aria-label="Registration client files">
+    <section class="rounded-2xl bg-white shadow-xl">
+      <header class="flex items-center justify-between p-4 bg-slate-900 text-white">
+        <h2 class="font-bold text-sm">☁ Registration · Client Files</h2>
+        <button type="button" id="cloudClose" aria-label="बंद करें" class="px-3 py-1 bg-slate-700 rounded-lg">✕</button>
+      </header>
+      <div class="p-4 space-y-3">
+        <div id="cloudMenu" class="flex flex-wrap gap-2">
+          <button type="button" data-case="new">＋ New</button><button type="button" data-case="open">📂 Open</button>
+          <button type="button" data-case="save">💾 Save</button><button type="button" data-case="copy">Save As</button>
+          <button type="button" data-case="sync">↻ Sync</button>
+        </div>
+        <div id="cloudStatus" role="status" class="text-sm font-semibold text-indigo-900 break-words"></div>
+        <form id="cloudUnlock" hidden class="space-y-2">
+          <label>Basket Password<input id="cloudPassword" type="password" autocomplete="off" minlength="12" required></label>
+          <label id="cloudRepeatRow">Password दोबारा डालें<input id="cloudRepeat" type="password" autocomplete="off"></label>
+          <p>सभी डिवाइस पर यही अलग पासवर्ड डालें। यह Cloud पर नहीं जाता। भूलने पर फ़ाइलें वापस नहीं मिलेंगी।</p>
+          <button type="submit">🔓 Unlock</button>
+        </form>
+        <form id="cloudNameForm" hidden class="space-y-3">
+          <label>Client Name<input id="cloudName" required maxlength="90" autocomplete="off"></label>
+          <label>Firm Name<input id="cloudFirm" maxlength="90" autocomplete="off"></label>
+          <label>Mobile<input id="cloudMobile" type="tel" maxlength="20" autocomplete="off"></label>
+          <p>सभी जमा फाइलें, Part A/B, PAN, Aadhaar, बैंक और Scanner के दस्तावेज़ एन्क्रिप्ट होकर आपके Drive में जाएँगे।</p>
+          <button type="submit">💾 Cloud में Save करें</button>
+        </form>
+        <div id="cloudChooser" hidden>
+          <input id="cloudSearch" type="search" placeholder="Client, Firm या Mobile खोजें" autocomplete="off" aria-label="Client खोजें">
+          <div id="cloudList"></div>
+        </div>
+        <button id="cloudContinue" hidden type="button">📥 Basket देखें</button>
+      </div>
+    </section>
+  </div>
   <!-- ===================== BRANDED PDF ENGINE (Jaiswal & Associates) ===================== -->
-  <script src="js/reg-workbench.js?v=6.4.2"></script>
-  <script src="js/jna-pdf.js?v=6.4.2"></script>
-  <script src="js/initial-data.js?v=6.4.2"></script>
-  <script src="js/tracker-and-sync.js?v=6.4.2"></script>
-  <script src="js/reg-basket.js?v=6.4.2"></script>
-  <script src="js/etsy-parser.js?v=6.4.2"></script>
-  <script src="js/fee-module.js?v=6.4.2"></script>
-  <script src="js/json-generator.js?v=6.4.2"></script>
-  <script src="js/master-etsy.js?v=6.4.2"></script>
-  <script src="js/ui-helpers.js?v=6.4.2"></script>
+  <script src="js/reg-workbench.js?v=6.4.3"></script>
+  <script src="js/jna-pdf.js?v=6.4.3"></script>
+  <script src="js/initial-data.js?v=6.4.3"></script>
+  <script src="js/tracker-and-sync.js?v=6.4.3"></script>
+  <script src="js/reg-basket.js?v=6.4.3"></script>
+  <script src="js/reg-cloud.js?v=6.4.3"></script>
+  <script src="js/etsy-parser.js?v=6.4.3"></script>
+  <script src="js/fee-module.js?v=6.4.3"></script>
+  <script src="js/json-generator.js?v=6.4.3"></script>
+  <script src="js/master-etsy.js?v=6.4.3"></script>
+  <script src="js/ui-helpers.js?v=6.4.3"></script>
   <script src="vendor/fflate.js?v=0.8.2"></script>
-  <script src="js/gstr2b-parser.js?v=6.4.2"></script>
-  <script src="js/portal-module.js?v=6.4.2"></script>
+  <script src="js/gstr2b-parser.js?v=6.4.3"></script>
+  <script src="js/portal-module.js?v=6.4.3"></script>
 </body>
 </html>

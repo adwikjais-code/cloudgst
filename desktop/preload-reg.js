@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("CloudGSTNative", {
   toast: (msg) => { try { ipcRenderer.send("cg:regToast", String(msg || "")); } catch (e) {} },
+  regBasketSave: json => ipcRenderer.send('cg:basketReturn',String(json)),
   regScanSave: (json) => { try { ipcRenderer.send("cg:regScanStore", { action: "save", json: String(json || "") }); } catch (e) {} },
   regScanLoad: () => { try { ipcRenderer.send("cg:regScanStore", { action: "load" }); } catch (e) {} },
   regScanClear: () => { try { ipcRenderer.send("cg:regScanStore", { action: "clear" }); } catch (e) {} },

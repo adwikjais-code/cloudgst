@@ -1473,7 +1473,7 @@
         }
       }
 
-      function handleShareRegBtn() {
+      async function handleShareRegBtn() {
         if (shareBusy || !shareFiles.length) return;
         if (peekNativeShare().meta.length) {
           setShareStatus("बाकी फाइलें आ रही हैं। गिनती देखकर फिर भेजें।", "info");
@@ -1485,7 +1485,8 @@
         try {
           // Keep the complete batch together. Classification happens on the registration page.
           const list = shareFiles.map(({ name, mime, b64 }) => ({ name, mime, b64 }));
-          native.openRegWithFiles(JSON.stringify(list));
+          if (native.basketBridge && window.regBasket) await window.regBasket.launch(list);
+          else native.openRegWithFiles(JSON.stringify(list));
           closeShareModal(); // no delayed close that can discard the next incoming batch
         } catch (_) {
           setShareStatus("फाइलें नहीं भेज पाए। दोबारा कोशिश करें।", "err");

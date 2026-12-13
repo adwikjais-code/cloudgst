@@ -570,6 +570,10 @@
     // GST naye registration page ko in-app browser me kholta hai:
     // Android/iOS/Windows desktop pe native in-app browser (JS bridge), web browser me naya tab.
     function openNewRegistration() {
+      if (window.CloudGSTNative?.basketBridge && window.regBasket) {
+        window.regBasket.launch([]).catch(() => showToast('Basket नहीं खुली।'));
+        return true;
+      }
       try {
         if (window.CloudGSTNative && typeof window.CloudGSTNative.openReg === "function") {
           window.CloudGSTNative.openReg();

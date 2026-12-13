@@ -3385,6 +3385,107 @@ function saveMasterEtsyTab(data) {
 }
 
 // 5. doPost
+// Registration archives: Drive only receives authenticated ciphertext. The folder
+// and all filenames are generated here, never accepted as paths/Drive IDs from a client.
+function registrationBasket_(data) {
+  var fail = function(message) { return {status:'error', message:message}; };
+  var secret = getSyncSecret_();
+  if (!secret || !timingSafeEqualStr_(String(data.syncSecret || '').trim(), secret)) {
+    return fail('Basket के लिए Script Properties और app में SYNC_SECRET सेट करें।');
+  }
+  var props = PropertiesService.getScriptProperties(), lock = LockService.getScriptLock();
+  var uuid = /^[0-9a-f]{32}$/, prefix = 'CG_BASKET_V1_', action = data.action;
+  var id = String(data.id || ''), rev = String(data.rev || ''), base = String(data.base || '');
+  var validCipher = function(s, max) { return typeof s === 'string' && s.length >= 40 && s.length <= max && /^[A-Za-z0-9+/]+=*$/.test(s); };
+  var conflict = 'दूसरे डिवाइस पर बदलाव हुआ है। Sync करके Open करें या Save As से नई कॉपी बनाएँ।';
+  var root, dir, current, key = prefix + id, stage = 'CG_STAGE_' + rev;
+  try {
+    lock.waitLock(25000);
+    if (action === 'basketList') {
+      var salt = props.getProperty('CG_BASKET_SALT');
+      if (!salt) { salt = Utilities.getUuid(); props.setProperty('CG_BASKET_SALT', salt); }
+      var all = props.getProperties(), entries = [];
+      Object.keys(all).forEach(function(k) {
+        if (k.indexOf(prefix) === 0) entries.push(JSON.parse(all[k]));
+      });
+      return {status:'ok', salt:salt, entries:entries, proof:all.CG_BASKET_PROOF || ''};
+    }
+    if (!uuid.test(id) || !uuid.test(rev)) return fail('Invalid basket identity');
+    current = JSON.parse(props.getProperty(key) || 'null');
+    var folderId = props.getProperty('CG_BASKET_ROOT');
+    if (!folderId && action === 'basketBegin') {
+      root = DriveApp.createFolder('CloudGST Registration - Encrypted Baskets');
+      props.setProperty('CG_BASKET_ROOT', root.getId());
+    } else if (folderId) root = DriveApp.getFolderById(folderId);
+    if (!root || root.isTrashed()) return fail('Basket folder unavailable');
+    function folder(version) {
+      var matches = root.getFoldersByName(id + '-' + version);
+      if (!matches.hasNext()) throw new Error('Missing basket');
+      return matches.next();
+    }
+    function discard(version) {
+      try { folder(version).setTrashed(true); } catch (_) {}
+    }
+    if (action === 'basketRead' || action === 'basketDelete') {
+      if (!current || current.rev !== rev) return fail(conflict);
+      dir = folder(rev);
+      if (action === 'basketDelete') {
+        dir.setTrashed(true);
+        props.deleteProperty(key);
+        return {status:'ok', deleted:true};
+      }
+      if (!Number.isInteger(data.index) || data.index < 0 || data.index >= current.parts) return fail('Invalid part');
+      var file = dir.getFilesByName(data.index + '.enc').next();
+      lock.releaseLock();
+      return {status:'ok', cipher:file.getBlob().getDataAsString()};
+    }
+    if (action === 'basketBegin') {
+      // Expire incomplete uploads only. Never remove a committed revision.
+      var values = props.getProperties();
+      Object.keys(values).filter(function(k){ return k.indexOf('CG_STAGE_') === 0; }).forEach(function(k){
+        var draft = JSON.parse(values[k]);
+        if (Date.now() - draft.created < 86400000) return;
+        var old = JSON.parse(values[prefix + draft.id] || 'null');
+        if (!old || old.rev !== k.slice(9)) {
+          var orphan = root.getFoldersByName(draft.id + '-' + k.slice(9));
+          if (orphan.hasNext()) orphan.next().setTrashed(true);
+        }
+        props.deleteProperty(k);
+      });
+      if ((current ? current.rev : '') !== base || rev === base || props.getProperty(stage)) return fail(conflict);
+      if (!Number.isInteger(data.parts) || data.parts < 1 || data.parts > 64) return fail('Invalid size');
+      if (root.getFoldersByName(id + '-' + rev).hasNext()) return fail(conflict);
+      root.createFolder(id + '-' + rev);
+      props.setProperty(stage, JSON.stringify({id:id,base:base,parts:data.parts,next:0,created:Date.now()}));
+      return {status:'ok', started:true};
+    }
+    var pending = JSON.parse(props.getProperty(stage) || 'null');
+    if (!pending || pending.id !== id || (current && current.rev === rev)) return fail(conflict);
+    if (action === 'basketAbort') {
+      discard(rev); props.deleteProperty(stage); return {status:'ok'};
+    }
+    if ((current ? current.rev : '') !== pending.base) return fail(conflict);
+    if (action === 'basketPart') {
+      if (data.index !== pending.next || pending.next >= pending.parts || !validCipher(data.cipher, 4300000)) return fail('Invalid basket part');
+      folder(rev).createFile(data.index + '.enc', data.cipher, MimeType.PLAIN_TEXT);
+      pending.next++;
+      props.setProperty(stage, JSON.stringify(pending));
+      return {status:'ok', received:pending.next};
+    }
+    if (action !== 'basketCommit' || pending.next !== pending.parts || !validCipher(data.header, 4096)) return fail('Incomplete basket');
+    var proof = props.getProperty('CG_BASKET_PROOF');
+    if (!validCipher(data.proof, 256) || (proof && proof !== data.proof)) return fail('Basket key changed. Sync again.');
+    if (!proof) props.setProperty('CG_BASKET_PROOF',data.proof);
+    var record = {id:id,rev:rev,parts:pending.parts,header:data.header,updated:Date.now()};
+    // This single pointer change publishes a complete immutable version.
+    props.setProperty(key, JSON.stringify(record));
+    props.deleteProperty(stage);
+    if (current) discard(current.rev);
+    return {status:'ok', record:record};
+  } catch (err) { return fail('Basket storage unavailable. Drive access और खाली जगह जाँचें।'); }
+  finally { if (lock.hasLock()) lock.releaseLock(); }
+}
+
 function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var data = null;
@@ -3402,6 +3503,7 @@ function doPost(e) {
   if (!isAppsScriptAuthorized_(e, data)) {
     return jsonOut({ status: 'error', code: 'unauthorized', message: 'SYNC_SECRET required or mismatch.' });
   }
+  if (/^basket/.test(String(data.action || ''))) return jsonOut(registrationBasket_(data));
   try { ensureMonthlyFilingStatusReset_(ss, PropertiesService.getScriptProperties()); } catch (mrErr) {}
   var resObj = null;
   var act = String(data.action || '');
