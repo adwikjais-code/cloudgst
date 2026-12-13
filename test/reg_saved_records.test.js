@@ -213,3 +213,24 @@ test("source: stale-load race guard — local record writes ke baad load callbac
   assert.ok(absorb.includes("recordsLocalWrites"), "absorbLoadedPayload me race guard hona chahiye");
   assert.ok(absorb.includes("!recordsLocalWrites"), "local writes ke baad stale load records ko replace NAHI karna chahiye");
 });
+
+test('registration contact fields round-trip and remain blank on legacy records', () => {
+  const record = scan.recordToScanData({mobile:'0987654321', firmName:'Test & Co'});
+  assert.equal(record.mobile,'0987654321');
+  assert.equal(record.firmName,'Test & Co');
+  assert.equal(scan.recordToScanData({}).firmName,'');
+  assert.equal(scan.recordToScanData({}).mobile,'');
+});
+
+test('document perspective transform aligns each corner, rejects crossed or flat crops', () => {
+  const corners = [{x:.05,y:.13},{x:.93,y:.21},{x:.82,y:.76},{x:.21,y:.93}];
+  const t = scan.documentTransform(corners);
+  for (const [i,[u,v]] of [[0,0],[1,0],[1,1],[0,1]].entries()) {
+    const z = 1+t.g*u+t.h*v;
+    assert.ok(Math.abs((t.ax*u+t.bx*v+t.cx)/z-corners[i].x)<1e-8);
+    assert.ok(Math.abs((t.ay*u+t.by*v+t.cy)/z-corners[i].y)<1e-8);
+  }
+  const [a,b,c,d] = corners;
+  assert.equal(scan.documentTransform([a,c,b,d]),null);
+  assert.equal(scan.documentTransform([a,a,c,d]),null);
+});
