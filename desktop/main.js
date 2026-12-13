@@ -341,6 +341,16 @@ function registerIpc() {
   let pendingRegImports = [];
   // Workbench (pageNewRegMain) -> Part A/B autofill payload
   let pendingRegData = null;
+  // Registration partitions are ephemeral. Require all windows to close so a
+  // late scanner save cannot recreate the deleted file after reset.
+  const registrationWindows = new Set();
+  ipcMain.handle("cg:resetRegistration", event => {
+    if (event.sender !== mainWin?.webContents || registrationWindows.size) return false;
+    fs.rmSync(REG_SCAN_STORE_FILE(), { force:true });
+    pendingRegImports = [];
+    pendingRegData = null;
+    return true;
+  });
   const openRegWindow = () => {
     try {
       const regWin = new BrowserWindow({
@@ -360,6 +370,7 @@ function registerIpc() {
           preload: path.join(__dirname, "preload-reg.js")
         }
       });
+      registrationWindows.add(regWin);
       regWinRef = regWin;
       regWin.on("close", event => {
         const answer = dialog.showMessageBoxSync(regWin, {
@@ -370,7 +381,7 @@ function registerIpc() {
         });
         if (answer !== 1) event.preventDefault();
       });
-      regWin.on("closed", () => { if (regWinRef === regWin) regWinRef = null; });
+      regWin.on("closed", () => { registrationWindows.delete(regWin); if (regWinRef === regWin) regWinRef = null; });
       regWin.webContents.setWindowOpenHandler(({ url }) => {
         try {
           const host = String((new URL(url)).hostname || "").toLowerCase();

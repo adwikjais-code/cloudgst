@@ -23,7 +23,9 @@ function scripts(mode, month) {
   });
   const winBody = desktop.split(`  ${method}() {`)[1].split('\n  }')[0];
   const windows = vm.runInNewContext(`(function(){${winBody}}).call(args)`, { args });
-  return { android, windows };
+  const ios = source('ios/CloudGST/PhoneFetch.swift').split(`private func ${method}() -> String {`)[1]
+    .split('"""')[1].replace(/\\\(jsQuote\((\w+)\)\)/g, (_, key) => JSON.stringify(args[key])).replaceAll('\\\\', '\\');
+  return { android, windows, ios };
 }
 
 function select(labels) {
@@ -42,7 +44,7 @@ function run(script, body, elements) {
 }
 
 for (const mode of ['GSTR1', 'ECM', 'GSTR2B']) {
-  test(`${mode}: Android and Windows select the requested month, not the quarter start`, () => {
+  test(`${mode}: Android, iOS and Windows select the requested month, not the quarter start`, () => {
     months.forEach((month, i) => {
       for (const [platform, script] of Object.entries(scripts(mode, month))) {
         const fy = select(['2025-26', '2026-27']);
@@ -105,3 +107,45 @@ test('Android inline fallback accepts JSON/ZIP, not unrelated image blobs', () =
     assert.equal(vm.runInNewContext(script, { window, atob }), ready);
   }
 });
+
+// Simulate consecutive ticks in the same WebView, including sibling return tiles.
+function portal(script) {
+  const clicks = [], buttons = [], nodes = {}, lists = { 'button,a': buttons };
+  const window = {}, document = { body: { innerText: '' }, querySelector: s => nodes[s], querySelectorAll: s => lists[s] || [] };
+  const location = {href:'https://return.gst.gov.in/returns/auth/dashboard'};
+  const tick = () => JSON.parse(vm.runInNewContext(script, {window, document, location, Event, atob,
+    File: require('node:buffer').File, DataTransfer: class {items={add(){}}} }));
+  const panel = {innerText:'GSTR-2A GSTR-2B GSTR-1 GSTR-1A GSTR-3B'};
+  function button(title, text) {
+    buttons.push({offsetParent:{},innerText:text,parentNode:{innerText:title+' '+text,parentNode:panel},click:()=>clicks.push(title)});
+  }
+  return {tick, clicks, button, lists, nodes, window, location, document};
+}
+for (const platform of ['ios','android','windows']) {
+  test(`${platform}: search chosen period before opening 2B, skip neighbouring 2A and Excel`, () => {
+    const p = portal(scripts('GSTR2B','May')[platform]);
+    p.lists.select=[select(['2025-26','2026-27']),select(['April','May'])];
+    p.button('Search','SEARCH'); p.button('GSTR-2A','DOWNLOAD'); p.button('GSTR-2B','DOWNLOAD');
+    assert.equal(p.tick().t,'SETTING'); assert.equal(p.tick().t,'SEARCHED');
+    assert.equal(p.tick().t,'CLICKED'); assert.deepEqual(p.clicks,['Search','GSTR-2B']);
+    p.lists['button,a'].length=0; p.location.href='https://gstr2b.gst.gov.in/';
+    p.button('GSTR-2B Excel','GENERATE EXCEL FILE TO DOWNLOAD'); p.button('GSTR-2B JSON','GENERATE JSON FILE TO DOWNLOAD');
+    p.tick(); assert.equal(p.clicks.at(-1),'GSTR-2B JSON');
+  });
+  test(`${platform}: GSTR-1 not 1A, no stale success or processed-with-errors confirmation`, () => {
+    const p = portal(scripts('GSTR1','May')[platform]);
+    p.lists.select=[select(['2026-27']),select(['May'])]; p.button('Search','SEARCH');
+    p.button('GSTR-1A','PREPARE OFFLINE'); p.button('GSTR-1','PREPARE OFFLINE');
+    p.tick(); p.tick(); assert.deepEqual(p.clicks,['Search','GSTR-1']);
+    p.location.href='https://return.gst.gov.in/returns/auth/gstr1/offline';
+    p.document.body.innerText='GSTR-1 Upload';
+    p.nodes['input[type="file"]']={dispatchEvent(){}};
+    const alert={innerText:'Uploaded successfully',offsetParent:{}};
+    p.lists['.alert-success,.alert-info,.alert-danger,.err,.text-danger,.alert-warning']=[alert];
+    const tr=p.nodes['table tbody tr']={innerText:'Processed', querySelectorAll(){return [this]}};
+    assert.equal(p.tick().t,'UPLOADED_FILE'); p.tick(); assert.equal(p.tick().t,'UP_WAIT');
+    alert.innerText='Please wait'; assert.equal(p.tick().t,'UP_WAIT');
+    tr.innerText='Processed with errors'; assert.equal(p.tick().t,'UP_ERR');
+    tr.innerText='Processed successfully'; assert.equal(p.tick().verified,true);
+  });
+}

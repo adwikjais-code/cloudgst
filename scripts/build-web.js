@@ -77,6 +77,12 @@ function main() {
   copyDirFiles(path.join(WEB_DIR, "css"), path.join(OUT_DIR, "css"), name => name !== "tailwind-input.css");
   copyDirFiles(path.join(WEB_DIR, "js"), path.join(OUT_DIR, "js"), name => name.endsWith(".js"));
 
+  // Keep the ZIP reader offline on all platforms, including the license.
+  const zipDir = path.join(ROOT, 'node_modules', 'fflate');
+  const license = fs.readFileSync(path.join(zipDir, 'LICENSE'), 'utf8');
+  fs.writeFileSync(path.join(OUT_DIR, 'vendor', 'fflate.js'),
+    '/*! ' + license + ' */\n' + fs.readFileSync(path.join(zipDir, 'umd', 'index.js'), 'utf8'));
+
   // Bundle offline PDF.js from node_modules
   const pdfBuildDir = path.dirname(require.resolve("pdfjs-dist/build/pdf.min.js", { paths: [ROOT] }));
   fs.copyFileSync(path.join(pdfBuildDir, "pdf.min.js"), path.join(OUT_DIR, "vendor", "pdf.min.js"));

@@ -1392,6 +1392,59 @@ public class MainActivity extends FragmentActivity {
         }
     }
 
+    // The scanner vault belongs to the registration origin, not appassets.
+    // Use a local, network-disabled page in the same WebView profile. No portal
+    // session, cookies, or unrelated sites' storage need to be erased.
+    private void resetRegistrationStorage() {
+        if (web == null || web.getUrl() == null || !APP_URL.equals(web.getUrl().split("[?#]", 2)[0])) return;
+        if (RegBrowserActivity.activeInstance != null && RegBrowserActivity.activeInstance.get() != null) {
+            notifyReset(false);
+            return;
+        }
+        final WebView cleaner = new WebView(this);
+        cleaner.getSettings().setJavaScriptEnabled(true);
+        cleaner.getSettings().setDomStorageEnabled(true);
+        cleaner.getSettings().setBlockNetworkLoads(true);
+        final class ResetClient extends WebViewClient {
+            boolean done;
+            void finish(boolean ok) {
+                if (done) return;
+                done = true;
+                cleaner.destroy();
+                if (ok) {
+                    ok = getSharedPreferences("cg_reg_scan_store", MODE_PRIVATE).edit().clear().commit()
+                            && prefs.edit().remove(PREF_BIO_LOCK).commit();
+                    RegBrowserActivity.pendingImportFiles = null;
+                    RegBrowserActivity.pendingRegData = null;
+                    clearPendingShare();
+                    bioUnlocked = false;
+                }
+                notifyReset(ok);
+            }
+            @Override public void onPageFinished(WebView view, String url) { poll(); }
+            void poll() {
+                if (done) return;
+                cleaner.evaluateJavascript("window.resetStatus || 0", result -> {
+                    if ("0".equals(result) && web != null) web.postDelayed(this::poll, 80);
+                    else finish("1".equals(result));
+                });
+            }
+        }
+        ResetClient client = new ResetClient();
+        cleaner.setWebViewClient(client);
+        web.postDelayed(() -> client.finish(false), 10000);
+        cleaner.loadDataWithBaseURL("https://reg.gst.gov.in/registration/",
+                "<script>try{localStorage.removeItem('__cg_reg_scan');"
+                + "const r=indexedDB.deleteDatabase('cgRegVault');"
+                + "r.onsuccess=()=>window.resetStatus=1;"
+                + "r.onerror=r.onblocked=()=>window.resetStatus=-1;"
+                + "}catch(e){window.resetStatus=-1}</script>", "text/html", "utf-8", null);
+    }
+
+    private void notifyReset(boolean ok) {
+        if (web != null) web.evaluateJavascript("window.__cgResetFinished && window.__cgResetFinished(" + ok + ")", null);
+    }
+
     public static class NativeBridge {
         private final MainActivity act;
 
@@ -1499,6 +1552,11 @@ public class MainActivity extends FragmentActivity {
                 i.putExtra("per", per == null ? "" : per);
                 act.startActivity(i);
             });
+        }
+
+        @JavascriptInterface
+        public void resetRegistration() {
+            act.runOnUiThread(act::resetRegistrationStorage);
         }
 
         @JavascriptInterface

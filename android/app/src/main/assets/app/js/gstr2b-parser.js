@@ -303,6 +303,95 @@
     return tokens.join("|");
   }
 
+  // Native returns the original ZIP, not a silently truncated first JSON.
+  // Bound inflation per entry and validate the CRC before any Sheet/Drive write.
+  function read2bArchive(raw) {
+    const limit = 25 * 1024 * 1024;
+    if (raw.length > Math.ceil(limit / 3) * 4) throw new Error('ZIP > 25 MB');
+    const bytes = Uint8Array.from(atob(raw), c => c.charCodeAt(0));
+    const dv = new DataView(bytes.buffer);
+    const u16 = i => dv.getUint16(i, true), u32 = i => dv.getUint32(i, true);
+    const decode = new TextDecoder('utf-8', {fatal:true});
+    const zip = typeof require === 'function' ? require('fflate') : globalThis.fflate;
+    const invalid = () => { throw new Error('GSTR-2B ZIP invalid, incomplete ya unsupported hai. Save roka gaya.'); };
+    let end = bytes.length - 22;
+    while (end >= 0 && end >= bytes.length - 65557 && u32(end) !== 0x06054b50) end--;
+    if (end < 0 || u32(end) !== 0x06054b50 || end+22+u16(end+20) !== bytes.length || u32(end+4)) invalid();
+    let pos = u32(end+16), total = 0;
+    const count = u16(end+10), files = [], names = new Set();
+    if (count > 512 || count !== u16(end+8) || pos+u32(end+12) !== end) invalid();
+    const table = Uint32Array.from({length:256}, (_, n) => {
+      for (let i=0; i<8; i++) n = (n>>>1) ^ ((n&1) ? 0xedb88320 : 0);
+      return n;
+    });
+    for (let i=0; i<count; i++) {
+      if (pos+46>end || u32(pos)!==0x02014b50) invalid();
+      const entry = pos, nameEnd = pos+46+u16(pos+28);
+      pos = nameEnd+u16(entry+30)+u16(entry+32);
+      if (pos>end) invalid();
+      const name = decode.decode(bytes.subarray(entry+46,nameEnd));
+      if (!/\.json$/i.test(name)) continue;
+      const method = u16(entry+10), size = u32(entry+24), offset = u32(entry+42);
+      total += size;
+      if (!size || total>limit || names.has(name) || (u16(entry+8)&1) || offset+30>end || u32(offset)!==0x04034b50) invalid();
+      names.add(name);
+      const start = offset+30+u16(offset+26)+u16(offset+28), stop = start+u32(entry+20);
+      if (stop>u32(end+16) || (method!==0 && method!==8)) invalid();
+      const compressed = bytes.subarray(start,stop);
+      const content = method===0 ? compressed : zip.inflateSync(compressed,{out:new Uint8Array(size+1)});
+      let crc = -1;
+      for (const b of content) crc = (crc>>>8) ^ table[(crc^b)&255];
+      if (content.length!==size || ((~crc)>>>0)!==u32(entry+16)) invalid();
+      files.push({doc: JSON.parse(decode.decode(content)), bytes: count === 1 ? content : null});
+    }
+    if (!files.length || pos!==end) invalid();
+    return files;
+  }
+
+  function prepareNative2b(g2b, periodLabel, gstin) {
+    const files = read2bArchive(g2b.zipBase64);
+    const suppliers = new Map(), invoices = new Set();
+    const identities = files.map(({doc:file}) => {
+      const doc = file?.data || file;
+      const id = {gstin: doc?.gstin, rtnprd: doc?.rtnprd || doc?.fp};
+      validate2b({summary:id}, periodLabel, gstin);
+      if (!doc.docdata && !doc.itcsumm) throw new Error('GSTR-2B JSON incomplete. Save roka gaya.');
+      for (const seller of gpExtractB2bSellersFromObj(doc)) {
+        const key = seller.gstin || seller.name;
+        for (const inv of seller.invoices) {
+          if (!inv.num) continue;
+          const invoiceKey = JSON.stringify([key,inv.num,inv.dt]);
+          if (invoices.has(invoiceKey)) throw new Error('GSTR-2B ZIP me duplicate invoice hai. Save roka gaya.');
+          invoices.add(invoiceKey);
+        }
+        const existing = suppliers.get(key);
+        if (!existing) suppliers.set(key,seller);
+        else {
+          for (const field of ['taxable','igst','cgst','sgst','cess','invCount']) existing[field] = Math.round((existing[field]+seller[field])*100)/100;
+          for (const inv of seller.invoices) existing.invoices.push(inv);
+        }
+      }
+      return id;
+    });
+    // Keep the original single-JSON download contract for normal portal ZIPs.
+    if (files.length === 1 && files[0].bytes) {
+      const bytes = files[0].bytes, parts = [];
+      for (let offset=0; offset<bytes.length; offset+=24576) {
+        parts.push(btoa(String.fromCharCode(...bytes.subarray(offset,offset+24576))));
+      }
+      Object.assign(g2b,{jsonBase64:parts.join(''),fileName:'gstr2b.json',bytes:bytes.length});
+      delete g2b.zipBase64;
+      return;
+    }
+    const b2bSellers = Array.from(suppliers.values());
+    // Preserve the portal archive and use the same invoice calculations as single JSON.
+    // A repeated monthly ITC summary is not an amount to add once per part.
+    Object.assign(g2b, {fileIdentities:identities, b2bSellers,
+      fileName:'GSTR2B_'+gstin+'_'+identities[0].rtnprd+'.zip',
+      jsonBase64:'data:application/zip;base64,'+g2b.zipBase64});
+    delete g2b.zipBase64;
+  }
+
   // The selected month is a request, not proof of what the portal returned.
   function validate2b(g2b, periodLabel, gstin) {
     if (!g2b || (!g2b.jsonBase64 && !g2b.summary)) return;
@@ -335,6 +424,7 @@
 
   function gpMergePortalSaveData(prevPdSamePeriod, data, periodLabel, gstin) {
     var d = data || {};
+    if (d.gstr2b?.zipBase64) prepareNative2b(d.gstr2b, periodLabel, gstin);
     validate2b(d.gstr2b, periodLabel, gstin);
     var prev = (prevPdSamePeriod && typeof prevPdSamePeriod === "object") ? prevPdSamePeriod : null;
     var s2 = (d.gstr2b && d.gstr2b.summary) ? d.gstr2b.summary : {};

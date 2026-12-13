@@ -244,3 +244,21 @@
       background-color: rgba(18, 38, 92, 0.50) !important;
     }
 
+
+/* Local registration basket: keep controls accessible on short mobile screens. */
+#regBasket[hidden], #regBasket [hidden], #shareBasketTools[hidden], #shareBasketTools [hidden] { display:none !important; }
+#regBasket {
+  position:fixed; inset:0; z-index:2147483100; display:flex; align-items:center;
+  justify-content:center; background:rgba(15,23,42,.65); padding:12px;
+  padding-top:max(12px,env(safe-area-inset-top)); padding-bottom:max(12px,env(safe-area-inset-bottom));
+}
+#regBasket .basket-card { display:flex; flex-direction:column; width:min(100%,560px); max-height:100%; overflow:hidden; color:#0f172a; }
+#regBasket .basket-card > :not(#basketList):not(#basketPreview) { flex-shrink:0; }
+#regBasket input[type=checkbox] { width:19px; height:19px; accent-color:#4f46e5; flex-shrink:0; }
+#basketList, #basketMedia { overflow:auto; overscroll-behavior:contain; }
+#basketPreview { display:flex; flex-direction:column; min-height:0; }
+#basketPreview button { padding:8px 4px; color:#4338ca; }
+#basketPreview button:disabled { opacity:.35; }
+#basketMedia img, #basketMedia canvas { display:block; margin:auto; max-width:100%; height:auto; }
+#basketStatus:empty { padding:5px; }
+@media(max-height:420px) { #regBasket .basket-card {overflow-y:auto} #basketList {min-height:100px} #basketPreview {min-height:180px} }

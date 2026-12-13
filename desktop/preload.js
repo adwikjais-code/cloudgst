@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("CloudGSTNative", {
   bioStatus: () => "none",
   isBioLockEnabled: () => false,
   setBioLock: () => {},
+  resetRegistration: () => ipcRenderer.invoke("cg:resetRegistration"),
   saveBase64: (name, b64) => ipcRenderer.send("cg:saveBase64", { name: String(name || "file"), b64: String(b64 || "") }),
   shareBase64: (name, b64, text) =>
     ipcRenderer.send("cg:shareBase64", { name: String(name || "file"), b64: String(b64 || ""), text: String(text || "") }),

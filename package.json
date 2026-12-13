@@ -17,6 +17,7 @@
     "node": ">=18.0.0"
   },
   "devDependencies": {
+    "fflate": "0.8.2",
     "pdfjs-dist": "^3.11.174",
     "tailwindcss": "^3.4.17"
   }

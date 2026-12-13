@@ -102,7 +102,11 @@
           if (!visiblePortalNode(r) || r.disabled) continue;
           var hint = controlHint(r) + ' ' + (r.value || '');
           if (looksLikeTaxpayer(hint)) {
-            if (!r.checked) { try { r.click(); } catch (_) {} }
+            // Only default an empty group, never undo a manual role selection.
+            var selected = r.name && Array.from(radios).some(function (other) {
+              return other.checked && other.name === r.name && other.form === r.form;
+            });
+            if (!r.checked && !selected) { try { r.click(); } catch (_) {} }
             flags.amaSel = true;
             break;
           }
@@ -287,6 +291,11 @@
         if (key) candidates[key].push(el);
       });
       var filled = 0, skipped = [];
+      // Check before writing any identity field, including on a reused form.
+      if (candidates.panNo.some(function (el) {
+        var existing = el.value.trim().toUpperCase();
+        return existing && existing !== values.panNo;
+      })) return {filled:0, skipped:['PAN अलग है या अधूरा है — सही client और PAN जाँचें']};
       var titles = {legalName:'Legal Name', panNo:'PAN', mobile:'Mobile'};
       Object.keys(candidates).forEach(function (key) {
         var matches = candidates[key], el = matches[0], value = values[key];

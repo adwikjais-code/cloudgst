@@ -1960,6 +1960,7 @@
         gpActiveFetches++;
         gpRenderSerialList();
 
+        mj.uploaded = false; // A previous attempt cannot confirm this one.
         const runUpload = _phoneMode
           ? gpPhoneUploadGstr1(
               fy,
@@ -1980,7 +1981,7 @@
           .then(res => {
             const status = res?.portalStatus;
             const feedback = [status?.alertText, ...(status?.latestRow || [])].join(" ");
-            mj.uploaded = res?.verified === true && !/\b(failed|rejected|invalid|not\s+uploaded|unsuccessful)\b/i.test(feedback);
+            mj.uploaded = res?.verified === true && !/\b(errors?|failed|rejected|invalid|not\s+(?:uploaded|accepted|processed|successful)|unsuccessful|queued|pending|processing|in\s+progress)\b/i.test(feedback);
             if (!mj.uploaded) {
               st.phase = "error";
               st.pendingAction = "FETCH";

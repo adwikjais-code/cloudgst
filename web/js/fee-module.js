@@ -629,8 +629,8 @@
       if (pageName === "portal" && typeof renderPortalPage === "function") {
         renderPortalPage();
       }
-      // Sidha reg.gst.gov.in in-app browser me khule; page ke andar fallback card/button bhi hai.
-      if (pageName === "newreg") {
+      // Show the local basket before opening a portal session on native devices.
+      if (pageName === "newreg" && !window.regBasket) {
         openNewRegistration();
       }
     }

@@ -91,3 +91,14 @@ test('share timeout and truncated chunks never clear a pending batch', () => {
   assert.equal(ctx.readNativeSharedFiles().length, 0);
   assert.equal(cleared, 0);
 });
+
+test('Cloud upload: ignore pre-existing alerts and history, never confirm pending or failed processing', () => {
+  const { uploadFeedback } = require('../server');
+  const before = { alertText: 'Uploaded successfully', latestRow: ['Processed'] };
+  for (const message of ['Please wait', 'Uploaded - processing', 'Queued', 'Processed with errors', 'Not processed', 'Unsuccessful']) {
+    const result = uploadFeedback(before, {...before, alertText: before.alertText + ' | ' + message});
+    assert.equal(result.verified, false, message);
+  }
+  assert.equal(uploadFeedback(before, {...before, latestRow: ['Processed with errors']}).error, true);
+  assert.equal(uploadFeedback(before, {...before, latestRow: ['Processed successfully']}).verified, true);
+});

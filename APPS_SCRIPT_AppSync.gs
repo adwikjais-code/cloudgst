@@ -178,31 +178,51 @@ function ensurePortalColumns(sheet, cols) {
   return cols;
 }
 
-function findClientRow(clientName, category) {
+// Return a sheet row only for an unambiguous identity. Never fall back to
+// the name of a different taxpayer when the request supplies a GSTIN.
+function clientRow_(names, gstins, identity, firstRow) {
+  var gst = String(identity.gstin || '').trim().toUpperCase();
+  var name = cleanClientName(identity.client);
+  var row = 0;
+  for (var i = 0; i < names.length; i++) {
+    var candidate = String((gstins[i] || [])[0] || '').trim().toUpperCase();
+    if (gst ? candidate !== gst : (!name || cleanClientName(names[i][0]) !== name)) continue;
+    if (row) throw new Error('Multiple client rows match. Check GSTIN and category before saving.');
+    row = firstRow + i;
+  }
+  return row;
+}
+
+function findClientRow(clientName, category, gstin) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var want = cleanClientName(clientName);
-  if (!want) return null;
   var tabs = category ? [category] : ['PAID CLINTS', 'Apne'];
+  var found = null;
   for (var t = 0; t < tabs.length; t++) {
     var sheet = ss.getSheetByName(tabs[t]);
     if (!sheet || sheet.getLastRow() < 2) continue;
-    var cols = getTabCols(sheet);
-    var names = sheet.getRange(1, cols.client, sheet.getLastRow(), 1).getValues();
-    for (var i = 1; i < names.length; i++) {
-      if (cleanClientName(names[i][0]) === want) return { sheet: sheet, row: i + 1, cols: cols };
-    }
+    var cols = getTabCols(sheet), count = sheet.getLastRow() - 1;
+    var names = sheet.getRange(2, cols.client, count, 1).getValues();
+    var ids = cols.gstin > 0 ? sheet.getRange(2, cols.gstin, count, 1).getValues() : [];
+    var row = clientRow_(names, ids, {client:clientName, gstin:gstin}, 2);
+    if (!row) continue;
+    if (found) throw new Error('Client category required');
+    found = {sheet:sheet, row:row, cols:cols, sameName:names.filter(function(n) {
+      return cleanClientName(n[0]) === cleanClientName(clientName);
+    }).length > 1};
   }
-  return null;
+  if (gstin && !found) throw new Error('GSTIN not found in client sheet');
+  return found;
 }
 
 // Folder: pehle FOLDER ID column se, ID na ho to naam se dhoondh kar ID sheet me likh deta hai
-function getClientFolder(clientName, category, createIfMissing) {
-  var loc = findClientRow(clientName, category);
+function getClientFolder(clientName, category, createIfMissing, gstin) {
+  var loc = findClientRow(clientName, category, gstin);
   var folder = null;
   if (loc && loc.cols.folderId > 0) {
     var id = String(loc.sheet.getRange(loc.row, loc.cols.folderId).getValue() || '').trim();
     if (id) { try { var fx = DriveApp.getFolderById(id); if (!fx.isTrashed()) folder = fx; } catch (e) {} }
   }
+  if (!folder && loc && loc.sameName) clientName = clientName + ' - ' + gstin;
   if (!folder) folder = findClientFolder(clientName);
   if (!folder && createIfMissing) {
     folder = DriveApp.getFolderById(CLIENTS_FOLDER_ID).createFolder(String(clientName).replace(/\*/g, '').trim());
@@ -1128,13 +1148,13 @@ function readGstr1Json(data) {
   return { status: 'ok', id: f.getId(), name: f.getName(), text: f.getBlob().getDataAsString() };
 }
 
-function findClientMasterEtsyFile(clientName, category) {
-  var loc = findClientRow(clientName, category);
+function findClientMasterEtsyFile(clientName, category, gstin) {
+  var loc = findClientRow(clientName, category, gstin);
   if (loc && loc.cols.statementId > 0) {
     var sid = String(loc.sheet.getRange(loc.row, loc.cols.statementId).getValue() || '').trim();
     if (sid) { try { var sf = DriveApp.getFileById(sid); if (!sf.isTrashed()) return sf; } catch (e) {} }
   }
-  var folder = getClientFolder(clientName, category, false);
+  var folder = getClientFolder(clientName, category, false, gstin);
   if (!folder) return null;
   var found = null;
   var sIt = folder.getFilesByName(clientName + ' Master Etsy Statement');
@@ -1171,7 +1191,7 @@ function getEtsyMasterUrl(data) {
   try {
     var clientClean = String(data.client || '').replace(/\*/g, '').trim();
     if (!clientClean) return { status: 'error', message: 'Client ka naam missing hai.' };
-    var file = findClientMasterEtsyFile(clientClean, data.category);
+    var file = findClientMasterEtsyFile(clientClean, data.category, data.gstin);
     if (!file) return { status: 'error', message: clientClean + ' ki Master Etsy Statement Drive me nahi mili.' };
     var url = file.getUrl();
     var tabFound = false;
@@ -1196,7 +1216,7 @@ function uploadClientDocument(data) {
     var clientClean = String(data.client || '').replace(/\*/g, '').trim();
     if (!clientClean || !data.data) return { status: 'error', message: 'Client ya file data missing hai.' };
 
-    var folder = getClientFolder(clientClean, data.category, true);
+    var folder = getClientFolder(clientClean, data.category, true, data.gstin);
 
     var dIt = folder.getFoldersByName('Documents');
     var docs = dIt.hasNext() ? dIt.next() : folder.createFolder('Documents');
@@ -1227,7 +1247,7 @@ function processEtsyStatement(data) {
     if (!clientClean || !data.months || !data.months.length) {
       return { status: 'error', message: 'Client ya statement data missing hai.' };
     }
-    var file = findClientMasterEtsyFile(clientClean, data.category);
+    var file = findClientMasterEtsyFile(clientClean, data.category, data.gstin);
     if (!file) return { status: 'error', message: clientClean + ' ki Master Etsy Statement Drive me nahi mili.' };
 
     var clientSS = SpreadsheetApp.open(file);
@@ -1246,16 +1266,12 @@ function processEtsyStatement(data) {
         if (mainSheet) {
           var mainCols = getTabCols(mainSheet); ensureRovColumn(mainSheet, mainCols);
           if (mainCols.rov > 0) {
-            var lastR = Math.min(Math.max(mainSheet.getLastRow(), 2), 500);
-            var names = mainSheet.getRange(1, mainCols.client, lastR, 1).getValues();
-            for (var i = 1; i < names.length; i++) {
-              if (cleanClientName(names[i][0]) === clientClean.toUpperCase()) {
-                var rovCell = mainSheet.getRange(i + 1, mainCols.rov);
-                var newRovVal = Number(data.rov) || 0;
-                if (!rovCell.getFormula() || Math.abs((Number(rovCell.getValue()) || 0) - newRovVal) > 0.005) {
-                  rovCell.setValue(newRovVal);
-                }
-                break;
+            var clientRow = findClientRow(clientClean, data.category, data.gstin);
+            if (clientRow && clientRow.sheet.getName() === mainSheet.getName()) {
+              var rovCell = mainSheet.getRange(clientRow.row, mainCols.rov);
+              var newRovVal = Number(data.rov) || 0;
+              if (!rovCell.getFormula() || Math.abs((Number(rovCell.getValue()) || 0) - newRovVal) > 0.005) {
+                rovCell.setValue(newRovVal);
               }
             }
           }
@@ -2131,7 +2147,7 @@ function doGet(e) {
           var nKey = tabName.toUpperCase() + ':' + cleanUpper;
           var hOut = {};
           var fromG = (gKey && portalHistMaps.byGstin[gKey]) ? portalHistMaps.byGstin[gKey] : null;
-          var fromN = portalHistMaps.byName[nKey] || null;
+          var fromN = !gKey && portalHistMaps.byName[nKey] || null;
           if (fromN) { Object.keys(fromN).forEach(function(pk) { hOut[pk] = fromN[pk]; }); }
           if (fromG) { Object.keys(fromG).forEach(function(pk) { hOut[pk] = fromG[pk]; }); }
           return Object.keys(hOut).length ? hOut : null;
@@ -2200,7 +2216,7 @@ function upsertPortalHistory_(ss, rec) {
         var rGst = String(vals[i][2] || '').trim().toUpperCase();
         var rPer = normPortalPeriod_(vals[i][3]);
         if (rPer !== perKey) continue;
-        if ((wantGst && rGst && rGst === wantGst) || (wantClean && rClean && rClean === wantClean && (!wantCat || !rCat || rCat === wantCat))) {
+        if ((wantGst && rGst === wantGst) || (!wantGst && !rGst && wantClean && rClean && rClean === wantClean && (!wantCat || !rCat || rCat === wantCat))) {
           matchRow = i + 2;
           break;
         }
@@ -2253,7 +2269,7 @@ function updatePortalHistoryDoc_(ss, category, client, gstin, period, docCollect
       var rGst = String(vals[i][2] || '').trim().toUpperCase();
       var rPer = normPortalPeriod_(vals[i][3]);
       if (rPer !== perKey) continue;
-      if ((wantGst && rGst && rGst === wantGst) || (wantClean && rClean && rClean === wantClean && (!wantCat || !rCat || rCat === wantCat))) {
+      if ((wantGst && rGst === wantGst) || (!wantGst && !rGst && wantClean && rClean && rClean === wantClean && (!wantCat || !rCat || rCat === wantCat))) {
         var cCell = sh.getRange(i + 2, 19);
         cCell.insertCheckboxes();
         cCell.setValue(Boolean(docCollected));
@@ -2317,7 +2333,7 @@ function readPortalHistoryMap_(ss) {
         if (!byGstin[gst]) byGstin[gst] = {};
         byGstin[gst][perKey] = obj;
       }
-      if (cleanUpper) {
+      if (!gst && cleanUpper) {
         var nk = (cat || 'PAID CLINTS') + ':' + cleanUpper;
         if (!byName[nk]) byName[nk] = {};
         byName[nk][perKey] = obj;
@@ -2559,14 +2575,8 @@ function handleSyncAction(ss, data) {
           if (uLastR >= 2) {
             var uNames = uSheet.getRange(1, uCols.client, uLastR, 1).getDisplayValues();
             var uGstins = uCols.gstin > 0 ? uSheet.getRange(1, uCols.gstin, uLastR, 1).getDisplayValues() : [];
-            for (var ur = 1; ur < uNames.length; ur++) {
-              var rName = cleanClientName(uNames[ur][0]);
-              var rGstin = uGstins.length > ur ? String(uGstins[ur][0] || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
-              if ((wantClient && rName === wantClient) || (wantGstin.length === 15 && rGstin === wantGstin)) {
-                uRow = ur + 1;
-                break;
-              }
-            }
+            uRow = clientRow_(uNames.slice(1), uGstins.slice(1), data, 2);
+            if (!uRow) return {status:'error', message:'Notice client not found. Check GSTIN.'};
             if (uRow >= 2) {
               uSheet.getRange(uRow, uCols.noticeStatus).setValue(nextNoticeVal);
               if (data.noticeDate !== undefined) {
@@ -2601,7 +2611,7 @@ function handleSyncAction(ss, data) {
           var hitById = (wantMsgId && rMsgId === wantMsgId) || (wantLogRow >= 2 && absRow === wantLogRow);
           var hitByClient = !data.logOnly && rSt !== 'closed' && rSt !== 'cleared' && (
             (wantGstin.length === 15 && rG === wantGstin) ||
-            (wantClient && rCl === wantClient)
+            (!wantGstin && !rG && wantClient && rCl === wantClient)
           );
           if (hitById || hitByClient) {
             logSh.getRange(absRow, 10).setValue(logStatusLabel);
@@ -2642,22 +2652,14 @@ function handleSyncAction(ss, data) {
         if (lastR < 2) return;
         var nameVals = sh.getRange(2, tabCols.client, lastR - 1, 1).getDisplayValues();
         var gstVals = tabCols.gstin > 0 ? sh.getRange(2, tabCols.gstin, lastR - 1, 1).getDisplayValues() : [];
-        var byName = {};
-        var byGstin = {};
+        var curPwVals = sh.getRange(2, pwCol, lastR - 1, 1).getValues();
+        var changedAny = false;
         for (var i = 0; i < items.length; i++) {
           var it = items[i];
           if (it.category && it.category !== tabName) continue;
-          var cn = cleanClientName(it.client);
-          var cg = String(it.gstin || '').trim().toUpperCase();
-          if (cn) byName[cn] = String(it.password || '');
-          if (cg) byGstin[cg] = String(it.password || '');
-        }
-        var curPwVals = sh.getRange(2, pwCol, lastR - 1, 1).getValues();
-        var changedAny = false;
-        for (var r = 0; r < nameVals.length; r++) {
-          var rn = cleanClientName(nameVals[r][0]);
-          var rg = (gstVals[r] && gstVals[r][0]) ? String(gstVals[r][0]).trim().toUpperCase() : '';
-          var nextPw = (rg && byGstin.hasOwnProperty(rg)) ? byGstin[rg] : (rn && byName.hasOwnProperty(rn) ? byName[rn] : null);
+          var r = clientRow_(nameVals, gstVals, it, 2) - 2;
+          if (r < 0) continue;
+          var nextPw = String(it.password || '');
           if (nextPw !== null && nextPw !== '' && String(curPwVals[r][0] || '') !== nextPw) {
             curPwVals[r][0] = nextPw;
             changedAny = true;
@@ -2677,7 +2679,7 @@ function handleSyncAction(ss, data) {
     var pLock = LockService.getScriptLock();
     try { pLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
     try {
-      var tabsToCheck = data.category ? [data.category, data.category === 'Apne' ? 'PAID CLINTS' : 'Apne'] : ['PAID CLINTS', 'Apne'];
+      var tabsToCheck = data.category ? [data.category] : ['PAID CLINTS', 'Apne'];
       var targetSheet = null;
       var targetCols = null;
       var targetRow = 0;
@@ -2692,17 +2694,8 @@ function handleSyncAction(ss, data) {
         var lastR = sh.getLastRow();
         var nVals = sh.getRange(2, cMap.client, lastR - 1, 1).getDisplayValues();
         var gVals = cMap.gstin > 0 ? sh.getRange(2, cMap.gstin, lastR - 1, 1).getDisplayValues() : [];
-        for (var r = 0; r < nVals.length; r++) {
-          var rg = (gVals[r] && gVals[r][0]) ? String(gVals[r][0]).trim().toUpperCase() : '';
-          var rn = cleanClientName(nVals[r][0]);
-          if ((wantGstin && rg && rg === wantGstin) || (wantClean && rn && rn === wantClean)) {
-            targetSheet = sh;
-            targetCols = cMap;
-            targetRow = r + 2;
-            targetTab = tabsToCheck[t];
-            break;
-          }
-        }
+        var row = clientRow_(nVals, gVals, data, 2);
+        if (row) { targetSheet = sh; targetCols = cMap; targetRow = row; targetTab = tabsToCheck[t]; }
       }
       if (!targetSheet || !targetRow) {
         return { status: 'error', message: 'Client row GST Details Sheet me nahi mili: ' + (data.client || data.gstin || '') };
@@ -2714,17 +2707,20 @@ function handleSyncAction(ss, data) {
       var existingDrive = targetCols.gstr2bDriveLink > 0 ? String(targetSheet.getRange(targetRow, targetCols.gstr2bDriveLink).getDisplayValue() || '').trim() : '';
       if (data.saveDrive && data.gstr2bJsonBase64) {
         try {
-          var folder = getClientFolder(data.client, targetTab, true);
+          var folder = getClientFolder(data.client, targetTab, true, wantGstin);
           if (folder) {
             var fname = data.gstr2bFileName || ('GSTR2B_' + (wantGstin || wantClean) + '_' + String(data.period || '').replace(/[^A-Za-z0-9_-]/g, '') + '.json');
             var rawB64 = String(data.gstr2bJsonBase64).indexOf(',') >= 0 ? String(data.gstr2bJsonBase64).split(',')[1] : String(data.gstr2bJsonBase64);
-            var blob = Utilities.newBlob(Utilities.base64Decode(rawB64), 'application/json', fname);
+            var blob = Utilities.newBlob(Utilities.base64Decode(rawB64), /\.zip$/i.test(fname) ? 'application/zip' : 'application/json', fname);
             var oldFiles = folder.getFilesByName(fname);
-            while (oldFiles.hasNext()) oldFiles.next().setTrashed(true);
             var createdFile = folder.createFile(blob);
             driveLink = createdFile.getUrl();
+            while (oldFiles.hasNext()) {
+              var previousFile = oldFiles.next();
+              if (previousFile.getId() !== createdFile.getId()) previousFile.setTrashed(true);
+            }
           }
-        } catch (de) { try { console.error('GSTR-2B Drive file save failed for ' + (data.client || wantGstin) + ': ' + de); } catch (_) {} }
+        } catch (de) { return {status:'error', message:'GSTR-2B Drive save failed. Check client folder and retry.'}; }
       } else {
         driveLink = existingDrive;
       }
@@ -2779,7 +2775,7 @@ function handleSyncAction(ss, data) {
     var dLock = LockService.getScriptLock();
     try { dLock.waitLock(15000); } catch (le) { return { status: 'error', message: 'Sheet busy (Lock timeout)' }; }
     try {
-      var dTabs = data.category ? [data.category, data.category === 'Apne' ? 'PAID CLINTS' : 'Apne'] : ['PAID CLINTS', 'Apne'];
+      var dTabs = data.category ? [data.category] : ['PAID CLINTS', 'Apne'];
       var dSheet = null, dCols = null, dRow = 0;
       var wClean = cleanClientName(data.client);
       var wGst = String(data.gstin || '').trim().toUpperCase();
@@ -2790,13 +2786,8 @@ function handleSyncAction(ss, data) {
         var lastR = sh.getLastRow();
         var nVals = sh.getRange(2, cMap.client, lastR - 1, 1).getDisplayValues();
         var gVals = cMap.gstin > 0 ? sh.getRange(2, cMap.gstin, lastR - 1, 1).getDisplayValues() : [];
-        for (var r = 0; r < nVals.length; r++) {
-          var rg = (gVals[r] && gVals[r][0]) ? String(gVals[r][0]).trim().toUpperCase() : '';
-          var rn = cleanClientName(nVals[r][0]);
-          if ((wGst && rg && rg === wGst) || (wClean && rn && rn === wClean)) {
-            dSheet = sh; dCols = cMap; dRow = r + 2; break;
-          }
-        }
+        var row = clientRow_(nVals, gVals, data, 2);
+        if (row) { dSheet = sh; dCols = cMap; dRow = row; }
       }
       if (!dSheet || !dRow) return { status: 'error', message: 'Client row nahi mili.' };
       ensurePortalColumns(dSheet, dCols);
@@ -2836,30 +2827,20 @@ function handleSyncAction(ss, data) {
     var ssTz = (ss && ss.getSpreadsheetTimeZone ? ss.getSpreadsheetTimeZone() : '') || (typeof Session !== 'undefined' && Session.getScriptTimeZone ? Session.getScriptTimeZone() : '') || 'Asia/Kolkata';
     var sheetClientType = data.clientType === 'Regular Client' ? 'Regular' : 'Etsy';
     var isEtsy = (sheetClientType === 'Etsy');
-    var maxCheckRow = Math.min(Math.max(sheet.getLastRow(), 300), 1000);
+    var maxCheckRow = Math.max(sheet.getLastRow(), 2);
     var names = sheet.getRange(1, cols.client, maxCheckRow, 1).getValues();
 
     var parentFolder = null;
     try { parentFolder = DriveApp.getFolderById(CLIENTS_FOLDER_ID); } catch(err) {}
 
+    var gstRows = cols.gstin > 0 ? sheet.getRange(1, cols.gstin, maxCheckRow, 1).getValues() : [];
+    var existingRow = clientRow_(names.slice(1), gstRows.slice(1), data, 2);
     if (data.action === 'update') {
-      var wantName = String(data.client || '').trim().toUpperCase();
-      var wantClean = cleanClientName(data.client);
-      var matchedRow = 0;
-      for (var i = 1; i < names.length; i++) {
-        var existingName = String(names[i][0] || '').trim().toUpperCase();
-        if (existingName && existingName === wantName) {
-          matchedRow = i + 1;
-          break;
-        }
-      }
-      if (!matchedRow && wantClean) {
-        for (var j = 1; j < names.length; j++) {
-          if (cleanClientName(names[j][0]) === wantClean) {
-            matchedRow = j + 1;
-            break;
-          }
-        }
+      var original = data.originalIdentity || data;
+      var matchedRow = clientRow_(names.slice(1), gstRows.slice(1), original, 2);
+      if (existingRow && matchedRow !== existingRow) return {status:'error', message:'GSTIN belongs to another client.'};
+      if (matchedRow && !original.gstin && String((gstRows[matchedRow-1] || [])[0] || '').trim()) {
+        return {status:'error', message:'GSTIN required for this client. Refresh and retry.'};
       }
       if (matchedRow) {
         var rowNum = matchedRow;
@@ -2918,13 +2899,8 @@ function handleSyncAction(ss, data) {
       }
       return { status: 'error', message: 'Client row sheet me nahi mili: ' + data.client };
     } else if (data.action === 'add') {
-      var wantAddClean = cleanClientName(data.client);
-      for (var k = 1; k < names.length; k++) {
-        if (cleanClientName(names[k][0]) === wantAddClean && wantAddClean) {
-          return { status: 'ok', duplicate: true, row: k + 1 };
-        }
-      }
-
+      if (existingRow) return {status:'ok', duplicate:true, row:existingRow};
+      var sameName = names.slice(1).some(function(n) { return cleanClientName(n[0]) === cleanClientName(data.client); });
       var targetRow = names.length + 1;
       for (var r = 1; r < names.length; r++) {
         var val = String(names[r][0] || '').trim();
@@ -2985,8 +2961,9 @@ function handleSyncAction(ss, data) {
       if (parentFolder) {
         try {
           var clean = data.client.replace(/\*/g, '').trim();
-          var it = parentFolder.getFoldersByName(clean);
-          var f = it.hasNext() ? it.next() : parentFolder.createFolder(clean);
+          var folderName = sameName ? clean + ' - ' + data.gstin : clean;
+          var it = parentFolder.getFoldersByName(folderName);
+          var f = it.hasNext() ? it.next() : parentFolder.createFolder(folderName);
           if (cols.folderId > 0) sheet.getRange(targetRow, cols.folderId).setValue(f.getId());
           if (isEtsy) {
             var cp = DriveApp.getFileById(ETSY_MASTER_TEMPLATE_ID).makeCopy(clean + ' Master Etsy Statement', f);
@@ -3090,7 +3067,7 @@ function formatSheetDateDisplay(rawCell, dispCell, tz) {
 function readMasterEtsyFull(data) {
   try {
     var clientClean = String(data.client || '').replace(/\*/g, '').trim();
-    var file = findClientMasterEtsyFile(clientClean, data.category);
+    var file = findClientMasterEtsyFile(clientClean, data.category, data.gstin);
     if (!file) return { status: 'error', message: clientClean + ' ki Master Etsy Statement Drive me nahi mili.' };
     var ss = SpreadsheetApp.open(file);
     var tz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
@@ -3365,7 +3342,7 @@ function saveMasterEtsyTab(data) {
   try { lock.waitLock(25000); } catch (e) { return { status: 'error', message: 'Script busy' }; }
   try {
     var clientClean = String(data.client || '').replace(/\*/g, '').trim();
-    var file = findClientMasterEtsyFile(clientClean, data.category);
+    var file = findClientMasterEtsyFile(clientClean, data.category, data.gstin);
     if (!file) return { status: 'error', message: 'Master Etsy file nahi mili.' };
     var ss = SpreadsheetApp.open(file);
 
@@ -3388,16 +3365,12 @@ function saveMasterEtsyTab(data) {
       if (mainSheet) {
         var mainCols = getTabCols(mainSheet); ensureRovColumn(mainSheet, mainCols);
         if (mainCols.rov > 0) {
-          var lastR = Math.min(Math.max(mainSheet.getLastRow(), 2), 500);
-          var names = mainSheet.getRange(1, mainCols.client, lastR, 1).getValues();
-          for (var k = 1; k < names.length; k++) {
-            if (cleanClientName(names[k][0]) === clientClean.toUpperCase()) {
-              var rovCell = mainSheet.getRange(k + 1, mainCols.rov);
-              var newRovVal = Number(data.rov) || 0;
-              if (!rovCell.getFormula() || Math.abs((Number(rovCell.getValue()) || 0) - newRovVal) > 0.005) {
-                rovCell.setValue(newRovVal);
-              }
-              break;
+          var clientRow = findClientRow(clientClean, data.category, data.gstin);
+          if (clientRow && clientRow.sheet.getName() === mainSheet.getName()) {
+            var rovCell = mainSheet.getRange(clientRow.row, mainCols.rov);
+            var newRovVal = Number(data.rov) || 0;
+            if (!rovCell.getFormula() || Math.abs((Number(rovCell.getValue()) || 0) - newRovVal) > 0.005) {
+              rovCell.setValue(newRovVal);
             }
           }
         }
@@ -3442,7 +3415,10 @@ function doPost(e) {
   else if (act === 'saveGstr1Json') { resObj = saveGstr1Json(data); }
   else if (act === 'listGstr1Json') { resObj = listGstr1Json(data); }
   else if (act === 'readGstr1Json') { resObj = readGstr1Json(data); }
-  else { resObj = handleSyncAction(ss, data); }
+  else {
+    try { resObj = handleSyncAction(ss, data); }
+    catch (err) { return jsonOut({status:'error', message:String(err)}); }
+  }
 
   var isReadOnlyPost = (act === 'getEtsyMasterUrl' || act === 'readMasterEtsyFull' || act === 'getAllRov' || act === 'listGstr1Json' || act === 'readGstr1Json' || act === 'scanGstCerts');
   if (resObj && resObj.status === 'ok' && !isReadOnlyPost) {

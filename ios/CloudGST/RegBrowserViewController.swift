@@ -14,6 +14,10 @@ final class RegBrowserViewController: UIViewController, WKNavigationDelegate, WK
     static let regURL = URL(string: "https://reg.gst.gov.in/registration/")!
     private static let scanStoreKey = "cgRegScanData"
 
+    static func resetSavedScans() {
+        UserDefaults.standard.removeObject(forKey: scanStoreKey)
+    }
+
     private let topBar = UIView()
     private let webView: WKWebView
     /// Share inbox (WhatsApp) se aaye photos — page load ke baad panel me inject hote hain
