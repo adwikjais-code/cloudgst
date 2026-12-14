@@ -117,3 +117,25 @@ test('November: recheck 2B once on the same slot; clear stale status and preserv
   const next=merge(result,{notGenerated2b:true,ecommerceTcs:{totalGrossTaxable:12000}},'2026-27 / 11',gstin).localPortalObj;
   assert.equal(next.igst,180);assert.equal(next.ecomGross,12000);assert.match(next.partialNote,/refresh/);
 });
+
+test('iPad 2B-only: no TCS request, per-request progress and named timeout, no portal content logged',async()=>{
+  const calls=[],logs=[];let tick,now=0,step='dashboard',payload='';
+  const native={phoneFetch2bSlot(slot,fy,mon){calls.push([slot,fy,mon]);return 'pf_test';},
+    phoneStage:()=> 'idle',phonePayloadFor:()=>payload,clearPhonePayload(){},
+    phoneFetchStageFor:id=>id==='pf_test'?step:'wrong_slot'};
+  const ctx=vm.createContext({window:{CloudGSTNative:native},CloudGSTNative:native,Date:{now:()=>now},
+    gpPhoneAvailable:()=>true,gpPhoneDbg:m=>logs.push(m),gpRenderSerialList(){},setInterval(fn){tick=fn;return 1;},clearInterval(){},
+    fy:'2026-27',month:'11',monDisp:'November (2026-27)',options:{gstr2b:true,tcs:false},st:{phoneSlot:0},ctrl:new AbortController()});
+  for(const [a,b] of [['gpPhoneDebugErrorCode','gpPhoneDebugStage'],['gpNativePoll','gpPhoneLoginStart'],['gpPhoneFetch2b','gpPhoneUploadAvailable']]){
+    vm.runInContext(portal.slice(portal.indexOf('function '+a+'('),portal.indexOf('function '+b+'(')),ctx);
+  }
+  const start=portal.indexOf('let res2b = null;');
+  const fetch=()=>vm.runInContext('(async()=>{'+portal.slice(start,portal.indexOf('return res2b;',start))+'return res2b;})()',ctx);
+  const result=fetch();for(step of ['dashboard','secret text','search','retry_returns','json'])tick();
+  payload=JSON.stringify({ok:true,gstr2b:{jsonBase64:'private'}});tick();
+  assert.equal((await result).status.tcs.state,'skipped');assert.deepEqual(calls,[[0,'2026-27','November (2026-27)']]);
+  assert.match(logs.join(' '),/retry_returns.*json.*JSON received/);assert.doesNotMatch(logs.join(' '),/private|secret|wrong_slot/);
+  payload='';const late=fetch();now=201000;tick();await assert.rejects(late,{code:'bridge_timeout'});
+  payload=JSON.stringify({ok:false,code:'timeout_search'});await assert.rejects(fetch(),{code:'timeout_search'});
+  assert.equal(calls.length,3);
+});

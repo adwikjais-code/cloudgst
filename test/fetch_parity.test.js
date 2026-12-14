@@ -215,3 +215,16 @@ for (const platform of ['ios','android','windows']) {
     assert.deepEqual(p.clicks,['GSTR-2B','JSON','Ready']);
   });
 }
+
+test('iPad: slow November 2B navigation is not interrupted by repeated Download clicks',()=>{
+  const p=portal(scripts('GSTR2B','November').ios);
+  p.lists.select=[select(['2026-27']),select(['October','November'])];p.button('Search','SEARCH');
+  assert.equal(p.tick().step,'period');assert.equal(p.tick().step,'search');
+  p.button('GSTR-2B','DOWNLOAD');assert.equal(p.tick().step,'card');
+  for(let i=0;i<5;i++)assert.equal(p.tick().t,'DASH');
+  assert.deepEqual(p.clicks,['Search','GSTR-2B']);
+  p.lists['button,a'].length=0;p.location.href='https://gstr2b.gst.gov.in/offline';
+  assert.equal(p.tick().step,'offline');p.button('JSON','GENERATE JSON FILE TO DOWNLOAD');
+  assert.equal(p.tick().step,'json');p.tick();p.button('File','File 1');assert.equal(p.tick().step,'file');
+  assert.deepEqual(p.clicks,['Search','GSTR-2B','JSON','File']);
+});
