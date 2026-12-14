@@ -379,7 +379,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     // Report progress without redirecting an in-flight GST page.
     private func record2bStep(_ step: String) {
-        let steps = ["dashboard", "returns", "period", "search", "card", "offline", "json", "file", "download"]
+        let steps = ["dashboard", "returns", "period", "search", "card", "offline", "json", "retry_json", "file", "download"]
         guard fetching2b, !finished, let id = reqId,
               let index = steps.firstIndex(of: step), index + 1 > progressRank else { return }
         progressRank = index + 1
@@ -422,6 +422,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private func runTick() {
         guard !finished, let wv = webView else { return }
+        if fetching2b && (readingBlob || downloadDestURL != nil) { return }
         let seq = runSeq
         ticks += 1
         let script = uploadMode ? buildUploadTickScript() : buildTickScript()
@@ -614,7 +615,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return """
         (function(){
         var out=function(t){var b='';try{b=String((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').trim().slice(0,120);}catch(x){}
-        var step=W&&W.__cgFile1?'file':W&&W.__cG?'json':offline2b?'offline':W&&W.__cgCard?'card':
+        var step=W&&W.__cgFile1?'file':W&&W.__cgRetryJson?'retry_json':W&&W.__cG?'json':offline2b?'offline':W&&W.__cgCard?'card':
           t==='SEARCHED'?'search':t==='SETTING'?'period':dashboard?'returns':'dashboard';
         return JSON.stringify({t:t,step:step,u:String(location.href||'').slice(0,120),b:b});};
         var vis=function(e){return !!(e&&e.offsetParent!==null);},
@@ -629,7 +630,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if(href.includes('/login')||D.querySelector('[type=password]'))return O('LOGIN');
         var B=F(D.body);
         if(/access.?denied/i.test(href+B))return !W.__cA?(W.__cA=1,location.href='https://services.gst.gov.in/services/auth/dashboard',O('OPENING')):O('LOGIN');
-        Q('.modal button').forEach(b=>V(b)&&/REMIND|SKIP|CLOSE/i.test(F(b))&&b.click());
+        if(FY.startsWith('TCS|')||(!W.__cG&&!href.includes('gstr2b.gst.gov.in')))Q('.modal button').forEach(b=>V(b)&&/REMIND|SKIP|CLOSE/i.test(F(b))&&b.click());
         var bs=Q('button,a'),al=Q('a,button,span,li');
         var P=(ss,checkOnly)=>{if(!ss.length)return '';var ch=0,qn=('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9|0)+1,
         qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>2?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):0;
@@ -656,17 +657,65 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         var offline2b=/^https:\\/\\/gstr2b\\.gst\\.gov\\.in\\//i.test(href)||/offline download for GSTR-2B/i.test(body2b);
         var dashboard=href.includes('/returns')&&fv(bs,/^SEARCH$/i),sels=Q('select');
         var usable=e=>V(e)&&!e.disabled&&!(e.getAttribute&&e.getAttribute('aria-disabled')==='true');
+        // Only arm on a 2B action. Observe the portal's own binary response when
+        // WebKit never sees a navigation or an object URL. Never replay the request.
+        function arm2b(){
+          if(W.__cg2bArmed)return;
+          W.__cg2bArmed=true;
+          function capture(blob){
+            if(!blob||blob.size<40||blob.size>25*1024*1024)return;
+            blob.slice(0,4096).arrayBuffer().then(buf=>{
+              var bytes=new Uint8Array(buf),head=new TextDecoder().decode(bytes);
+              var zip=bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;
+              if(!zip&&!(/^\\s*\\{/.test(head)&&/"gstin"\\s*:/i.test(head)&&/"(?:rtnprd|fp)"\\s*:/i.test(head)))return;
+              var reader=new FileReader();
+              reader.onload=()=>{W.__cgBlobB64=String(reader.result||'').split(',')[1]||'';};
+              reader.readAsDataURL(blob);
+            }).catch(()=>{});
+          }
+          if(W.XMLHttpRequest){
+            var proto=W.XMLHttpRequest.prototype,send=proto.send;
+            proto.send=function(){
+              this.addEventListener('load',function(){try{
+                if(this.status!==200)return;
+                if(this.responseType==='blob')capture(this.response);
+                if(this.responseType==='arraybuffer')capture(new Blob([this.response]));
+              }catch(e){}},{once:true});
+              return send.apply(this,arguments);
+            };
+          }
+          if(W.fetch){
+            var orig=W.fetch;
+            W.fetch=function(){
+              var result=orig.apply(this,arguments);
+              result.then(r=>{
+                if(r.status===200&&/zip|octet-stream|attachment|application\\/json/i.test([r.headers.get('content-type'),r.headers.get('content-disposition')].join(' ')))return r.clone().blob().then(capture);
+              }).catch(()=>{});
+              return result;
+            };
+          }
+        }
+        function click2b(e){arm2b();e.click();return O('CLICKED');}
         if(W.__cG||offline2b){
-          var file=bs.find(e=>usable(e)&&/^(?:FILE\\s*1|CLICK HERE TO DOWNLOAD(?: JSON(?: FILE)?)?|DOWNLOAD JSON(?: FILE)?)$/i.test(F(e)));
-          if(file&&!W.__cgFile1){W.__cgFile1=1;file.click();return O('CLICKED');}
           if(W.__cgFile1)return O('DASH');
+          if(W.__cgBlobB64&&W.__cgBlobB64.length>=60){
+            try{if(/^(?:PK|(?:\\xEF\\xBB\\xBF)?\\s*[\\[{])/.test(atob(W.__cgBlobB64.slice(0,60))))return O('CLICKED');}catch(e){}
+          }
+          var file=bs.concat(Q('[role=button],input[type=button],span[ng-click]')).find(e=>{
+            if(!usable(e)||/\\bdisabled\\b/i.test(e.className||''))return false;
+            var label=[F(e),e.value,e.title,e.getAttribute&&e.getAttribute('aria-label'),e.download].filter(Boolean).join(' ');
+            if(/excel|xlsx?|pdf|generate|gstr[ -]?(?:2a|3b)|\\bfile\\s*[-:#]?\\s*(?!0*1\\b)\\d+/i.test(label))return false;
+            return /\\b(?:file\\s*[-:#]?\\s*0*1\\b|click here to download\\b|download json\\b|download file\\s*$)/i.test(label)||/\\.(?:zip|json)$/i.test(e.download||'');
+          });
+          if(file){W.__cgFile1=1;return click2b(file);}
         }
         if(W.__cgCard&&!offline2b&&Date.now()-W.__cgCard<12000&&!fv(bs,/GENERATE JSON/i))return O('DASH');
-        var gen=false;
+        var gen=false,generateButton=null;
         for(var b of bs){if(!V(b))continue;var t=F(b);
           if(/GENERATE JSON FILE TO DOWNLOAD|^GENERATE JSON(?: FILE)?(?: TO DOWNLOAD)?$/i.test(t)){
             gen=true;
-            if(!W.__cG&&usable(b)){W.__cG=1;b.click();return O('CLICKED');}
+            if(!W.__cG&&usable(b)){W.__cG=Date.now();return click2b(b);}
+            if(usable(b))generateButton=b;
             continue;
           }
           if(!usable(b)||!/DOWNLOAD/i.test(t)||/EXCEL|PDF|GENERATE/i.test(t))continue;
@@ -680,7 +729,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             }
             if(offline2b)W.__cgFile1=1;
             else W.__cgCard=Date.now();
-            b.click();return O('CLICKED');
+            return offline2b?click2b(b):(b.click(),O('CLICKED'));
           }
         }
         if(offline2b||W.__cG){
@@ -689,6 +738,10 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           var direct=/^Error\\s*[!:.-]?\\s*(?:Either there (?:is|are) |There (?:is|are) )?(?:GSTR-2B|no records? (?:for|to generate) GSTR-2B)/i.test(body2b)&&unavailable.test(body2b.slice(0,240));
           W.__cgNo2b=(banner||direct)?(W.__cgNo2b||0)+1:0;
           if(W.__cgNo2b>=3)return O('NOTGEN');
+          if(W.__cG&&!W.__cgRetryJson&&!W.__cgNo2b&&Date.now()-W.__cG>=45000&&generateButton&&
+             !/in progress|under process|being generated|please wait|try after|processing|pending/i.test(body2b)){
+            W.__cgRetryJson=1;return click2b(generateButton);
+          }
           if(gen||W.__cG||W.__cgNo2b||/offline download for GSTR-2B/i.test(body2b))return O('DASH');
         }
         if(href.includes('/returns')&&(sv=P(Q('select'))))return sv;

@@ -109,11 +109,11 @@ test('Android inline fallback accepts JSON/ZIP, not unrelated image blobs', () =
 });
 
 // Simulate consecutive ticks in the same WebView, including sibling return tiles.
-function portal(script) {
+function portal(script, globals={}) {
   const clicks = [], buttons = [], nodes = {}, lists = { 'button,a': buttons };
   const window = {}, document = { body: { innerText: '' }, querySelector: s => nodes[s], querySelectorAll: s => lists[s] || [] };
   const location = {href:'https://return.gst.gov.in/returns/auth/dashboard'};
-  const tick = () => JSON.parse(vm.runInNewContext(script, {window, document, location, Event, atob,
+  const tick = () => JSON.parse(vm.runInNewContext(script, {...globals, window, document, location, Event, atob,
     File: require('node:buffer').File, DataTransfer: class {items={add(){}}} }));
   const panel = {innerText:'GSTR-2A GSTR-2B GSTR-1 GSTR-1A GSTR-3B'};
   function button(title, text) {
@@ -262,3 +262,58 @@ test('iOS and Windows inline download filters match the APK JSON and ZIP check',
   const android=java.split('private void checkInlineBlobIfReady')[1].split('wv.evaluateJavascript(')[1].split(', ready ->')[0];
   for(const expr of [js,win]) assert.equal(JSON.parse(expr),vm.runInNewContext(android));
 });
+
+function ipadJson(globals) {
+  const p=portal(scripts('GSTR2B','November').ios,globals);
+  p.location.href='https://gstr2b.gst.gov.in/offline';
+  p.button('Generate','GENERATE JSON FILE TO DOWNLOAD');
+  return p;
+}
+
+test('iPad: do not dismiss the JSON dialog before opening a delayed decorated link',()=>{
+  const p=ipadJson();p.tick();
+  p.lists['.modal button']=[{offsetParent:{},innerText:'Close',click(){throw Error('dismissed')}}];
+  p.button('Excel','Click here to download Excel');p.button('Other','File 10 (1 MB)');
+  p.button('November','File - 1 (245 KB)');
+  assert.equal(p.tick().step,'file');p.tick();assert.deepEqual(p.clicks,['Generate','November']);
+});
+test('iPad: retry generation once when idle, not during processing or with a ready file',()=>{
+  const p=ipadJson();p.tick();p.window.__cG=Date.now()-50000;
+  p.document.body.innerText='File generation in progress';p.tick();assert.equal(p.clicks.length,1);
+  p.document.body.innerText='';assert.equal(p.tick().step,'retry_json');p.tick();
+  p.window.__cG=Date.now()-50000;p.tick();assert.deepEqual(p.clicks,['Generate','Generate']);
+  p.button('Ready','Click here to download JSON file (0.5 MB)');p.tick();
+  assert.equal(p.clicks.at(-1),'Ready');
+  const q=ipadJson();q.tick();q.window.__cG=Date.now()-50000;q.window.__cgBlobB64='UEsD'.repeat(30);q.tick();assert.equal(q.clicks.length,1);
+});
+
+// No createObjectURL, anchor click or WebKit download event in these fixtures.
+for (const transport of ['xhr','fetch']) {
+  test(`iPad: capture direct ${transport} file without consuming the portal response`,async()=>{
+    let resolveFile;
+    const received=new Promise(resolve=>{resolveFile=resolve});
+    class FileReader {
+      async readAsDataURL(blob){
+        this.result='data:;base64,'+Buffer.from(await blob.arrayBuffer()).toString('base64');
+        this.onload();resolveFile();
+      }
+    }
+    const p=ipadJson({TextDecoder,Blob,FileReader});
+    const data=transport==='xhr'?Buffer.from(require('fflate').zipSync({'nov.json':Buffer.from('{"rtnprd":"112026"}')})):
+      Buffer.from('{"gstin":"27ABCDE1234F1Z5","rtnprd":"112026","docdata":{}}');
+    const reply=new Response(data,{headers:{'content-type':'application/json'}});
+    p.window.fetch=()=>Promise.resolve(reply);
+    p.window.XMLHttpRequest=class {
+      addEventListener(type,handler){this.handler=handler}
+      send(){this.status=200;this.responseType='arraybuffer';this.response=data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength);this.handler()}
+    };
+    let original;
+    p.lists['button,a'][0].click=()=>{
+      if(transport==='xhr')new p.window.XMLHttpRequest().send();
+      else original=p.window.fetch('/file');
+    };
+    p.tick();await received;
+    assert.equal(p.window.__cgBlobB64,data.toString('base64'));
+    if(original)assert.equal(await (await original).text(),data.toString());
+  });
+}
