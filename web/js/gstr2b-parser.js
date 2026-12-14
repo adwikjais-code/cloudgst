@@ -342,7 +342,10 @@
       let crc = -1;
       for (const b of content) crc = (crc>>>8) ^ table[(crc^b)&255];
       if (content.length!==size || ((~crc)>>>0)!==u32(entry+16)) invalid();
-      files.push({doc: JSON.parse(decode.decode(content)), bytes: count === 1 ? content : null});
+      // IPA 30 returns JSON even when the archive also has a folder or README.
+      // Retain the first member only until we know this is a multi-JSON archive.
+      if (files.length === 1) files[0].bytes = null;
+      files.push({doc: JSON.parse(decode.decode(content)), bytes: files.length === 0 ? content : null});
     }
     if (!files.length || pos!==end) invalid();
     return files;

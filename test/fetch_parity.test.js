@@ -173,3 +173,25 @@ for (const platform of ['ios','android','windows']) {
     p.button('JSON','GENERATE JSON FILE TO DOWNLOAD');assert.equal(p.tick().t,'NOTGEN');assert.deepEqual(p.clicks,[]);
   });
 }
+
+// CloudGST_30.ipa (6.3.72/160): an already rendered result takes precedence
+// over SEARCH; search remains available when the first request yields no tile.
+for (const platform of ['ios','android','windows']) {
+  test(`${platform}: IPA 30 opens the ready return and accepts decorated JSON labels`,()=>{
+    const p=portal(scripts('GSTR2B','May')[platform]);
+    p.lists.select=[select(['2026-27']),select(['May'])];p.button('Search','SEARCH');
+    p.button('GSTR-2B','DOWNLOAD');assert.equal(p.tick().t,'CLICKED');
+    p.location.href='https://gstr2b.gst.gov.in/offline';p.lists['button,a'].length=0;
+    p.button('JSON','↓ Generate JSON File To Download (1)');
+    assert.equal(p.tick().t,'CLICKED');p.tick();assert.deepEqual(p.clicks,['GSTR-2B','JSON']);
+  });
+  test(`${platform}: IPA 30 retries missed Search, then follows Download on the offline page`,()=>{
+    const p=portal(scripts('GSTR2B','May')[platform]);
+    p.lists.select=[select(['2026-27']),select(['May'])];p.button('Search','SEARCH');
+    for(let i=0;i<8 && p.clicks.length<2;i++)p.tick();
+    assert.deepEqual(p.clicks,['Search','Search']);
+    p.location.href='https://gstr2b.gst.gov.in/offline';p.lists['button,a'].length=0;
+    p.button('GSTR-2B','DOWNLOAD');assert.equal(p.tick().t,'CLICKED');
+    assert.equal(p.clicks.at(-1),'GSTR-2B');
+  });
+}
