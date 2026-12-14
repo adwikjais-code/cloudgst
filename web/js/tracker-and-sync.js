@@ -984,9 +984,8 @@
                     c.portalData.docCollected = Boolean(locPortal.docCollected);
                     if (locPortal._docLocalTs) c.portalData._docLocalTs = locPortal._docLocalTs;
                   }
-                  if (locPortal.gstr2bNotGenerated && !c.portalData.gstr2bNotGenerated && Number(c.portalData.igst || 0) === 0 && Number(c.portalData.suppliers || 0) === 0) {
-                    c.portalData.gstr2bNotGenerated = true;
-                  }
+                  // A fresh 2B with zero IGST is valid. Never copy a stale NOT_GENERATED
+                  // flag from local history over the Sheet's cleared status.
                   const sameUpdate = !locPortal.updatedAt || !c.portalData.updatedAt || String(locPortal.updatedAt) === String(c.portalData.updatedAt);
                   if (sameUpdate && !c.portalData.gstr2bStatus && locPortal.missing) {
                     const keep2bMiss = !!(locPortal.missing.gstr2b && !c.portalData.gstr2bNotGenerated && Number(c.portalData.igst || 0) === 0 && Number(c.portalData.suppliers || 0) === 0);

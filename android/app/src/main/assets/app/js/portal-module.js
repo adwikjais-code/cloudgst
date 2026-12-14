@@ -548,7 +548,7 @@
           if (res.data?.driveLink) localPortalObj.driveLink = res.data.driveLink;
           if (res.data?.updatedAt) localPortalObj.updatedAt = res.data.updatedAt;
           if (typeof saveClients === "function") saveClients();
-          const isPartialSave = !!(localPortalObj.partialNote || localPortalObj.missing?.gstr2b || localPortalObj.missing?.tcs);
+          const isPartialSave = !!(localPortalObj.gstr2bNotGenerated || localPortalObj.partialNote || localPortalObj.missing?.gstr2b || localPortalObj.missing?.tcs);
           const okLabel = isPartialSave
             ? "⚠️ Adhoora Sheet Synced"
             : (res.data?.driveLink && saveDrive ? "📗 Synced + ☁️ Drive" : "📗 GST Details Synced");
@@ -594,7 +594,7 @@
         const pd = gpGetActivePortalData(c);
         const st = gpGetState(c.clientKey);
         if (st && (st.phase === "error" || st.partialNote)) return true;
-        return !!(pd && (pd.partialNote || (pd.missing && (pd.missing.gstr2b || pd.missing.tcs))));
+        return !!(pd && (pd.gstr2bNotGenerated || pd.partialNote || (pd.missing && (pd.missing.gstr2b || pd.missing.tcs))));
       }
       function gpAdhooraClients() { return gpGetAppClients().filter(gpIsAdhoora); }
 
@@ -692,9 +692,9 @@
 
         const is2bMissing = !!(pd.missing && pd.missing.gstr2b);
         const isTcsMissing = !!(pd.missing && pd.missing.tcs);
-        const isPartial = !!(is2bMissing || isTcsMissing || st.partialNote || pd.partialNote);
+        const isPartial = !!(pd.gstr2bNotGenerated || is2bMissing || isTcsMissing || st.partialNote || pd.partialNote);
         const gstr2bBodyHtml = pd.gstr2bNotGenerated
-          ? `<div class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-3 text-xs text-slate-600 italic">Is month ki GSTR-2B generate nahi hui hai (portal par koi record nahi / pichhli 3B pending / QRMP quarter).</div>`
+          ? `<div class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-3 text-xs text-slate-600 italic">इस Fetch में 2B फ़ाइल नहीं मिली। पोर्टल पर उपलब्ध है तो Re-Fetch दबाएँ।</div>`
           : (is2bMissing
             ? `<div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-3 text-xs text-amber-800 font-medium">⚠️ GSTR-2B portal se fetch nahi ho paya (purana valid data bhi nahi tha) — dobara Fetch karke retry karein.</div>`
             : `<div class="grid grid-cols-3 gap-2">
@@ -992,7 +992,7 @@
               let statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500">Pending</span>';
               if (st.phase === "fetching" || st.phase === "saving") statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 animate-pulse">Working...</span>';
               else if (st.phase === "error") statusBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200" title="${gpEsc(st.note)}">Error</span>`;
-              else if (pd && (st.partialNote || pd.partialNote || (pd.missing && (pd.missing.gstr2b || pd.missing.tcs)))) statusBadge = `<div class="inline-flex flex-col items-center gap-0.5"><span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200" title="${gpEsc(st.partialNote || pd.partialNote || "Kuch section portal se nahi mila.")}">⚠️ Adhoora</span><span class="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">${gpEsc(pd.period || "")}${pd.updatedAt ? " • " + gpEsc(pd.updatedAt) : ""}</span></div>`;
+              else if (pd && (pd.gstr2bNotGenerated || st.partialNote || pd.partialNote || (pd.missing && (pd.missing.gstr2b || pd.missing.tcs)))) statusBadge = `<div class="inline-flex flex-col items-center gap-0.5"><span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200" title="${gpEsc(st.partialNote || pd.partialNote || "Kuch section portal se nahi mila.")}">⚠️ Adhoora</span><span class="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">${gpEsc(pd.period || "")}${pd.updatedAt ? " • " + gpEsc(pd.updatedAt) : ""}</span></div>`;
               else if (pd) statusBadge = `<div class="inline-flex flex-col items-center gap-0.5"><span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Synced</span><span class="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">${gpEsc(pd.period || "")}${pd.updatedAt ? " • " + gpEsc(pd.updatedAt) : ""}</span></div>`;
 
               const mjBadge = (function() {
@@ -1017,7 +1017,7 @@
                     ${mjBadge}
                   </td>
                   <td class="py-3 px-3 align-middle text-right tabular-nums">${pd ? (pd.gstr2bNotGenerated
-                    ? `<div class="text-[11px] font-semibold text-slate-500 italic leading-tight" title="Portal ne is month ki GSTR-2B generate hi nahi ki (koi record nahi / pichhli 3B pending / QRMP quarter month) — IMS Dashboard se manual compute karna hoga">not generated this month</div>`
+                    ? `<div class="text-[11px] font-semibold text-slate-500 italic leading-tight" title="इस Fetch में 2B फ़ाइल नहीं मिली।">2B नहीं मिली · Re-Fetch</div>`
                     : (pd.missing && pd.missing.gstr2b
                       ? `<div class="font-bold text-amber-600 text-[13px]" title="GSTR-2B is baar portal se fetch nahi ho paya (purana data bhi nahi tha)">—</div><div class="text-[10px] text-amber-600 font-semibold">2B fail hua</div>`
                       : `<div class="font-bold text-slate-900 text-[13px]">${gpFmtInr(itcSum)}</div><div class="text-[10px] text-slate-400">I ${gpFmtInr(pd.igst)} · C ${gpFmtInr(pd.cgst)}</div>`)
@@ -1786,6 +1786,12 @@
             let res2b = null;
             if (options.gstr2b) {
               res2b = await gpPhoneFetch2b(fy, monDisp, st.phoneSlot || 0, ctrl.signal);
+              // Confirm a negative result once in a fresh dashboard on the same login.
+              if (res2b.notGenerated2b && !ctrl.signal.aborted) {
+                st.progressText = "GSTR-2B: portal का जवाब दोबारा जाँच रहे हैं…";
+                gpRenderSerialList();
+                res2b = await gpPhoneFetch2b(fy, monDisp, st.phoneSlot || 0, ctrl.signal);
+              }
             } else {
               res2b = { ok: true, source: "phone", fy, month, gstr2b: { summary: null }, status: { gstr2b: { state: "skipped" } }, warnings: [] };
             }
@@ -1890,7 +1896,7 @@
             st.phase = "done";
             gpErrLogClear(c.clientKey);
             st.cooldownUntil = 0;
-            st.partialNote = (data.partial && data.partial.text) || "";
+            st.partialNote = c._ref?.portalData?.partialNote || (data.partial && data.partial.text) || (data.notGenerated2b ? "GSTR-2B फ़ाइल नहीं मिली।" : "");
             if (st.partialNote) gpToast(`✅ ${c.clientName}: jitna mila save ho gaya — ${st.partialNote}`);
             else gpToast(`✅ ${c.clientName}: data fetch hokar GST Details Sheet me save ho gaya!`);
           })
