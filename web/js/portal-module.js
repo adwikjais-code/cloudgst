@@ -1572,7 +1572,7 @@
         st.cooldownUntil = 0;
         const ctrl = new AbortController();
         st.abort = ctrl;
-        st.progressText = st.sessionId === "PHONE" ? "📱 Phone se 2B la rahe hain (cloud nahi, screen band rakh sakte hain)…" : "Shuru ho raha hai…";
+        st.progressText = st.sessionId === "PHONE" ? "📱 Fetch जारी है — ऐप खुला और स्क्रीन चालू रखें…" : "Shuru ho raha hai…";
         const _progSid = st.sessionId;
         const _phoneMode = gpPhoneModeNow();
         let _progPoll = _phoneMode ? null : setInterval(() => {
@@ -1785,12 +1785,12 @@
             };
             let res2b = null;
             if (options.gstr2b) {
-              res2b = await gpPhoneFetch2b(fy, monDisp, st.phoneSlot || 0, ctrl.signal);
+              res2b = await gpPhoneFetch2b(fy, monDisp, st.phoneSlot || 0, ctrl.signal, st);
               // Confirm a negative result once in a fresh dashboard on the same login.
               if (res2b.notGenerated2b && !ctrl.signal.aborted) {
                 st.progressText = "GSTR-2B: portal का जवाब दोबारा जाँच रहे हैं…";
                 gpRenderSerialList();
-                res2b = await gpPhoneFetch2b(fy, monDisp, st.phoneSlot || 0, ctrl.signal);
+                res2b = await gpPhoneFetch2b(fy, monDisp, st.phoneSlot || 0, ctrl.signal, st);
               }
             } else {
               res2b = { ok: true, source: "phone", fy, month, gstr2b: { summary: null }, status: { gstr2b: { state: "skipped" } }, warnings: [] };
@@ -2744,7 +2744,7 @@
           };
           const onAbort = () => {
             const ea = new Error("Aapne cancel kiya.");
-            ea.aborted = true;
+            ea.aborted = true; ea.code = "cancelled";
             finish(reject, ea);
           };
           const tick = () => {
@@ -2759,17 +2759,17 @@
                 const data = JSON.parse(raw);
                 if (data && data.ok === false) {
                   const e = new Error(data.error || (label + " fail"));
-                  e.code = data.code || "";
+                  e.code = data.code || "native_error";
                   e.data = data;
                   finish(reject, e);
                 } else finish(resolve, data);
               } catch (e) {
-                finish(reject, new Error(label + ": jawab padh nahi paye"));
+                finish(reject, Object.assign(new Error(label + ": jawab padh nahi paye"), {code:"invalid_reply"}));
               }
               return;
             }
             if (Date.now() - started > timeoutMs) {
-              finish(reject, new Error(label + ": time par jawab nahi aaya" + (lastStage ? " (step: " + lastStage + ")" : "")));
+              finish(reject, Object.assign(new Error(label + ": time par jawab nahi aaya"), {code:"bridge_timeout"}));
             }
           };
           const timer = setInterval(tick, 1200);
@@ -2826,7 +2826,7 @@
           gpNativePoll(reqId, "Phone login OTP (Tab " + (s + 1) + ")", 320000).then(resolve, reject);
         });
       }
-      function gpPhoneFetch2b(fy, mon, slot, signal) {
+      function gpPhoneFetch2b(fy, mon, slot, signal, row) {
         return new Promise((resolve, reject) => {
           if (!gpPhoneAvailable()) return reject(new Error("Phone mode sirf app me chalta hai."));
           const s = Number(slot) || 0;
@@ -2838,7 +2838,28 @@
           } catch (e) { id = ""; }
           if (!id) return reject(new Error("Phone mode start nahi ho paya — app dobara khol kar try karein."));
           gpPhoneDbg("T" + (s + 1) + " fetch start (" + fy + ")");
-          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 200000, null, signal).then((r) => { gpPhoneDbg("T" + (s + 1) + " ok"); resolve(r); },
+          const is2b = !String(fy).startsWith("TCS|");
+          let previous = "";
+          const steps = {
+            dashboard:"Dashboard", returns:"Returns Dashboard", period:"महीना चुन रहे हैं",
+            search:"Search", card:"Download खोल रहे हैं", offline:"JSON पेज",
+            json:"JSON का इंतज़ार", file:"फ़ाइल खोल रहे हैं", download:"डाउनलोड जारी है",
+            retry_returns:"दोबारा Returns Dashboard खोल रहे हैं"
+          };
+          // Use only this request's known stage labels, never page text, URLs or another slot's state.
+          const progress = () => {
+            const step = window.CloudGSTNative.phoneFetchStageFor?.(id);
+            if (step === previous || !Object.prototype.hasOwnProperty.call(steps, step)) return;
+            previous = step;
+            gpPhoneDbg(`T${s+1} 2B step=${step}`);
+            if (row && !signal?.aborted) {
+              row.progressText = 'GSTR-2B: ' + steps[step];
+              gpRenderSerialList();
+            }
+          };
+          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 200000, is2b ? progress : null, signal).then((r) => {
+            const result = !is2b ? 'ok' : r.notGenerated2b ? '2B unavailable' : r.gstr2b?.zipBase64 ? '2B ZIP received' : r.gstr2b?.jsonBase64 ? '2B JSON received' : '2B no file';
+            gpPhoneDbg("T" + (s + 1) + " " + result); resolve(r); },
             (e) => { gpPhoneDbg("T" + (s + 1) + " fail code=" + gpPhoneDebugErrorCode(e)); reject(e); });
         });
       }

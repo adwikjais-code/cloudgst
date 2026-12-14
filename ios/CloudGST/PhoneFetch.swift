@@ -26,6 +26,11 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var finished: Bool = false
     private var retriedDirect: Bool = false
     private var netRetried: Bool = false
+    private var recoveryWork: DispatchWorkItem?
+    private var progressRank = 0
+    private var lastStep = ""
+    private var fetching2b: Bool { !uploadMode && !fyLabel.hasPrefix("TCS|") }
+    var reportStep: ((String, String) -> Void)?
     private var lastToken: String = ""
     private var lastDiag: [String: Any]?
     private var uploadMode: Bool = false
@@ -71,6 +76,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         resetState(id: id, fy: fy, mon: mon, upload: false)
         stage = "load"
+        if fetching2b { record2bStep("dashboard") }
         ensureWebView(host: host)
         loadFreshDashboard()
         scheduleTimeout()
@@ -140,6 +146,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         finished = false
         clearingDom = false
         retriedDirect = false
+        progressRank = 0
+        lastStep = ""
         netRetried = false
         uploadMode = upload
         uploadFileName = "GSTR1.json"
@@ -244,10 +252,12 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        record2bStep("download")
         download.delegate = self
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        record2bStep("download")
         download.delegate = self
     }
 
@@ -255,6 +265,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         stage = "download"
+        record2bStep("download")
         let clean = suggestedFilename.replacingOccurrences(of: "/", with: "_")
         let dest = FileManager.default.temporaryDirectory
             .appendingPathComponent("cg_dl_s\(slot)_\(Int(Date().timeIntervalSince1970))_\(clean)")
@@ -306,6 +317,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         guard !finished, !readingBlob else { return }
         readingBlob = true
         stage = "download"
+        record2bStep("download")
         readBlobChunk(offset: 0, acc: "", retries: 0, seq: runSeq)
     }
 
@@ -366,6 +378,39 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    // Reset the stall timer only on forward progress. Repeated SEARCH / tile
+    // clicks must not keep a broken page alive. Never replay an upload or TCS.
+    private func record2bStep(_ step: String) {
+        let steps = ["dashboard", "returns", "period", "search", "card", "offline", "json", "file", "download"]
+        guard fetching2b, !finished, let id = reqId,
+              let index = steps.firstIndex(of: step), index + 1 > progressRank else { return }
+        progressRank = index + 1
+        lastStep = step
+        reportStep?(id, step)
+        recoveryWork?.cancel()
+        guard !retriedDirect, step != "download" else { return }
+        let seq = runSeq, rank = progressRank
+        let task = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.finished, self.runSeq == seq, self.fetching2b,
+                  self.progressRank == rank, !self.retriedDirect, !self.readingBlob,
+                  self.downloadDestURL == nil, let wv = self.webView else { return }
+            // Keep the original slot, cookies, target period and hard deadline.
+            self.retriedDirect = true
+            self.progressRank = 0
+            self.reportStep?(id, "retry_returns")
+            self.tickWork?.cancel()
+            self.clicked = false
+            wv.load(URLRequest(url: Self.returnsDashboard, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
+        }
+        recoveryWork = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 36, execute: task)
+    }
+
+    private func fail2bTimeout() {
+        let step = lastStep.isEmpty ? "dashboard" : lastStep
+        deliver(reqId, err(code: "timeout_" + step, message: "GSTR-2B timeout (step: \(step)). Re-Fetch karein."))
+    }
+
     private func scheduleTimeout() {
         timeoutWork?.cancel()
         let seq = runSeq
@@ -377,6 +422,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 } else {
                     self.deliver(self.reqId, self.err(code: "timeout", message: "Phone mode: GSTR-1 upload page nahi khula (\(Int(Self.hardTimeoutSec))s)\(self.diagText())."))
                 }
+            } else if self.fetching2b {
+                self.fail2bTimeout()
             } else if self.clicked {
                 self.deliver(self.reqId, self.err(code: "download_timeout", message: "Phone mode: download shuru hui par file nahi aayi. Dobara try karein."))
             } else {
@@ -390,6 +437,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private func cancelTimers() {
         tickWork?.cancel(); tickWork = nil
         timeoutWork?.cancel(); timeoutWork = nil
+        recoveryWork?.cancel(); recoveryWork = nil
     }
 
     private func runTick() {
@@ -405,6 +453,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             if let p = parsed, (p["u"] != nil || p["b"] != nil) {
                 self.lastDiag = p
             }
+            if self.fetching2b, let step = parsed?["step"] as? String { self.record2bStep(step) }
             self.lastToken = tok
             self.stage = (self.uploadMode ? "up:" : "poll:") + tok
 
@@ -463,11 +512,12 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             } else if self.clicked && !self.uploadMode {
                 self.checkInlineBlobIfReady()
             }
-            if tok == "NONE" && self.ticks == 6 && !self.retriedDirect && !self.fyLabel.hasPrefix("TCS|") {
+            if tok == "NONE" && self.ticks == 6 && self.uploadMode && !self.retriedDirect {
                 self.retriedDirect = true
                 wv.load(URLRequest(url: Self.authDashboard))
             }
             if self.ticks >= 60 {
+                if self.fetching2b { self.fail2bTimeout(); return }
                 self.deliver(self.reqId, self.err(code: "timeout", message: "Phone mode: portal ne jawab nahi diya (aakhri: \(self.lastToken))\(self.diagText())"))
                 return
             }
@@ -583,7 +633,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return """
         (function(){
         var out=function(t){var b='';try{b=String((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').trim().slice(0,120);}catch(x){}
-        return JSON.stringify({t:t,u:String(location.href||'').slice(0,120),b:b});};
+        var step=W&&W.__cgFile1?'file':W&&W.__cG?'json':offline2b?'offline':W&&W.__cgCard?'card':
+          t==='SEARCHED'?'search':t==='SETTING'?'period':dashboard?'returns':'dashboard';
+        return JSON.stringify({t:t,step:step,u:String(location.href||'').slice(0,120),b:b});};
         var vis=function(e){return !!(e&&e.offsetParent!==null);},
         flat=function(e){return String((e&&(e.innerText||e.textContent))||'').replace(/\\s+/g,' ').trim();},
         sendJ=function(o){if(window.__cTD)return out('CLICKED');window.__cTD=1;o.p='0'.repeat(120);
@@ -641,6 +693,10 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           var pt=norm2b(F(p));if(/GSTR-(?!2B\\b)\\d/i.test(pt))break;
           if(/GSTR-2B\\b/i.test(pt)){
             if(offline2b)W.__cgFile1=1;
+            else {
+              if(W.__cgCard&&Date.now()-W.__cgCard<12000)return O('DASH');
+              W.__cgCard=Date.now();
+            }
             return b.click(),O('CLICKED');
           }
         }}
@@ -652,6 +708,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           return O(W.__cgNo2b>=3?'NOTGEN':'DASH');
         }
         if(dashboard){
+          if(W.__cgCard&&Date.now()-W.__cgCard<12000)return O('DASH');
           if(!usable(dashboard))return O('DASH');
           if(W.__cgSearchWait>0){W.__cgSearchWait--;return O('DASH');}
           W.__cgSearchWait=3;

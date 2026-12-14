@@ -228,6 +228,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
           var C = window.__iosBridgeCache = {
             payloads: Object.create(null),
             staging: Object.create(null),
+            fetchSteps: Object.create(null),
             stage: 'idle',
             bioStatus: \(jsQuote(bioStat)),
             bioEnabled: \(bioEnabled ? "true" : "false"),
@@ -247,6 +248,9 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
               delete C.staging[id];
               C.payloads[id] = next;
             }
+          };
+          window.__iosFetchStep = function(id, step) {
+            if (Object.prototype.hasOwnProperty.call(C.fetchSteps,id)) C.fetchSteps[id] = step;
           };
           window.__iosSetStage = function(st) { C.stage = String(st || 'idle'); };
           window.__iosSetBio = function(st, en) { C.bioStatus = String(st || 'none'); C.bioEnabled = !!en; };
@@ -303,6 +307,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             phoneFetch2bSlot: function(slot, fyLabel, monLabel) {
               var s = Math.max(0, Math.min(\(Self.maxSlots - 1), Number(slot) || 0));
               var id = mkId('pf', s);
+              C.fetchSteps[id] = 'starting';
               delete C.payloads[id];
               delete C.staging[id];
               post({ cmd: 'phoneFetch2bSlot', slot: s, id: id, fy: String(fyLabel || ''), mon: String(monLabel || '') });
@@ -340,7 +345,9 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
               var k = String(id || '');
               delete C.payloads[k];
               delete C.staging[k];
+              delete C.fetchSteps[k];
             },
+            phoneFetchStageFor: function(id) { return C.fetchSteps[id] || ''; },
             phoneStage: function() { return C.stage || 'idle'; },
             hasExternalKeyboard: function() { return false; },
             hideSoftKeyboard: function() {},
@@ -686,6 +693,11 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             phoneFetches[slot] = PhoneFetch(slot: slot, dataStore: slotDataStores[slot]) { [weak self] reqId, payload in
                 self?.pushPayloadToWeb(id: reqId, payload: payload)
             }
+        }
+        phoneFetches[slot]?.reportStep = { [weak self] reqId, step in
+            guard let self = self else { return }
+            let js = "window.__iosFetchStep&&window.__iosFetchStep(\(self.jsQuote(reqId)),\(self.jsQuote(step)));"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
         phoneFetches[slot]?.start(id: id, fy: fy, mon: mon, host: view)
     }
