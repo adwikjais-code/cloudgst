@@ -453,7 +453,11 @@
     var prevHasValid2b = !!(prev && !(prev.missing && prev.missing.gstr2b));
     var prevTcsMissing = !!prev?.missing?.tcs;
 
-    var keepPrev2b = !!(prevHasValid2b && (pt.gstr2b || g2bSkipped));
+    // A negative response is not a replacement for a downloaded same-period ITC statement.
+    var retainStatement = !!(prevHasValid2b && !prev.gstr2bNotGenerated &&
+      (d.notGenerated2b || d.status?.gstr2b?.code === 'gstr2b_not_generated') &&
+      (prev.suppliers || prev.igst || prev.cgst || prev.sgst || prev.cess || prev.ineligible || prev.b2bSellers?.length));
+    var keepPrev2b = !!(prevHasValid2b && (pt.gstr2b || g2bSkipped || retainStatement));
     // Failed fetch ka pichhla amount data-loss se bachane ke liye preserve hota hai;
     // failed refresh ko missing mark karte hain taaki UI purana amount fresh TCS ke roop me na dikhaye.
     var keepPrevTcs = !!(prev && (pt.tcs || tcsFailed || tcsSkipped || tcsPeriodVerificationFailed));
@@ -496,6 +500,7 @@
     var missingGstr2b = !!(pt.gstr2b && !keepPrev2b);
     var missingTcs = !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs || (tcsSkipped && prevTcsMissing));
     var partialNote = (d.partial && d.partial.text) ? String(d.partial.text) : "";
+    if (retainStatement) partialNote = '2B refresh नहीं हुआ — पिछला डेटा दिखाया गया है। ' + partialNote;
     var gstr2bStatusToken = gpBuildGstr2bStatusToken({
       gstr2bNotGenerated: gstr2bNotGenerated,
       missing: { gstr2b: missingGstr2b, tcs: missingTcs }

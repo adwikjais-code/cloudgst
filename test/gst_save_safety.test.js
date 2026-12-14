@@ -102,3 +102,18 @@ test('Cloud upload: ignore pre-existing alerts and history, never confirm pendin
   assert.equal(uploadFeedback(before, {...before, latestRow: ['Processed with errors']}).error, true);
   assert.equal(uploadFeedback(before, {...before, latestRow: ['Processed successfully']}).verified, true);
 });
+
+test('November: recheck 2B once on the same slot; clear stale status and preserve E-Com when skipped',async()=>{
+  const block=portal.slice(portal.indexOf('let res2b = null;'),portal.indexOf('if (options.tcs)',portal.indexOf('let res2b = null;')));
+  const calls=[], ctx={options:{gstr2b:true},fy:'2026-27',month:'11',monDisp:'November (2026-27)',st:{phoneSlot:2},ctrl:{signal:{}},gpRenderSerialList(){},
+    async gpPhoneFetch2b(...args){calls.push(args);return calls.length===1?{notGenerated2b:true}:fetch2b({gstin,rtnprd:'112026'});}};
+  const data=await vm.runInNewContext(`(async()=>{${block}return res2b;})()`,ctx);
+  assert.equal(calls.length,2);assert.deepEqual(calls[0],calls[1]);
+  data.status.tcs={state:'skipped'};
+  const prev={gstr2bNotGenerated:true,ecomGross:10000,ecomTcs:50,docCollected:true};
+  const result=merge(prev,data,'2026-27 / 11',gstin).localPortalObj;
+  assert.equal(result.igst,180);assert.equal(result.gstr2bNotGenerated,false);assert.equal(result.gstr2bStatus,'');
+  assert.equal(result.ecomGross,10000);assert.equal(result.ecomTcs,50);assert.equal(result.docCollected,true);
+  const next=merge(result,{notGenerated2b:true,ecommerceTcs:{totalGrossTaxable:12000}},'2026-27 / 11',gstin).localPortalObj;
+  assert.equal(next.igst,180);assert.equal(next.ecomGross,12000);assert.match(next.partialNote,/refresh/);
+});
