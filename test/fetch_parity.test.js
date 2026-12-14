@@ -228,3 +228,37 @@ test('iPad: slow November 2B navigation is not interrupted by repeated Download 
   assert.equal(p.tick().step,'json');p.tick();p.button('File','File 1');assert.equal(p.tick().step,'file');
   assert.deepEqual(p.clicks,['Search','GSTR-2B','JSON','File']);
 });
+
+// SHA-256 of the TCS branch in the reference v6.3.98 APK's classes.dex.
+// Strip only indent/newlines introduced by Swift and Electron string literals.
+for (const platform of ['android','ios','windows']) {
+  test(`${platform}: E-Com navigation and table capture match the v6.3.98 APK`,()=>{
+    const script=scripts('ECM','November')[platform];
+    const start=script.indexOf("if(FY.startsWith('TCS|'))");
+    const end="?cl(sv):O('NONE');}";
+    const tcs=script.slice(start,script.indexOf(end,start)+end.length).split('\n').map(l=>l.trim()).join('');
+    assert.equal(require('crypto').createHash('sha256').update(tcs).digest('hex'),
+      '13ec5e05019138e3d3fd10dc597ae3adeb455d3cd832b34951b1a75eb817f17d');
+  });
+  test(`${platform}: v6.3.98 repeats Search on the next poll and accepts 2B with a GSTR-1 reference`,()=>{
+    const p=portal(scripts('GSTR2B','November')[platform]);
+    p.lists.select=[select(['2026-27']),select(['November'])];p.button('Search','SEARCH');
+    assert.equal(p.tick().t,'SEARCHED');assert.equal(p.tick().t,'SEARCHED');
+    p.button('GSTR-2A','DOWNLOAD');p.button('GSTR-2B based on GSTR-1/IFF','DOWNLOAD');
+    assert.equal(p.tick().t,'CLICKED');assert.equal(p.clicks.at(-1),'GSTR-2B based on GSTR-1/IFF');
+  });
+  test(`${platform}: v6.3.98 follows Returns Dashboard from a non-download 2B page`,()=>{
+    const p=portal(scripts('GSTR2B','November')[platform]);
+    p.location.href='https://gstr2b.gst.gov.in/';
+    p.lists['a,button,span,li']=[{offsetParent:{},innerText:'Returns Dashboard',click:()=>p.clicks.push('Returns')}];
+    assert.equal(p.tick().t,'OPENING');assert.deepEqual(p.clicks,['Returns']);
+  });
+}
+
+test('iOS and Windows inline download filters match the APK JSON and ZIP check',()=>{
+  const ios=source('ios/CloudGST/PhoneFetch.swift');
+  const js=ios.split('private func checkInlineBlobIfReady()')[1].split('wv.evaluateJavaScript(')[1].split(') { [weak self]')[0];
+  const win=desktop.split('  checkInlineBlobIfReady() {')[1].split('.executeJavaScript(')[1].split(', true)')[0];
+  const android=java.split('private void checkInlineBlobIfReady')[1].split('wv.evaluateJavascript(')[1].split(', ready ->')[0];
+  for(const expr of [js,win]) assert.equal(JSON.parse(expr),vm.runInNewContext(android));
+});
