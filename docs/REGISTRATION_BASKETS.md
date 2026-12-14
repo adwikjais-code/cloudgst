@@ -1,6 +1,13 @@
-# CloudGST 6.4.3 · Registration Basket
+# GST Registration · अलग ऐप
 
-### पहली बार सेटअप
+CloudGST 6.5.0 से Registration का काम अलग ऐप में है। दोनों ऐप एक साथ रख सकते हैं। **पुराना CloudGST अनइंस्टॉल न करें।** अपडेट पुरानी लोकल फ़ाइलें माइग्रेट या डिलीट नहीं करता, लेकिन पुराने Registration पेज तक अब पहुँच नहीं होगी। अगर कोई पुराना ड्राफ्ट चाहिए तो अपडेट से **पहले** उसे Cloud Save कर लें।
+
+- [GST Registration डाउनलोड](https://github.com/adwikjais-code/cloudgst/releases/tag/registration-v1.0.0): Android पर APK, Windows पर Setup या Portable और iPad/iPhone पर IPA। SideStore में WhatsApp शेयर के लिए **Keep App Extensions** चुनें। अगर App Group उपलब्ध न हो तो Direct IPA में Photos / PDF से चुनें।
+- पहली बार अलग 6–12 अंकों का लोकल PIN बनाएँ। यह स्क्रीन लॉक है, फ़ाइल एन्क्रिप्शन या Cloud पासवर्ड नहीं। लोकल Basket खाली शुरू होती है। पुराने CloudGST का PIN नहीं लिया जाता।
+- WhatsApp → Share → **GST Registration** चुनें। CloudGST वाला Share अब सिर्फ़ क्लाइंट और Etsy के लिए है।
+- पहले से encrypted Basket चलती है तो **⚙ Cloud** में उसी `/exec` URL और `SYNC_SECRET` को सेव करें। **Open** पर पुराना Basket Password दें। अलग ऐप के लिए नई Sheet या नया deployment बनाने की ज़रूरत नहीं। लोकल काम के लिए Cloud सेटिंग वैकल्पिक है।
+
+### पहली बार Cloud सेटअप (अगर पहले नहीं किया)
 
 1. अपनी मौजूदा Google Sheet → **Extensions → Apps Script** खोलें। पहले कोड का बैकअप रखें। उसी प्रोजेक्ट का AppSync कोड [APPS_SCRIPT_AppSync.gs](../APPS_SCRIPT_AppSync.gs) से अपडेट करें। नया प्रोजेक्ट न बनाएँ।
 2. **Project Settings → Script Properties** में `SYNC_SECRET` पहले से है तो वही रखें। नहीं है तो एक लंबा, अलग, रैंडम secret बनाएँ। इसे चैट में न भेजें। यह सेट करने पर मौजूदा Sheet Sync के लिए भी हर डिवाइस पर secret ज़रूरी होगा।

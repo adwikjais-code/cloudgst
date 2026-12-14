@@ -115,7 +115,7 @@ test("Android OCR pass scoring: bhi wahi guard (latin cap + Aadhaar markers)", (
 
 test("built bundle me bhi QR inflate + naya name picker hai", () => {
   const built = fs.readFileSync(
-    path.join(ROOT, "android", "app", "src", "main", "assets", "app", "js", "reg-scan.js"),
+    path.join(ROOT, "build", "registration", "js", "reg-scan.js"),
     "utf8"
   );
   assert.match(built, /function gunzipBytes/);

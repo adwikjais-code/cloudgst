@@ -1474,6 +1474,7 @@ public class MainActivity extends FragmentActivity {
          */
         @JavascriptInterface
         public void openReg() {
+            if (!BuildConfig.APPLICATION_ID.equals("com.cloudgst.registration")) return;
             act.runOnUiThread(() -> {
                 try {
                     Intent i = new Intent(act, RegBrowserActivity.class);
@@ -1498,6 +1499,7 @@ public class MainActivity extends FragmentActivity {
 
         @JavascriptInterface
         public void openRegWithFiles(final String filesJson) {
+            if (!BuildConfig.APPLICATION_ID.equals("com.cloudgst.registration")) return;
             act.runOnUiThread(() -> {
                 try {
                     RegBrowserActivity.pendingImportFiles = (filesJson == null || filesJson.isEmpty()) ? "[]" : filesJson;
@@ -1523,6 +1525,7 @@ public class MainActivity extends FragmentActivity {
          */
         @JavascriptInterface
         public void openRegWithData(final String dataJson) {
+            if (!BuildConfig.APPLICATION_ID.equals("com.cloudgst.registration")) return;
             act.runOnUiThread(() -> {
                 String json = (dataJson == null || dataJson.isEmpty()) ? "{}" : dataJson;
                 try {

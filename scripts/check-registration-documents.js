@@ -20,9 +20,8 @@ const files = ['bill', 'khatauni', 'noc', 'passbook'].map(name => ({
       window.clients = [];
       window.CloudGSTNative = { openRegWithFiles: json => { window.sent = JSON.parse(json); } };
     });
-    const source = js('etsy-parser.js');
-    const inbox = source.slice(source.indexOf('(function initShareInbox()'), source.indexOf('// MULTI-PAGE ROUTER'));
-    await page.addScriptTag({ content: inbox });
+    await page.addScriptTag({content:js('share-queue.js')});
+    await page.addScriptTag({path:path.resolve(__dirname,'../registration/inbox.js')});
     const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#regPickDocuments')]);
     assert.ok(picker.isMultiple());
     await picker.setFiles(files.slice(0, 2));
@@ -34,7 +33,7 @@ const files = ['bill', 'khatauni', 'noc', 'passbook'].map(name => ({
     assert.deepEqual(batch.map(f => f.b64), files.map(f => f.buffer.toString('base64')));
     // iOS may deliver separate batches using index 0 every time, including after the modal opens.
     await page.evaluate(() => { window.__iosBridgeCache = {}; });
-    const index = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
+    const index = fs.readFileSync(path.join(web, '../build/registration/index.html'), 'utf8');
     const shim = [...index.matchAll(/<script>([\s\S]*?)<\/script>/g)].find(m => m[1].includes('__iosPushShareMeta'))[1];
     await page.addScriptTag({ content: shim });
     for (const [i, f] of batch.entries()) {

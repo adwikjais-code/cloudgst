@@ -1,3 +1,4 @@
+const unlockApp = require('./registration-test-unlock');
 // Isolated app origin, local fixtures and a mocked mobile share bridge. No portal uploads.
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
@@ -6,7 +7,7 @@ const fs = require('node:fs');
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
-    const root = path.resolve(__dirname,'../android/app/src/main/assets/app');
+    const root = path.resolve(__dirname,'../build/registration');
     const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
     const errors=[];
     page.on('pageerror',err=>errors.push(err.message));
@@ -26,6 +27,13 @@ const fs = require('node:fs');
         clearPendingShareCount:n=>window.incoming.splice(0,n),resetRegistration:()=>Promise.resolve(true)};
     });
     await page.goto('https://app.test/index.html');
+    await unlockApp(page);
+    assert.equal(await page.locator('#pageTrackerMain,#navPageJsonBtn').count(),0);
+    await page.tap('#lockButton');
+    await page.fill('#appPin','654321'); await page.tap('#unlockButton');
+    await page.waitForSelector('#pinError:has-text("गलत")');
+    assert.equal(await page.isVisible('#workspace'),false);
+    await unlockApp(page);
     const image=await page.evaluate(()=>{
       const c=document.createElement('canvas'); c.width=c.height=32;
       return c.toDataURL('image/png').split(',')[1];
@@ -38,7 +46,7 @@ const fs = require('node:fs');
     };
     await share('photo.png','image/png',image);
     await page.tap('#shareInboxCloseBtn');
-    await page.reload();
+    await page.reload(); await unlockApp(page);
     await page.waitForFunction(()=>window.regBasket.count()===1);
     await share('renamed.png','image/png',image);
     assert.match(await page.innerText('#shareInboxStatus'),/Duplicate/);
@@ -53,7 +61,7 @@ const fs = require('node:fs');
     await page.locator('#basketList input').last().check(); await page.tap('#basketSend');
     await page.waitForFunction(()=>window.sent?.length===1);
     assert.equal(await page.evaluate(()=>window.sent[0].b64),pdf.toString('base64'));
-    await page.reload(); await page.tap('#navPageNewRegBtn'); await page.tap('#regBasketOpen');
+    await page.reload(); await unlockApp(page); await page.tap('#regBasketOpen');
     await page.waitForFunction(()=>window.regBasket.count()===2);
     await page.setInputFiles('#basketPicker',{name:'photo.png',mimeType:'image/png',buffer:Buffer.from('other file')});
     await page.waitForFunction(()=>window.regBasket.count()===3);
@@ -67,7 +75,7 @@ const fs = require('node:fs');
     assert.equal(await page.evaluate(()=>window.regBasket.count()),2);
     page.once('dialog',dialog=>dialog.accept()); await page.tap('#basketClear');
     await page.waitForFunction(()=>window.regBasket.count()===0);
-    await page.reload(); await page.waitForSelector('#regBasketOpen:has-text("(0)")',{state:'attached'});
+    await page.reload(); await unlockApp(page); await page.waitForSelector('#regBasketOpen:has-text("(0)")',{state:'attached'});
     assert.deepEqual(errors,[]);
     console.log('Basket: consecutive shares, restart, duplicate, JPG/PNG & PDF preview, picker, subset/all, removal and clear passed.');
   } finally { await browser.close(); }

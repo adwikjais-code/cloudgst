@@ -79,8 +79,8 @@ test('fetch result cannot change period or show Sheet success after a failed wri
 });
 
 test('share timeout and truncated chunks never clear a pending batch', () => {
-  const parser = source('etsy-parser.js');
-  const code = parser.slice(parser.indexOf('function readNativeSharedFiles('), parser.indexOf('window.cloudGstHandleSharedFiles ='));
+  const parser = source('share-queue.js');
+  const code = parser.slice(parser.indexOf('function readNativeSharedFiles('), parser.indexOf('return {peekNativeShare'));
   const meta = [{ idx: 0, size: 6, b64Len: 4 }];
   let cleared = 0, warning = '';
   const native = { getPendingShareMeta: () => JSON.stringify(meta), getPendingShareChunk: (_, offset) => offset ? '' : 'YWJj', clearPendingShare: () => cleared++ };

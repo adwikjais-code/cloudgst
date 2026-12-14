@@ -1,0 +1,46 @@
+[hidden],#pinLockOverlay.hidden { display:none!important }
+.appbar { display:flex;align-items:center;gap:12px;padding:12px clamp(14px,4vw,64px);background:#102644;color:#fff }
+.appbar strong { flex:1;font-size:clamp(14px,2vw,18px) }
+.appbar img,#unlockForm img { border-radius:12px }
+.appbar button { padding:8px 12px;border-radius:10px;background:#ffffff19;font-size:13px;font-weight:700 }
+#pinLockOverlay { position:fixed;inset:0;overflow:auto;z-index:2147483647;display:grid;place-items:center;padding:20px;background:#102644 }
+#unlockForm,#syncSettings { margin:auto;width:min(100%,400px);background:white;border:1px solid #dbe5ed;border-radius:22px;padding:26px;color:#102644;box-shadow:0 8px 32px #0f172a22 }
+#syncSettings { margin-top:16px;width:min(94%,560px);font-size:14px }
+#unlockForm label,#syncSettings label { display:block;font-size:14px;font-weight:600 }
+#unlockForm input,#syncSettings input { border:1px solid #bdcad7;border-radius:10px;padding:11px;width:100%;font-size:16px }
+.primary { background:#087a69;border-radius:10px;padding:11px 17px;color:white;font-weight:bold }
+#unlockButton { width:100% }
+#pinError { color:#b91c1c;font-size:14px }
+#disconnect { padding:10px;color:#b91c1c }
+#regBottomBar {padding-bottom:max(12px,env(safe-area-inset-bottom))}
+@media(max-width:520px){.appbar{gap:6px}.appbar button{padding:8px}#pageNewRegMain{padding-bottom:175px}}
+
+/* Local registration basket: keep controls accessible on short mobile screens. */
+#regBasket[hidden], #regBasket [hidden], #shareBasketTools[hidden], #shareBasketTools [hidden] { display:none !important; }
+#regBasket {
+  position:fixed; inset:0; z-index:2147483100; display:flex; align-items:center;
+  justify-content:center; background:rgba(15,23,42,.65); padding:12px;
+  padding-top:max(12px,env(safe-area-inset-top)); padding-bottom:max(12px,env(safe-area-inset-bottom));
+}
+#regBasket .basket-card { display:flex; flex-direction:column; width:min(100%,560px); max-height:100%; overflow:hidden; color:#0f172a; }
+#regBasket .basket-card > :not(#basketList):not(#basketPreview) { flex-shrink:0; }
+#regBasket input[type=checkbox] { width:19px; height:19px; accent-color:#4f46e5; flex-shrink:0; }
+#basketList, #basketMedia { overflow:auto; overscroll-behavior:contain; }
+#basketPreview { display:flex; flex-direction:column; min-height:0; }
+#basketPreview button { padding:8px 4px; color:#4338ca; }
+#basketPreview button:disabled { opacity:.35; }
+#basketMedia img, #basketMedia canvas { display:block; margin:auto; max-width:100%; height:auto; }
+#basketStatus:empty { padding:5px; }
+@media(max-height:420px) { #regBasket .basket-card {overflow-y:auto} #basketList {min-height:100px} #basketPreview {min-height:180px} }
+#regCloud[hidden], #regCloud [hidden], #regCloudBar[hidden] {display:none!important}
+#regCloud {position:fixed;inset:0;z-index:2147483200;display:grid;place-items:center;padding:12px;background:#0f172a99;color:#334155;font-size:13px}
+#regCloud section {width:min(510px,94vw);max-height:90vh;max-height:90dvh;overflow:auto;overscroll-behavior:contain}
+#regCloud label {display:block;font-weight:600}
+#regCloud input {margin-top:4px;padding:10px;width:100%;border:1px solid #cbd5e1;border-radius:10px;font-size:16px;color:#0f172a;background:white}
+#regCloud [data-case],#regCloudBar [data-case],#regCloud form button,#cloudContinue {border:1px solid #c7d2fe;padding:9px 12px;background:white;color:#3730a3;font-weight:700;border-radius:10px;font-size:13px}
+#regCloud [data-case=save],#regCloudBar [data-case=save],#regCloud form button {background:#4338ca;color:white}
+#regCloud button:disabled {opacity:.5}
+#cloudList>div {display:flex;align-items:center;gap:10px;border-bottom:1px solid #e2e8f0}
+#cloudList button:first-child {flex:1;text-align:left;padding:14px 0;overflow-wrap:anywhere;color:#312e81}
+#cloudList button:last-child {color:#be123c;padding:10px 4px}
+#cloudList small {color:#475569;display:block;margin-top:3px}

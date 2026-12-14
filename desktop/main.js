@@ -10,7 +10,8 @@ const { openPortalWindow } = require("./portal-window");
 
 const APP_VERSION = "win-" + (require("./package.json").version || "6.3.4");
 const MAX_SLOTS = 5;
-const PREFERRED_PORT = 18472;
+const registrationApp = require('./package.json').name === 'gst-registration';
+const PREFERRED_PORT = registrationApp ? 18473 : 18472;
 
 let mainWin = null;
 let regWinRef = null;
@@ -352,6 +353,7 @@ function registerIpc() {
     return true;
   });
   const openRegWindow = () => {
+    if (!registrationApp) return;
     try {
       const regWin = new BrowserWindow({
         width: 1150,
@@ -410,6 +412,7 @@ function registerIpc() {
   };
   ipcMain.on("cg:openReg", openRegWindow);
   ipcMain.on("cg:openRegWithFiles", (_ev, arg) => {
+    if (!registrationApp) return;
     try {
       const arr = JSON.parse(String(arg || "[]"));
       if (!Array.isArray(arr) || !arr.length) return;
@@ -444,6 +447,7 @@ function registerIpc() {
   };
   // Workbench Part A/B autofill data -> reg panel fill engine (reg-autofill.js)
   ipcMain.on("cg:openRegWithData", (_ev, arg) => {
+    if (!registrationApp) return;
     const json = String(arg || "{}");
     const live = regWinRef && !regWinRef.isDestroyed() ? regWinRef : null;
     if (live) {
@@ -708,7 +712,7 @@ async function createMainWindow() {
     height: 860,
     minWidth: 960,
     minHeight: 640,
-    title: "CloudGST",
+    title: app.getName(),
     icon: resolveIconPath(),
     autoHideMenuBar: true,
     backgroundColor: "#12265C",

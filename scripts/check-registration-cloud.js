@@ -1,3 +1,4 @@
+const unlockApp = require('./registration-test-unlock');
 // Real app + scanner and Apps Script in isolated contexts. No external traffic.
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
@@ -36,11 +37,15 @@ const errors=[];
         return r.fulfill({json:result,headers:{'Access-Control-Allow-Origin':'*'}});
       }
       if(url.host!=='app.test')return r.abort();
-      return r.fulfill({path:path.join('android/app/src/main/assets/app',url.pathname)});
+      return r.fulfill({path:path.join('build/registration',url.pathname)});
     });
     await page.addInitScript(()=>{window.CloudGSTNative={basketBridge:true,openRegWithFiles:s=>window.sent=JSON.parse(s),isBioLockEnabled:()=>true};});
     await page.goto('https://app.test/index.html');
-    await page.evaluate(()=>{scriptUrl='https://script.google.com/macros/s/test/exec';saveSyncSecret('fixture');switchAppPage('newreg');});
+    await unlockApp(page);
+    await page.click('#settingsButton');
+    await page.fill('#syncUrl','https://script.google.com/macros/s/test/exec');
+    await page.fill('#syncSecret','fixture');await page.click('#syncSettings button.primary');
+    await page.click('#settingsButton');
     return page;
   }
   const a=await device(), b=await device();

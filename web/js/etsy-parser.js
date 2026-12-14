@@ -1221,15 +1221,6 @@
               <div id="shareInboxFilesList" class="space-y-1" style="max-height:260px;overflow-y:auto;"></div>
               <div id="shareInboxStatus" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200"></div>
 
-              <div id="shareBasketTools" hidden class="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50 p-2">
-                <button id="shareBasketSave" type="button" class="w-full rounded-lg bg-indigo-700 px-3 py-2.5 text-white font-bold text-xs disabled:opacity-50">📥 New Registration के लिए जमा करें</button>
-                <div class="flex items-center justify-between gap-2 text-xs"><span class="text-slate-600">एक-एक करके और शेयर कर सकते हैं।</span>
-                  <button id="shareBasketOpen" type="button" class="font-bold text-indigo-800 shrink-0">📥 Basket देखें</button>
-                </div>
-              </div>
-              <button id="shareInboxRegBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
-                🪪 New Registration me bhejo
-              </button>
               <button id="shareInboxAddClientBtn" type="button" class="w-full px-3 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold transition shadow-xs">
                 ➕ Naya Client Add Karein (GST Paper + Doc Save)
               </button>
@@ -1279,36 +1270,6 @@
           if (!shareFiles.length) return closeShareModal();
           renderShareFiles(); renderShareClients(); updateShareButtons();
         };
-        const basket = window.regBasket;
-        if (basket) {
-          const lock = document.getElementById('pinLockOverlay');
-          if (lock) {
-            const protect = () => { ov.style.visibility = lock.classList.contains('hidden') ? '' : 'hidden'; };
-            new MutationObserver(protect).observe(lock,{attributes:true,attributeFilter:['class']});
-            protect();
-          }
-          document.getElementById('shareBasketOpen').onclick = () => {
-            if (!shareFiles.length) closeShareModal();
-            basket.open();
-          };
-          document.getElementById('shareBasketSave').onclick = async () => {
-            if (shareBusy) return;
-            const batch = shareFiles.filter(basket.supported);
-            if (!batch.length) return;
-            shareBusy = true; updateShareButtons();
-            setShareStatus('Basket में जमा कर रहे हैं…');
-            try {
-              const message = await basket.add(batch);
-              // Remove only the committed files; keep spreadsheets and late arrivals.
-              shareFiles = shareFiles.filter(f => !batch.includes(f));
-              renderShareFiles();
-              setShareStatus(message + '। अब WhatsApp से अगली फ़ाइल शेयर करें या Basket खोलें।', 'ok');
-            } catch (_) {
-              setShareStatus('जमा नहीं हुआ। हर Photo / PDF 20 MB तक रखें और खाली जगह जाँचें।', 'err');
-            } finally { shareBusy = false; updateShareButtons(); }
-          };
-        }
-        document.getElementById("shareInboxRegBtn").addEventListener("click", handleShareRegBtn);
         return ov;
       }
 
@@ -1339,10 +1300,7 @@
         const box = document.getElementById("shareInboxFilesList");
         if (!box) return;
         document.getElementById("shareFileCount").textContent = "(" + shareFiles.length + ")";
-        const hint = shareFiles.length > 1
-          ? '<div class="text-[10.5px] font-semibold text-violet-800" style="padding:0 2px 4px;">📥 Sab files Registration ke Shared Documents me aayengi — wahan tap karke Bijli bill, NOC, Photo, Aadhaar, PAN etc. me bhejein.</div>'
-          : "";
-        box.innerHTML = hint + shareFiles.map((f, i) => `
+        box.innerHTML = shareFiles.map((f, i) => `
           <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-base leading-none">${fileIcon(f)}</span>
@@ -1381,12 +1339,6 @@
           shareBusy = false;
           updateShareButtons();
         }
-      }
-
-      const regPick = document.getElementById("regPickDocuments");
-      if (regPick && window.CloudGSTNative?.openRegWithFiles) {
-        regPick.hidden = false;
-        regPick.onclick = () => ensureShareModal().querySelector("#shareInboxPicker").click();
       }
 
       function renderShareClients() {
@@ -1439,58 +1391,15 @@
       }
 
       function updateShareButtons() {
-        const basket = window.regBasket;
-        const tools = document.getElementById('shareBasketTools');
-        if (basket && tools) {
-          const n = shareFiles.filter(basket.supported).length;
-          tools.hidden = !n && !basket.count();
-          document.getElementById('shareClientTools').hidden = !shareFiles.length;
-          document.getElementById('shareInboxAddClientBtn').hidden = !shareFiles.length;
-          const save = document.getElementById('shareBasketSave');
-          save.hidden = !n;
-          save.disabled = shareBusy;
-          save.textContent = `📥 New Registration के लिए जमा करें (${n})`;
-          document.getElementById('shareBasketOpen').disabled = shareBusy;
-          document.getElementById('shareBasketOpen').textContent = `📥 Basket देखें (${basket.count()})`;
-        }
         const more = document.getElementById("shareInboxMore");
         if (more) more.disabled = shareBusy;
-        if (regPick) regPick.disabled = shareBusy;
         const docBtn = document.getElementById("shareInboxDocBtn");
         const etsyBtn = document.getElementById("shareInboxEtsyBtn");
         const addBtn = document.getElementById("shareInboxAddClientBtn");
-        const regBtn = document.getElementById("shareInboxRegBtn");
         const c = (Array.isArray(clients) ? clients : []).find(x => String(x.sr) === String(shareSelectedSr));
         if (docBtn) docBtn.disabled = shareBusy || !c || !shareFiles.length;
         if (etsyBtn) etsyBtn.disabled = shareBusy || !c || !shareFiles.length;
         if (addBtn) addBtn.disabled = shareBusy || !shareFiles.length;
-        if (regBtn) {
-          regBtn.hidden = !shareFiles.length;
-          regBtn.disabled = shareBusy || !shareFiles.length;
-          regBtn.textContent = shareFiles.length > 1
-            ? "🪪 Sab " + shareFiles.length + " files New Registration me bhejo"
-            : "🪪 New Registration me bhejo";
-        }
-      }
-
-      async function handleShareRegBtn() {
-        if (shareBusy || !shareFiles.length) return;
-        if (peekNativeShare().meta.length) {
-          setShareStatus("बाकी फाइलें आ रही हैं। गिनती देखकर फिर भेजें।", "info");
-          openShareInboxFromNative();
-          return;
-        }
-        const native = window.CloudGSTNative;
-        if (!native?.openRegWithFiles) return setShareStatus("New Registration के लिए CloudGST app खोलें।", "warn");
-        try {
-          // Keep the complete batch together. Classification happens on the registration page.
-          const list = shareFiles.map(({ name, mime, b64 }) => ({ name, mime, b64 }));
-          if (native.basketBridge && window.regBasket) await window.regBasket.launch(list);
-          else native.openRegWithFiles(JSON.stringify(list));
-          closeShareModal(); // no delayed close that can discard the next incoming batch
-        } catch (_) {
-          setShareStatus("फाइलें नहीं भेज पाए। दोबारा कोशिश करें।", "err");
-        }
       }
 
       async function extractGstFromSharedFiles(files) {
@@ -1782,61 +1691,7 @@
         }
       }
 
-      // Never clear the native queue until the entire batch has arrived and been read.
-      function readNativeSharedFiles(snapshot = peekNativeShare()) {
-        const native = window.CloudGSTNative;
-        if (!snapshot.complete || !native?.getPendingShareChunk) return [];
-        const out = [];
-        for (const m of snapshot.meta) {
-          const length = Number(m.b64Len);
-          let b64 = "";
-          while (b64.length < length) {
-            const count = Math.min(200000, length - b64.length);
-            const part = String(native.getPendingShareChunk(Number(m.idx), b64.length, count) || "");
-            if (!part || part.length > count) return [];
-            b64 += part;
-          }
-          const bytes = length / 4 * 3 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
-          if (bytes !== Number(m.size)) return [];
-          out.push({ name: String(m.name || "Shared_File"), mime: String(m.mime || "application/octet-stream"), size: bytes, b64 });
-        }
-        if (peekNativeShare().sig !== snapshot.sig) return [];
-        if (native.clearPendingShareCount) native.clearPendingShareCount(out.length);
-        else native.clearPendingShare();
-        return out;
-      }
-
-      function peekNativeShare() {
-        let meta = [];
-        try { meta = JSON.parse(window.CloudGSTNative?.getPendingShareMeta() || "[]"); } catch (_) {}
-        if (!Array.isArray(meta)) meta = [];
-        const complete = meta.length > 0 && meta.every(m => Number(m.size) > 0 &&
-          Number(m.b64Len) === Math.ceil(Number(m.size) / 3) * 4);
-        return { meta, complete, sig: JSON.stringify(meta) };
-      }
-      let shareWaitTimer = null, shareLastSig = "", shareStable = 0, shareWaitTries = 0;
-
-      function openShareInboxFromNative() {
-        clearTimeout(shareWaitTimer);
-        const pk = peekNativeShare();
-        if (!pk.meta.length) return false;
-        shareStable = pk.complete && pk.sig === shareLastSig ? shareStable + 1 : 0;
-        shareLastSig = pk.sig;
-        let incoming = [];
-        if (shareStable >= 2) {
-          try { incoming = readNativeSharedFiles(pk); } catch (_) { /* retry without clearing */ }
-        }
-        if (!incoming.length && ++shareWaitTries < 45) {
-          shareWaitTimer = setTimeout(openShareInboxFromNative, 350);
-          return true;
-        }
-        shareWaitTries = 0; shareStable = 0; shareLastSig = "";
-        if (!incoming.length) {
-          showStickyToast("⚠️ Shared file adhoori hai. Import nahi hua. File transfer check karein.", 6000);
-          return false;
-        }
-        return appendShareFiles(incoming);
-      }
+      const {peekNativeShare, openShareInboxFromNative} = window.createShareQueue(appendShareFiles, showStickyToast);
 
       function appendShareFiles(incoming) {
         if (shareFiles.length) {

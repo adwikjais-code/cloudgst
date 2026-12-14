@@ -138,7 +138,7 @@ test("aadhaar name: pure Hindi address wale back-scan ka naam front scan se hi a
 
 test("built assets: reg-scan.js (APK/web bundle) me bhi ye naam-picker fixes hain", () => {
   const built = fs.readFileSync(
-    path.join(ROOT, "android", "app", "src", "main", "assets", "app", "js", "reg-scan.js"),
+    path.join(ROOT, "build", "registration", "js", "reg-scan.js"),
     "utf8"
   );
   assert.match(built, /function pickAadhaarName/, "built bundle me pickAadhaarName hona chahiye");
