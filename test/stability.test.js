@@ -109,3 +109,12 @@ test('Single JSON archives keep the existing native JSON download format',()=>{
   assert.equal(data.gstr2b.fileName,'gstr2b.json');
   assert.deepEqual(Buffer.from(data.gstr2b.jsonBase64,'base64'),Buffer.from(original));
 });
+
+test('IPA 30: a directory and README do not turn one 2B JSON into a multi-file download',()=>{
+  const original=part('INV2',27);
+  const bytes=zipSync({'report/':new Uint8Array(),'report/data.json':original,'README.txt':strToU8('fixture')});
+  const data={gstr2b:{zipBase64:Buffer.from(bytes).toString('base64')}};
+  assert.equal(merge(null,data,'2026-27 / 05',gstin).localPortalObj.igst,27);
+  assert.equal(data.gstr2b.fileName,'gstr2b.json');
+  assert.deepEqual(Buffer.from(data.gstr2b.jsonBase64,'base64'),Buffer.from(original));
+});
