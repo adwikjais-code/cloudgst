@@ -33,7 +33,7 @@ test('partial Android acknowledgement retains a subsequent batch, even with matc
     getPendingShareChunk: idx => queue[idx],
     clearPendingShareCount(n) { queue.push('Z2hp'); queue.splice(0, n); }
   };
-  const src = read('web/js/etsy-parser.js');
+  const src = read('web/js/share-queue.js');
   const code = src.slice(src.indexOf('function readNativeSharedFiles('), src.indexOf('let shareWaitTimer'));
   const batch = vm.runInNewContext(code + '\nreadNativeSharedFiles()', { window: { CloudGSTNative: native } });
   assert.deepEqual(Array.from(batch, f => f.b64), ['YWJj', 'ZGVm']);

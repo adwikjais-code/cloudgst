@@ -184,7 +184,6 @@
     guard();
     await b.replace(copy,linkFor(record,record.meta));
     await describe(); close();
-    if (typeof switchAppPage === 'function') switchAppPage('newreg');
     await b.open();
   }
   function renderList() {
@@ -217,7 +216,6 @@
       if (mode === 'new') {
         if (!confirm('नई खाली Basket शुरू करें? इस डिवाइस के मौजूदा फ़ॉर्म और दस्तावेज़ बदलेंगे। Cloud कॉपी नहीं हटेगी।')) return close();
         await b.replace({version:1,form:{fields:{}},originals:[]},null); await describe(); close();
-        if (typeof switchAppPage === 'function') switchAppPage('newreg');
         return;
       }
       info('Cloud से सूची ला रहे हैं…'); await loadDirectory();

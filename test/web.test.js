@@ -176,8 +176,9 @@ test("built assets/app matches web/ sources, embeds APPS_SCRIPT_AppSync.gs, and 
   const webJsFiles = fs.readdirSync(path.join(WEB_DIR, "js")).filter(f => f.endsWith(".js"));
   for (const f of webJsFiles) {
     const src = fs.readFileSync(path.join(WEB_DIR, "js", f), "utf8");
-    const dst = fs.readFileSync(path.join(ASSETS_APP_DIR, "js", f), "utf8");
-    assert.equal(dst, src, `${f} in android assets must match web/js/${f}`);
+    const dest = f.startsWith('reg-') ? path.join(ROOT, 'build/registration') : ASSETS_APP_DIR;
+    const dst = fs.readFileSync(path.join(dest, "js", f), "utf8");
+    assert.equal(dst, src, `${f} in built assets must match web/js/${f}`);
   }
 
   const trackerJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
@@ -307,7 +308,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.4\.10'/);
+  assert.match(gradle, /versionName\s+'6\.5\.0'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
@@ -366,10 +367,12 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(etsyJs, /shareInboxAddClientBtn/, "Share inbox modal must provide Add New Client from GST Paper option");
   assert.match(etsyJs, /runShareAddNewClient/, "Share inbox must parse shared GST PDF and open pre-filled Add Client modal");
   // v6.3.75: WhatsApp share photos -> New Registration "upload hone wale photos"
-  assert.match(etsyJs, /shareInboxRegBtn/, "Share inbox must provide New Registration photos upload option");
-  assert.match(etsyJs, /openRegWithFiles/, "Share inbox must route shared photos via CloudGSTNative.openRegWithFiles");
+  const inbox = fs.readFileSync(path.join(ROOT,'registration/inbox.js'),'utf8');
+  assert.doesNotMatch(etsyJs, /shareInboxRegBtn|openRegWithFiles|regBasket/);
+  assert.match(inbox, /shareInboxRegBtn/, "Share inbox must provide New Registration photos upload option");
+  assert.match(inbox, /openRegWithFiles/, "Share inbox must route shared photos via CloudGSTNative.openRegWithFiles");
   // v6.3.75: GST Registration workbench — WhatsApp Quick Import + Part A/B + sticky autofill bar
-  assert.doesNotMatch(etsyJs, /shareInboxRegDataBtn|runShareRegData/, "Share inbox must not offer a separate registration data-fill action");
+  assert.doesNotMatch(inbox, /shareInboxRegDataBtn|runShareRegData/, "Share inbox must not offer a separate registration data-fill action");
   const regWorkbenchJs = fs.readFileSync(path.join(WEB_DIR, "js", "reg-workbench.js"), "utf8");
   assert.match(regWorkbenchJs, /extractFromText/, "reg-workbench must provide Smart Extract parser");
   assert.match(regWorkbenchJs, /regSmartExtractBtn/, "reg-workbench must wire the Smart Extract button");
@@ -383,7 +386,9 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(regAutofillJsSrc, /PART_A_MATCHERS/, "reg-autofill must fill Part A portal fields");
   assert.match(regAutofillJsSrc, /PART_B_MATCHERS/, "reg-autofill must fill Part B portal fields");
   assert.match(regAutofillJsSrc, /applyRule14a/, "reg-autofill must apply the Rule 14A toggle to the portal");
-  const idxHtmlV6375 = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const idxHtmlV6375 = fs.readFileSync(path.join(ROOT,'build/registration/index.html'), 'utf8');
+  assert.doesNotMatch(fs.readFileSync(path.join(ASSETS_APP_DIR, 'index.html'),'utf8'), /pageNewRegMain|navPageNewRegBtn|src="js\/reg-/);
+  assert.doesNotMatch(idxHtmlV6375, /pageTrackerMain|tracker-and-sync|portal-module|initial-data/);
   assert.match(idxHtmlV6375, /id="pageNewRegMain"/, "index.html must keep pageNewRegMain");
   assert.match(idxHtmlV6375, /regImportText/, "New Registration page must have the WhatsApp Quick Import box");
   assert.match(idxHtmlV6375, /regPartB/, "New Registration page must have collapsible Part B");
@@ -655,7 +660,7 @@ test("Client Page Bell Notice Center & Closed Notify (v6.3.20): full details, No
   assert.equal(/max-age=86400/.test(localSrv), false, "LocalAssetServer must never cache local JS/CSS for 24 hours");
   assert.match(localSrv, /no-store, no-cache, must-revalidate/, "LocalAssetServer must send no-store/no-cache for local assets");
   assert.match(iosMain, /WKWebsiteDataTypeDiskCache/, "MainViewController must clear HTTP disk/memory cache on IPA build upgrade");
-  assert.match(html, /tracker-and-sync\.js\?v=6\.4\.10/, "index.html must cache-bust tracker-and-sync.js with current version");
+  assert.match(html, /tracker-and-sync\.js\?v=6\.5\.0/, "index.html must cache-bust tracker-and-sync.js with current version");
   assert.match(html, /meta name="theme-color" content="#12265C"/, "index.html must declare #12265C theme-color matching opening splash blue");
   const cssSrc = fs.readFileSync(path.join(ROOT, "web", "css", "design-system.css"), "utf8");
   assert.match(cssSrc, /--brand-navy:\s*#12265C/, "design-system.css must define unified #12265C brand navy theme");
@@ -862,9 +867,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.4\.10"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"198"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.4\.10/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.5\.0"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"199"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.5\.0/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -1340,7 +1345,7 @@ test("iOS share batches can reuse slot zero without losing the first file", () =
     window.__iosAppendShareChunk(0, data.slice(0, 2));
     window.__iosAppendShareChunk(0, data.slice(2));
   }
-  const parser = fs.readFileSync(path.join(WEB_DIR, "js", "etsy-parser.js"), "utf8");
+  const parser = fs.readFileSync(path.join(WEB_DIR, "js", "share-queue.js"), "utf8");
   const reader = parser.slice(parser.indexOf("function readNativeSharedFiles("), parser.indexOf("let shareWaitTimer"));
   const files = vm.runInNewContext(reader + "\nreadNativeSharedFiles()", { window });
   assert.deepEqual(Array.from(files, f => [f.name, f.b64]), [["a.pdf", "YWJj"], ["b.pdf", "ZGVm"]]);

@@ -77,7 +77,7 @@ test("Android pipeline me card-crop step nahi hai (isliye wahan ye bug nahi aata
 
 test("built bundle me DOB-above naam rule hai", () => {
   const built = fs.readFileSync(
-    path.join(ROOT, "android", "app", "src", "main", "assets", "app", "js", "reg-scan.js"),
+    path.join(ROOT, "build", "registration", "js", "reg-scan.js"),
     "utf8"
   );
   assert.match(built, /DOB line ke TURANT UPAR wali line/, "naya rule bundle me hona chahiye");

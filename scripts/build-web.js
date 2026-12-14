@@ -75,7 +75,7 @@ function main() {
 
   // Copy modular CSS & JS
   copyDirFiles(path.join(WEB_DIR, "css"), path.join(OUT_DIR, "css"), name => name !== "tailwind-input.css");
-  copyDirFiles(path.join(WEB_DIR, "js"), path.join(OUT_DIR, "js"), name => name.endsWith(".js"));
+  copyDirFiles(path.join(WEB_DIR, "js"), path.join(OUT_DIR, "js"), name => name.endsWith(".js") && !name.startsWith("reg-"));
 
   // Keep the ZIP reader offline on all platforms, including the license.
   const zipDir = path.join(ROOT, 'node_modules', 'fflate');
@@ -122,7 +122,7 @@ function main() {
     "js/ui-helpers.js",
     "js/gstr2b-parser.js",
     "js/portal-module.js",
-    "js/reg-scan.js",
+    "js/share-queue.js",
     "vendor/jsQR.js"
   ];
   for (const rel of requiredOutputs) {
@@ -131,6 +131,7 @@ function main() {
       throw new Error("Missing or empty build artifact: " + rel);
     }
   }
+  require("./build-registration").buildRegistration();
   console.log("Built web assets cleanly -> " + path.relative(ROOT, OUT_DIR));
 }
 

@@ -221,7 +221,7 @@
     if (!rows.length) {
       const empty = document.createElement('p');
       empty.className = 'px-5 py-8 text-center text-sm text-slate-600';
-      empty.textContent = 'WhatsApp से CloudGST में शेयर करके “New Registration के लिए जमा करें” दबाएँ या यहाँ Photo / PDF जोड़ें।';
+      empty.textContent = 'WhatsApp से GST Registration में शेयर करके “New Registration के लिए जमा करें” दबाएँ या यहाँ Photo / PDF जोड़ें।';
       list.appendChild(empty);
     }
     for (const row of rows) {

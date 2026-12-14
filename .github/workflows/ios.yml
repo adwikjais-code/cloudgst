@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.4.10
+  RELEASE_TAG: ios-v6.5.0
 
 jobs:
   build:
@@ -133,124 +133,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.4.10 — GSTR-1 JSON month tabs)
+          ## CloudGST iPad / iPhone IPA (v6.5.0 — Separate GST Registration app)
 
-          **GSTR-1 JSON:** Selecting a Master Sheet month now updates the filing period and reloads that month’s invoices.
-
-          **New GST Reg → Document Basket:** Save WhatsApp shares one by one on this device, preview photos/PDFs and send selected files to registration. Use New before switching clients. Save / Open / Save As use encrypted Google Drive storage. Update the existing Apps Script deployment, configure SYNC_SECRET on all devices and keep your separate Basket password safe.
-
-          **Sheet sync:** Update the existing Apps Script deployment with `APPS_SCRIPT_AppSync.gs` before editing same-name clients. Keep the existing URL.
-
-          - CloudGST.ipa: Keep CloudGST Share and provision the same App Group for both targets. Share up to 10 photos/PDFs, tap Done, then open CloudGST.
-          - CloudGST-Direct.ipa: No extension required. Use New GST Reg → Photos / PDF to select multiple documents.
-
-          ### iPad par SideStore se install / update kaise karein:
-          1. iPad par Safari me neeche **`CloudGST.ipa`** par tap karke Download karein.
-          2. **`LocalDevVPN`** khol kar **Connect** karein (status bar me VPN dikhna chahiye).
-          3. **`SideStore`** kholein → **My Apps** → upar left **`+`** par tap karein → Downloads se **`CloudGST.ipa`** select karein and choose **Keep App Extensions** if prompted. Do not delete your existing app.
-
-          ### 📥 WhatsApp Photos + Cancel Guard (v6.3.76):
-          - 🪪 **WhatsApp share photos → New Registration:** share button → CloudGST app chunein → **"🪪 New Registration — Photos Upload Karein"** option — photos seedha panel ke **📥 Shared Photos ("upload hone wale")** box me, **⤵ Form me lagao** se ek tap me form ke upload box me. (Share inbox me photos ka option ab aa jayega.)
-          - 🧹 **PAN/Aadhaar photo-upload rows hata diye:** Documents box me sirf data-fill ka **🪪 PAN / 🪪 Aadhaar section** rahega (fields) — photos ke liye Shared Photos box + 📸 Photo box.
-          - 🛑 **Cancel guard:** form bharte waqt galti se **Cancel** dabne par ab pehle **Yes/No (✅ Haan / ❌ Nahi)** aayega — bina confirm ke cancel nahi hoga (registration form + app modals dono).
-          - 🧰 kul 260 tests pass.
-
-          ### ✨ Liquid Glass Redesign (v6.3.73 — Apple iPadOS design language):
-          - 🎨 **System-wide Apple "Liquid Glass":** translucent blur materials, floating glass nav bar, glass tab pills, frosted cards, glossy glass buttons with smooth press animations, glass forms/tables/dialogs/toasts, subtle reflections + depth layers, **SF Pro typography**, **Light & Dark Mode** (iPad ke system setting ke saath), iPad screen sizes/orientations ke liye tuned. Har screen redesign — **sare features/ logic unchanged.**
-          - 📸 **Photo box (v33 sync):** portal photo select → crop → <100 KB compress → record ke saath save → ek tap me use.
-          - 🗄️ **Vault box (v33 sync):** documents local database me.
-          - 🧰 kul 260 tests pass.
-
-          ### 🔄 Sync (v6.3.72 — Google Drive wale iOS build 6.3.72 se repo update):
-          - 📊 **GSTR-2B/E-Com (TCS):** period fail-closed filter (galat month kabhi save nahi), cells/text se period detect, column-shift safe mapping.
-          - 🪪 **Saved Records hardening:** union-by-id merge (records kabhi nahi mit-ti), session backup, typed values auto-capture before save.
-          - 📦 vendor bundle: pdf.min.js + pdf.worker.min.js + tailwind.min.css offline.
-          - 🧰 kul 259 tests pass.
-
-          ### 🔧 Fix (v6.3.68 — Aadhaar FRONT+BACK ek saath select: "front par back overwrite"):
-          - **Bug:** dono photos ek saath select karne par back photo ka data (address wali lines) naam/DOB/gender fields me aa jata tha — kyunki photo ka slot gallery picker ke **order** se decide hota tha jab classification unclear hoti thi.
-          - **Fix:** slot ab content scoring se — sabse "front-like" photo front slot, sabse "back-like" back slot; letter-ka-front (`uidai.gov.in/1947` footer) ab galat 'back' nahi banta. Plus **overwrite guard**: back text kabhi front fields nahi bharta (QR truth par gate nahi).
-          - 🧰 13 naye regression tests (kul 259 pass).
-
-          ### ✨ Naya (v6.3.67 — 🪪 PAN/Aadhaar Saved Records):
-          - 📁 **Saved Records:** 🪪 PAN/Aadhaar Scan box ka poora data ab PAN-cardholder **NAAM ke saath save** (💾 Save). Saved record par tap se **pura data wapas**; **🆕 New Form** se nayi entry; record row ka 🗑️ (do-tap confirm) se delete; 🗑️ Clear Data sirf current data mitata hai (saved records safe).
-          - 🔁 Records app band karke bhi safe (Android, Windows PC me bhi wahi) — purane saved data bhi automatically migrate ho jate hain.
-          - 🧰 20 naye regression tests (kul 246 pass).
-
-          ### 🐞 Bug Fixes (v6.3.66 — bug-check round):
-          - 📝 **GSTR-1 JSON:** multi-rate credit/debit notes ka jhootha duplicate error band; CDNUR notes date-normalize + multi-rate merge; B2CL credit note ke liye POS (state code) field; `itms` serial 1,2,3.
-          - 💰 **Fee sync (multi-device safe):** payment records merge me nahi mit-te; PT Date advance par asli din preserve.
-          - 🧰 11 naye regression tests (kul 226 pass).
-
-          ### 🐞 Bug Fixes (v6.3.65 — iOS par naam kyun theek nahi ho raha tha):
-          - 🖼️ **Card-crop ka galat rectangle (asli wajah):** iOS par OCR se pehle "card ka rectangle" detect hokar us crop par OCR chalta hai — camera frame me card ke **photo / QR / hologram** ke bhi rectangles milte hain aur code **pehla** rectangle utha leta tha. Photo ka crop uthne par OCR junk deta hai (naam `ARERA FAFERSZ YEGIA`, DOB/gender blank). Ab **sabse bada + card-aspect (1.586) wala** rectangle chuna jata hai, aur chhote crops (area < 15%) reject hote hain. **Android me ye crop step hi nahi hai — isliye wahan bug nahi tha.**
-          - 📐 **Reading order pakka:** Vision ke lines ab position se sort hote hain (upar→neeche, phir left→right), taaki "DOB ke turant upar wali line = naam" rule har photo par sahi chale.
-          - 🪪 **Naam ka naya script-independent rule:** DOB/जन्म तिथि line ke **turant upar** wali line naam banti hai — Hindi gibberish me padi ho, ya Vision Devanagari padh hi na paye, tab bhi English naam wahi hota hai.
-          - ✅ 7 naye tests (`test/aadhaar_ios_crop_v6365_fixes.test.js`).
-
-          ### 🐞 Bug Fixes (v6.3.64 — Aadhaar scan: naam gibberish aa raha tha):
-          - 🪪 **Naam `ARERA` / `FAFERSZ YEGIA` / `SNFEAUR` jaisa aa raha tha:** OCR ke 5 passes me se galat pass chun liya jata tha. Hindi lines jab Latin gibberish me padhi jati hain to us pass me "latin words" zyada hote hain aur wahi jeet jata tha (usme DOB/gender kuch nahi hota). Ab Aadhaar me **Devanagari +12, DOB/gender/address markers +5 each**, aur latin-word score **22 par cap** — sahi pass hi jeetta hai.
-          - 🪪 **Naam ab card ke printed layout se:** Hindi naam (जैसे `अद्विक जायसवाल`) ke **turant baad** wali English line hi naam banti hai (`Adwik Jaiswal`). Pehle "sabse lambi Latin line" chuni jati thi — wahi OCR gibberish jeet jati thi.
-          - 🔳 **Secure QR ab poora decode hota hai (ground truth):** Aadhaar ke QR me naam/DOB/gender/address/state/district/PIN sab hota hai. Purane iPad (iOS 15–16.3) par `DecompressionStream` nahi hota tha isliye QR chup-chaap fail ho jata tha — ab **app ke andar apna gzip/deflate decoder** hai, isliye QR har iPad par kaam karta hai. QR ka data OCR se upar hai: jo bhi OCR galat padhe, QR theek kar deta hai.
-          - ✅ Is round ke 8 naye tests (`test/aadhaar_qr_ocr_v6364_fixes.test.js`) — gzip/zlib/raw-deflate QR, QR se poora naam/address, aur user ke asli card ka text.
-
-          ### 🐞 Bug Fixes (v6.3.63 — Aadhaar scan ka naam/address):
-          - 🪪 **Naam galat/khali aata tha (iPad):** naam ab 4 tarah se dhoondha jata hai — (1) `Name:` / `नाम / Name` label wali line (OCR typo `Narne`/`Namo` bhi), (2) label alag line ho to agle 3 lines, (3) **DOB line se pehle** wali sabse strong English naam line (Aadhaar pe naam DOB ke upar hota hai — isliye `S/O …`, address, footer kabhi naam nahi bante), (4) Hindi naam ke aas-paas wali English line. Pehle sirf rule (4) tha, isliye English-only card / label+naam ek hi line me hone par naam **blank** aa jata tha.
-          - 🧹 **Address me Hindi+English duplicate:** back side me Hindi block aur English block dono hote hain — ab GST form ke liye **English** block rakha jata hai, Hindi duplicate hataya jata hai. `/ Address:` jaisa junk prefix bhi ab address me nahi aata. (Pure Hindi address ho to wahi rakha jata hai — data loss nahi.)
-          - ⚧ **Gender sirf Hindi me:** `पुरुष` / `महिला` ab bhi detect hote hain (pehle `\b` boundary ki wajah se sirf `Male`/`Female` pakda jata tha).
-          - 🚫 Slogan/header lines (`Mera Aadhaar Meri Pehchan`, `Government of India`, `VID`…) kabhi naam nahi bante.
-          - 🧰 13 naye automated tests (`test/aadhaar_name_v6363_fixes.test.js`).
-
-          ### 🐞 Bug Fixes (v6.3.62 — pehle v6.3.61 me the):
-          - 🛑 **Portal / Registration ke JS dialogs (sabse bada fix):** GST Portal aur New-Registration webview me `alert()` / `confirm()` ab asli native dialog dikhate hain. Pehle alert bina dikhaye dismiss ho jata tha aur `confirm()` **hamesha `false`** return karta tha — isliye portal ke "Are you sure…?" wale buttons (file/EVC/submit) dabane par kuch nahi hota tha aur app atki hui lagti thi.
-          - 🔑 **OTP auto-fill popup windows me bhi:** EVC OTP box agar naye popup window me khule to auto-fill ab wahan bhi pahunchta hai (pehle ek hidden-check ki wajah se popup kabhi scan hi nahi hota tha).
-          - 🛡️ **Background OTP refresh crash-safety:** BG refresh task ka completion ab sirf **ek baar** call hota hai — double completion par iOS app ko terminate kar sakta tha.
-          - ⚡ **Page load flicker fix:** built-in local server ab adhoori TCP packet par bhi poora request padhta hai. Pehle kabhi kabhi page bina CSS ke khulta tha aur khud reload karta tha.
-          - 🧪 **"Test" OTP safe:** Test button ka demo OTP (F94EDF) ab clipboard/portal ke asli OTP box me nahi jata — sirf notification + sound test hota hai.
-          - 📄 **Doosra download ab khulta hai:** pehla PDF preview ya koi alert khula ho to bhi naya download Quick Look me aa jata hai (pehle chupchaap fail hota tha).
-          - 📎 **Share-in files:** naye navigation ke waqt pending shared file purane page me push nahi hoti — page ready hone par hi jati hai.
-          - 🔄 **Scan/download ke beech reload:** GSTR-2B blob capture ab page reload par reset nahi hota.
-          - 🧰 8 naye automated regression tests (`test/ios_android_v6362_fixes.test.js`) — koi fix dobara hata to build fail.
-
-          ### Naye Features & Fixes (v6.3.61):
-          - 🎨 **Scan buttons me Camera/Gallery dono (v6.3.61):** PAN Scan aur Aadhaar — Dono sides wale bade buttons ab tap karne par **📷 Camera / 📁 Gallery** ka chhota menu kholte hain — neeche ke 2 alag gallery/photo link buttons hata diye, sab kuch bade button ke andar.
-          - 🔤 **iOS Aadhaar OCR correction pass (v6.3.61):** har OCR candidate ka ek `usesLanguageCorrection=true` twin add kiya — dictionary reading se chhote Latin lines (naam jaise "Adwik Jaiswal", addresses) sahi padhe jaate hain; best pass hamesha signal-score jitta chuna jaata hai. (Secure QR is print-density ka decode nahi ho sakta — verified; name fields isi se behtar honge.)
-          - 🔐 **Aadhaar reliability pack (v6.3.61):** Aadhaar **Secure QR (base64+GZIP)** ka on-device offline decode (DecompressionStream) — QR decode hote hi naam/DOB/gender/address/UID/PIN structured fields seedha fill; **masked Aadhaar** (XXXX…1234) support (QR + OCR dono); iOS par QR ab **perspective-corrected card** (4-corner de-skew) + upscaled crop par bhi try hota hai (angled/blur photos); **camera auto-scan ab sirf Android APK** — iOS/web/desktop par sirf **file/gallery upload** (camera options wahan hata diye).
-          - 🐞 **Auto-scan crash fix (v6.3.61):** scan button tap par auto-capture activity crash hoti thi (app framework theme hai, AppCompat theme nahi) → app process band → launcher/fingerprint lock screen pe wapas. AutoCaptureActivity ab plain framework Activity + TextureView + manual SurfaceProvider hai (app jaisi architecture) — crash nahi, ATM-jaisa auto-capture normal.
-          - ⚡ **ATM-jaisa auto-scan (v6.3.61):** PAN/Aadhaar camera ab photo khud leta hai — card frame me aate hi (QR code ya card-jaisa text detect hote hi 2 frames) photo capture, OCR, autofill aur camera khud band; shutter tap zaroori nahi. Neeche safed shutter button hamesha manual capture ke liye hai. Android CameraX + iOS AVFoundation/Vision, full-screen custom camera.
-          - 🛠️ **Aadhaar/PAN accuracy pack (v6.3.61):** naam-line word-boundary filter (DOBHAL/TAXAK/VIDYA/DAVID jaise asli naam ab reject nahi honge), gallery me back pehle chune to bhi content-based sahi slot assign, iOS camera present-retry + fullScreen (back camera reopen reliability), 3000px orientation cap + shared CIContext, PAN/Aadhaar-aware OCR pass scoring (PAN boost + 12-digit/Devanagari/keyword signals), supported-language filter.
-          - 📷 **Aadhaar back-to-back camera (v6.3.61):** FRONT photo ke turant baad BACK ka camera natively dobara khulta hai (JS round-trip ka wait nahi) — dono photos ek flow me. Native builds ko `aadhaar_dual` kind support mila; cancel pe front-only merge.
-          - 🔤 **OCR quality revert (v6.3.61):** iOS enhance v6.3.50 par wapas (contrast 1.4, no sharpen) — naam jaise chhote Latin glyphs ka fusion (HRA/ARAR jaisi galtiyaan) wapas theek hone ki umeed. Dono files ka data JS merge me ek saath padha jaata hai.
-          - 🧹 **Aadhaar UI simplify (v6.3.61):** Alag `Aadhaar Scan` / `Front` / `Back` buttons hata diye — ab ek hi simple option hai: **📷 Aadhaar — Dono sides ek saath** (camera do automatic shots + fields auto-merge; gallery/desktop me 2 photos ek saath select). PAN Scan waisa hi.
-          - 📷📷 **Aadhaar dono sides EK SAATH scan (v6.3.61):** Naya bada button **📷 Aadhaar — Dono sides ek saath** — camera do baar khulega (front shot → back shot), dono fields **automatic merge**. Gallery/Desktop: **📁 Dono — 2 photos select karo** (ek saath 2 select). Photos kisi bhi order me chuno — app content se detect karta hai kaunsi FRONT (DOB/जन्म/पुरुष) hai kaunsi BACK (Address/पता/uidai.gov.in/Print Date). **iOS:** card rectangle auto-detect karke OCR ko card-filled crop diya jata hai — 4 OCR passes (original/enhanced/card/card-enhanced) me se sabse strong text deliver hota hai.
-          - 🛠️ **Aadhaar scan debug + DOB safety (v6.3.61):** Panel me ab **🔎 Raw OCR text** toggle hai — scan ke baad mile text ko dekh/copy kar sakte hain (support ke liye — on-device hi). DOB ab **Print Date ko kabhi DOB nahi banta** (Print/Generated/Download lines DOB fallback se exclude; marker-less Aadhaar back-scan DOB khali chhodega, galat date nahi). iOS enhanced OCR: contrast 1.65 + sharpen.
-          - 🪪 **Aadhaar back-side OCR + iOS Vision hardening (v6.3.61):** Back-side scan ab Vision ke merged lines (address + 1947/www.uidai.gov.in ek hi line me) me bhi seedha address/PIN/state/district nikaalta hai — footer junk line **काटकर prefix rakha jata hai** (poori line drop nahi), rotated 'Print Date' line drop, English 'Address:' block Hindi block se **prefer** hota hai (district English me). State ab Hindi me bhi match hota hai (Latin ko priority — GST dropdown ke liye). iOS Vision: usesLanguageCorrection **band** (naam garbage se bachne ke liye), recognitionLanguages **en-US + hi-IN** (Devanagari lines), minimumTextHeight **0.008** (chhoti card text).
-          - 🪪 **Aadhaar Front + Back dono scan (v6.3.61):** Registration panel me ab Aadhaar ke **dono sides ke alag scan buttons** hain — **📷 Front** (naam • DOB • Aadhaar no • gender) aur **📷 Back** (address • PIN • state • district). Dono ke fields automatically merge ho jate hain. Back side seedha address parse karta hai (UIDAI footer/junk filter), aur front par DOB ab **birth-date wali line se** aata hai — Issue Date line galat DOB nahi ban sakti. iOS Vision weak OCR ke liye naam line Devanagari naam ke turant baad wali English line prefer karti hai.
-          - 🛠️ **QR + OCR dono ab saath chalte hain (v6.3.61):** PAN 2.0 dense secure-QR ka data ek signed blob hota hai — pehle sirf QR padha jata tha aur uske andar ka ek stray 10-char token (jaise "OZSQO0000O") PAN ki jagah chala jata tha, naam/father/DOB khali rehte the. Ab **QR milne par bhi OCR hamesha chalta hai** (Android ML Kit • iOS Vision • Windows tesseract) aur dono results **per-field merge** hote hain: structured QR (pan/dob/name markers) strong mana jata hai, marker-less lamba blob me PAN-jaisa token OCR ke sahi data ko kabhi overwrite nahi karta — wahan weak QR-PAN sirf tab lagta hai jab OCR se PAN na mila ho. Aadhaar secure-QR XML hamesha sabse strong rehta hai.
-          - 🎯 **Card anchor parse + OCR pick (v6.3.61):** "Naam / Father's Name / Date of Birth" marker lines ke anchors se values pick hoti hain — signature-scribble junk ("ARE TRA" jaisi) aur loose name-lines ab galat fields me nahi jati (jaise is baar cardholder me ARE TRA, father me ADWIK aa gaya tha — ab sahi ADWIK JAISWAL / KRISHNA CHAND JAISWAL / DOB aayegi). PAN 2.0 dense-QR cards ke liye: OCR ab **original + enhanced dono images** pe chalta hai aur jise zyada signal (PAN/DOB/naam) mile wahi deliver hoti hai (Android ML Kit • iOS Vision • Windows tesseract).
-          - 📷 **Camera + field-show fix (v6.3.46):** 📷 PAN Scan / Aadhaar Scan ab **seedha device ka native camera** kholte hain — camera option na dikhne wala issue fix (Android me photo-picker ke saath "Take photo" bhi aata hai; panel me 📁 Gallery alag se). **"5 fields mile" likhne ke bawajood fields khali dikhte the — fix:** native se aane wala saved-data restore ab sirf khali fields bharta hai (fresh scan kabhi overwrite nahi hota), panel agar page ke DOM se hatt gaya ho to re-attach hoke render hota hai, status ab panel-scoped. OCR behtar: chhoti/blur photos **upscale + grayscale + contrast** karke padhi jati hain (Android ML Kit / iOS Vision / Windows tesseract), orientation auto-fix, QR enhanced image pe bhi retry. PAN naam ke liye **2+ words wali line ko priority** (ek-shabd junk "ERAS" jaise reject).
-          - 🔧 **Scan refresh fix (v6.3.45):** Ab naya scan purane saved values ko poori tarah replace karta hai (purana naam bar-bar nahi dikhega). Status line ab batata hai **kaunse fields  mile** (naam/PAN/DOB etc.) — khali-scan par "details nahi mile" likhta hai, galat success nahi. PAN naam lines **mixed case** me bhi detect hoti hain. Scan hone par panel khud khul jata hai. Angular fields (mat-select/contenteditable) ke liye bhi fill support behtar.
-          - 🔧 **Scan fix (v6.3.44):** Document upload/scan karne par ab image page me load hi nahi hoti — file bytes seedha device ke native scanner (QR + OCR) ko jate hain. Pehle portal ke security rules (CSP) ki wajah se image block ho jati thi, isliye values nahi aati thi — **ab ye theek hai**. QR: Android (ML Kit) • iOS (Vision) • Windows (jsQR + tesseract.js) — sab on-device. Clear, seedhi, poori card-photo lein.
-          - 🆕 **New GST Registration — PAN/Aadhaar Scanner:** Registration window me upar-right **🪪 PAN/Aadhaar Scan** panel. **PAN card scan/upload** karne par — **Naam, Pita ka naam (first/middle/last alag), PAN number, DOB** auto-detect; **Aadhaar scan/upload** karne par — **Gender, Address, Aadhaar number, DOB, PIN** auto-detect. GST form me jis field me cursor rakhein, us row ke **⤵** button se value seedha bhar jayegi. **Sab processing on-device** — image kabhi kisi server pe upload nahi hoti, sirf extracted text device pe save hota hai (🗑️ **Clear Data** se har time mitaya ja sakta hai). QR (secure QR) se bhi seedha data mil jata hai. Verify karke hi bharayein — kisi bhi field ko haath se edit bhi kar sakte hain.
-          - 🆕 **NEW GST REG AUTO-FILL (NEW):** In-app registration window khulte hi — **"I am a" = Taxpayer**, **State/UT = Uttar Pradesh**, **Email = pre-filled**. Clear karke apni values bhi bhar sakte hain (script overwrite nahi karti). In-app browser WKWebView (swipe-back works); koi login nahi chahiye.
-          - 🆕 **Carry over:** v6.3.41 New GST Reg tab, v6.3.40 portal back/forward buttons (⌘ + ← / ⌘ + →), v6.3.39 Quick Look download view-mode, v6.3.38 WAF fix, v6.3.37 E-Com/TCS month-wise fix — sab isme included hain.
-
-          Included from v6.3.34/6.3.35:
-          - 🕓 **History Quick-Jump Chips** + 🧹 **"Clear Old Month in Sheet" removal**
-          - 📷 **Camera/Photo permission keys** + 📶 **NSLocalNetworkUsageDescription** (LAN PC Bridge)
-          - 🔒 **LocalAssetServer port persistence** (localStorage origin stability)
-          - 🔒 **Face-ID Re-lock Fix** + 🗂️ **Portal History Sync** + 🚫 **`W ROV` Filter**
+          **GST Registration** now installs separately. Use its Share target for new registration documents.
+          CloudGST retains client documents, Etsy, fees, filing and portal tools. Updating does not migrate or erase previous registration records.
+          Install over your existing CloudGST installation, do not uninstall. See [setup](https://github.com/adwikjais-code/cloudgst/blob/main/docs/REGISTRATION_BASKETS.md).
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.4.10 (GSTR-1 JSON month tabs)" \
+            --title "CloudGST iPad / iPhone v6.5.0 (Separate GST Registration app)" \
             --notes-file notes_ios.md
 
       - name: Save latest IPA to repo (raw download link)
-        if: env.RELEASE_TAG != 'ios-v6.4.10'
+        if: env.RELEASE_TAG != 'ios-v6.5.0'
         continue-on-error: true
         run: |
           cp CloudGST.ipa ios/prebuilt/CloudGST_Latest.ipa

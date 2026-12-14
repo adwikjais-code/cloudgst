@@ -577,6 +577,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             topMostPresenter().present(host, animated: true)
 
         case "openReg":
+            guard Bundle.main.object(forInfoDictionaryKey: "RegistrationApp") as? Bool == true else { return }
             // In-app browser (WKWebView): reg.gst.gov.in andar hi khulta hai,
             // "I am a" -> Taxpayer, State -> Uttar Pradesh, Email pre-filled (user badal sakta hai)
             let reg = RegBrowserViewController()
@@ -584,6 +585,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             topMostPresenter().present(reg, animated: true)
 
         case "openRegWithFiles":
+            guard Bundle.main.object(forInfoDictionaryKey: "RegistrationApp") as? Bool == true else { return }
             // Share inbox (WhatsApp photos) -> New Registration panel: photos "upload hone wale" box me
             var importFiles: [[String: String]] = []
             if let s = body["files"] as? String, let data = s.data(using: .utf8),
@@ -601,6 +603,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             topMostPresenter().present(regWithFiles, animated: true)
 
         case "openRegWithData":
+            guard Bundle.main.object(forInfoDictionaryKey: "RegistrationApp") as? Bool == true else { return }
             // Workbench (pageNewRegMain) -> Part A/B autofill: data portal page me inject
             let dataStr = body["data"] as? String ?? "{}"
             if let active = activeRegBrowser, active.view.window != nil {

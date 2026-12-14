@@ -1,0 +1,108 @@
+name: GST Registration standalone
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'registration/**'
+      - 'web/js/reg-*.js'
+      - 'scripts/*registration.js'
+      - '.github/workflows/registration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: android, runner: ubuntu-latest}
+          - {platform: ios, runner: macos-15-intel}
+          - {platform: desktop, runner: windows-latest}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build isolated registration project
+        shell: bash
+        run: |
+          npm ci --ignore-scripts
+          npm run build:web
+          npm test
+          node scripts/stage-registration.js ${{ matrix.platform }}
+          mkdir release
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v3
+        if: matrix.platform == 'android'
+        with:
+          gradle-version: '8.7'
+      - name: Android signed APK
+        if: matrix.platform == 'android'
+        run: |
+          gradle -p build/registration-android assembleRelease --no-daemon
+          cp build/registration-android/app/build/outputs/apk/release/app-release.apk release/GST-Registration.apk
+          unzip -Z1 release/GST-Registration.apk > apk.txt
+          grep '^assets/app/js/reg-scan.js$' apk.txt
+          ! grep 'tracker-and-sync.js' apk.txt
+      - name: Windows installer and portable
+        if: matrix.platform == 'desktop'
+        working-directory: build/registration-desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm install
+          npm run dist:win
+          Copy-Item dist/GST-Registration-Setup.exe ../../release/
+          Copy-Item dist/GST-Registration-Portable.exe ../../release/
+      - name: iPhone and iPad with separate Share extension and direct IPA
+        if: matrix.platform == 'ios'
+        working-directory: build/registration-ios
+        run: |
+          cat Shared/RegistrationShareGroup.swift Tests/ShareGroupCheck.swift | swift -
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+          xcodebuild -quiet -project CloudGST.xcodeproj -scheme CloudGST -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir Payload
+          APP=Payload/CloudGST.app
+          EXT="$APP/PlugIns/CloudGSTShare.appex"
+          cp -R build/Build/Products/Release-iphoneos/CloudGST.app "$APP"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = com.cloudgst.registration
+          test "$(/usr/libexec/PlistBuddy -c 'Print :RegistrationApp' "$APP/Info.plist")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$EXT/Info.plist")" = com.cloudgst.registration.share
+          test -f "$APP/app/js/reg-scan.js"
+          test ! -f "$APP/app/js/tracker-and-sync.js"
+          zip -qr9 ../../release/GST-Registration-Direct.ipa Payload -x 'Payload/CloudGST.app/PlugIns/*'
+          codesign --force --sign - --timestamp=none --entitlements ShareGroup.entitlements "$EXT"
+          codesign --force --sign - --timestamp=none --entitlements ShareGroup.entitlements "$APP"
+          zip -qr9 ../../release/GST-Registration.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: registration-${{ matrix.platform }}
+          path: release/*
+          if-no-files-found: error
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: registration-*
+          path: release
+          merge-multiple: true
+      - name: Publish one standalone version for all devices
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./registration/product.json').version")
+          gh release create "registration-v$version" release/* --target "$GITHUB_SHA" --latest=false \
+            --title "GST Registration v$version" \
+            --notes 'Separate installation with a new local PIN and empty Document Basket. For WhatsApp sharing on iPad keep the Share extension. Direct IPA supports manual file selection. For encrypted Cloud Save/Open configure the same Apps Script URL and SYNC_SECRET as in CloudGST. No automatic migration.'
