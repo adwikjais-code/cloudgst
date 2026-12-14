@@ -2843,7 +2843,7 @@
           const steps = {
             dashboard:"Dashboard", returns:"Returns Dashboard", period:"महीना चुन रहे हैं",
             search:"Search", card:"Download खोल रहे हैं", offline:"JSON पेज",
-            json:"JSON का इंतज़ार", file:"फ़ाइल खोल रहे हैं", download:"डाउनलोड जारी है",
+            json:"JSON का इंतज़ार", retry_json:"JSON दोबारा माँग रहे हैं", file:"फ़ाइल खोल रहे हैं", download:"डाउनलोड जारी है",
             retry_returns:"दोबारा Returns Dashboard खोल रहे हैं"
           };
           // Use only this request's known stage labels, never page text, URLs or another slot's state.
