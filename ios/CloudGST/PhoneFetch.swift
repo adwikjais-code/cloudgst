@@ -26,7 +26,6 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var finished: Bool = false
     private var retriedDirect: Bool = false
     private var netRetried: Bool = false
-    private var recoveryWork: DispatchWorkItem?
     private var progressRank = 0
     private var lastStep = ""
     private var fetching2b: Bool { !uploadMode && !fyLabel.hasPrefix("TCS|") }
@@ -357,9 +356,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private func checkInlineBlobIfReady() {
         guard !finished, !uploadMode, !readingBlob, let wv = webView else { return }
         let seq = runSeq
-        wv.evaluateJavaScript("(window.__cgBlobB64 && window.__cgBlobB64.length) || 0") { [weak self] val, _ in
+        wv.evaluateJavaScript("(function(){try{var s=window.__cgBlobB64||'';if(s.length<60)return false;var h=atob(s.slice(0,60)).replace(/^\\xEF\\xBB\\xBF/,'').trim();return h.startsWith('PK')||h.startsWith('{')||h.startsWith('[');}catch(e){return false;}})()") { [weak self] val, _ in
             guard let self = self, !self.finished, self.runSeq == seq, !self.readingBlob else { return }
-            if let len = val as? Int, len > 60 {
+            if (val as? Bool) == true {
                 self.startBlobCapture()
             }
         }
@@ -378,8 +377,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    // Reset the stall timer only on forward progress. Repeated SEARCH / tile
-    // clicks must not keep a broken page alive. Never replay an upload or TCS.
+    // Report progress without redirecting an in-flight GST page.
     private func record2bStep(_ step: String) {
         let steps = ["dashboard", "returns", "period", "search", "card", "offline", "json", "file", "download"]
         guard fetching2b, !finished, let id = reqId,
@@ -387,23 +385,6 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         progressRank = index + 1
         lastStep = step
         reportStep?(id, step)
-        recoveryWork?.cancel()
-        guard !retriedDirect, step != "download" else { return }
-        let seq = runSeq, rank = progressRank
-        let task = DispatchWorkItem { [weak self] in
-            guard let self = self, !self.finished, self.runSeq == seq, self.fetching2b,
-                  self.progressRank == rank, !self.retriedDirect, !self.readingBlob,
-                  self.downloadDestURL == nil, let wv = self.webView else { return }
-            // Keep the original slot, cookies, target period and hard deadline.
-            self.retriedDirect = true
-            self.progressRank = 0
-            self.reportStep?(id, "retry_returns")
-            self.tickWork?.cancel()
-            self.clicked = false
-            wv.load(URLRequest(url: Self.returnsDashboard, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
-        }
-        recoveryWork = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 36, execute: task)
     }
 
     private func fail2bTimeout() {
@@ -437,7 +418,6 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private func cancelTimers() {
         tickWork?.cancel(); tickWork = nil
         timeoutWork?.cancel(); timeoutWork = nil
-        recoveryWork?.cancel(); recoveryWork = nil
     }
 
     private func runTick() {
@@ -512,8 +492,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             } else if self.clicked && !self.uploadMode {
                 self.checkInlineBlobIfReady()
             }
-            if tok == "NONE" && self.ticks == 6 && self.uploadMode && !self.retriedDirect {
+            if tok == "NONE" && self.ticks == 6 && !self.retriedDirect && !self.fyLabel.hasPrefix("TCS|") {
                 self.retriedDirect = true
+                if self.fetching2b, let id = self.reqId { self.reportStep?(id, "retry_returns") }
                 wv.load(URLRequest(url: Self.authDashboard))
             }
             if self.ticks >= 60 {
@@ -652,18 +633,17 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         var bs=Q('button,a'),al=Q('a,button,span,li');
         var P=(ss,checkOnly)=>{if(!ss.length)return '';var ch=0,qn=('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9|0)+1,
         qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>2?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):0;
-        ss.forEach(sl=>{var ops=sl.options,at=F(sl).toUpperCase(),iF=/20\\d{2}/.test(at),iQ=/QUARTER|PR - JUN/.test(at)||Array.from(ops).some(opt=>/APR.*JUN|JUL.*SEP|OCT.*DEC|JAN.*MAR/i.test(opt.text));
+        ss.forEach(sl=>{var ops=sl.options,at=F(sl).toUpperCase(),iF=/20\\d{2}/.test(at),iQ=Array.from(ops).some(opt=>/QUARTER|APR.*JUN|JUL.*SEP|OCT.*DEC|JAN.*MAR/i.test(opt.text));
         for(var o=0;o<ops.length;o++){var ot=ops[o].text.toUpperCase().trim();if(/^$|SELECT/.test(ot))continue;
         if((iF&&ot.includes(FY))||(iQ&&qn&&(ot.includes('QUARTER '+qn)||qR[qn].test(ot)))||(!iF&&!iQ&&(ot.includes(MONF)||(mR&&mR.test(ot))))){
         if(sl.selectedIndex-o)sl.selectedIndex=o,sl.dispatchEvent(new Event('change',{bubbles:1})),ch=1;break;}}});
         return ch?O('SETTING'):checkOnly?'':(sv=fv(bs,/^SEARCH$/i))?(sv.click(),O('SEARCHED')):O('DASH');};
         if(FY.startsWith('TCS|')){FY=FY.slice(4);
         var si=B.search(/TCS Credit Received - Summary/i),sb2=si<0?'':B.slice(si,si+1500),
-        sc=si<0?'':B.slice(Math.max(0,si-500),si+1500),
         hG=/\\d{2}[A-Z]{5}\\d{4}[A-Z]\\w{3}/i.test(sb2);
         if(si>=0){
         if(!hG&&(W.__w=(W.__w||0)+1)<5&&!/no record/i.test(sb2))return O('DASH');
-        return sendJ({__cgTcs:1,b:sb2,context:sc,tables:Q('table').filter(V).map(t=>({
+        return sendJ({__cgTcs:1,b:sb2,context:B.slice(Math.max(0,si-500),si+1500),tables:Q('table').filter(V).map(t=>({
         head:Q('thead tr',t).filter(V).map(r=>[...r.cells].map(c=>({t:F(c),cs:c.colSpan||1,rs:c.rowSpan||1}))),
         body:Q('tbody tr',t).filter(V).map(r=>[...r.cells].map(F))}))});}
         var cr;if(sv=Q('div,span,p,h2,h3,h4,h5,a,button,li').find(e=>{if(V(e)&&/^TCS credit received$/i.test(F(e)))
@@ -674,44 +654,42 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return (sv=Q('a').find(a=>/TDS and TCS|tdstcs/i.test(F(a)+a.href))||fv(al,/^(RETURNS|SERVICES)$/i))?cl(sv):O('NONE');}
         var norm2b=s=>s.replace(/GSTR[\\s‐‑–-]*(\\d)/gi,'GSTR-$1'),body2b=norm2b(B);
         var offline2b=/^https:\\/\\/gstr2b\\.gst\\.gov\\.in\\//i.test(href)||/offline download for GSTR-2B/i.test(body2b);
-        var usable=e=>V(e)&&!e.disabled&&!(e.getAttribute&&e.getAttribute('aria-disabled')==='true')&&!/\\bdisabled\\b/i.test(e.className||'');
-        var sels=Q('select'),dashboard=!offline2b&&href.includes('/returns')&&sels.length&&fv(bs,/^SEARCH$/i);
-        if(dashboard){
-          if(sv=P(sels,true)){W.__cgPeriodChanged=1;return sv;}
-          if(W.__cgPeriodChanged){if(!usable(dashboard))return O('DASH');W.__cgPeriodChanged=0;W.__cgSearchWait=3;return P(sels);}
-        }
-        if(W.__cgBlobB64&&W.__cgBlobB64.length>60&&(offline2b||W.__cG))return O('CLICKED');
-        var gen=bs.find(e=>V(e)&&/GENERATE JSON FILE TO DOWNLOAD|^GENERATE JSON(?: FILE)?(?: TO DOWNLOAD)?$/i.test(F(e)));
-        if(gen&&!W.__cG&&usable(gen)){W.__cG=1;gen.click();return O('CLICKED');}
-        if(offline2b||W.__cG){
+        var dashboard=href.includes('/returns')&&fv(bs,/^SEARCH$/i),sels=Q('select');
+        var usable=e=>V(e)&&!e.disabled&&!(e.getAttribute&&e.getAttribute('aria-disabled')==='true');
+        if(W.__cG||offline2b){
           var file=bs.find(e=>usable(e)&&/^(?:FILE\\s*1|CLICK HERE TO DOWNLOAD(?: JSON(?: FILE)?)?|DOWNLOAD JSON(?: FILE)?)$/i.test(F(e)));
           if(file&&!W.__cgFile1){W.__cgFile1=1;file.click();return O('CLICKED');}
           if(W.__cgFile1)return O('DASH');
         }
-        for(var b of bs){if(!usable(b))continue;var t=F(b);
-        if(/DOWNLOAD/i.test(t)&&!/EXCEL|PDF|GENERATE/i.test(t))for(var p=b.parentNode,h=0;p&&h<7;p=p.parentNode,h++){
-          var pt=norm2b(F(p));if(/GSTR-(?!2B\\b)\\d/i.test(pt))break;
-          if(/GSTR-2B\\b/i.test(pt)){
-            if(offline2b)W.__cgFile1=1;
-            else {
-              if(W.__cgCard&&Date.now()-W.__cgCard<12000)return O('DASH');
-              W.__cgCard=Date.now();
-            }
-            return b.click(),O('CLICKED');
+        if(W.__cgCard&&!offline2b&&Date.now()-W.__cgCard<12000&&!fv(bs,/GENERATE JSON/i))return O('DASH');
+        var gen=false;
+        for(var b of bs){if(!V(b))continue;var t=F(b);
+          if(/GENERATE JSON FILE TO DOWNLOAD|^GENERATE JSON(?: FILE)?(?: TO DOWNLOAD)?$/i.test(t)){
+            gen=true;
+            if(!W.__cG&&usable(b)){W.__cG=1;b.click();return O('CLICKED');}
+            continue;
           }
-        }}
+          if(!usable(b)||!/DOWNLOAD/i.test(t)||/EXCEL|PDF|GENERATE/i.test(t))continue;
+          for(var p=b.parentNode,h=0;p&&h<5;p=p.parentNode,h++){
+            var pt=norm2b(F(p)),first=pt.match(/GSTR-\\d+[A-Z]*/i);
+            if(!first)continue;
+            if(!/^GSTR-2B$/i.test(first[0])||/GSTR-(?:2A|3B)\\b/i.test(pt))break;
+            if(dashboard&&sels.length){
+              if(sv=P(sels,true)){W.__cgPeriodChanged=1;return sv;}
+              if(W.__cgPeriodChanged){W.__cgPeriodChanged=0;return P(sels);}
+            }
+            if(offline2b)W.__cgFile1=1;
+            else W.__cgCard=Date.now();
+            b.click();return O('CLICKED');
+          }
+        }
         if(offline2b||W.__cG){
           var unavailable=/no records? (?:for|to generate) GSTR-2B\\b|GSTR-2B (?:could not be|has not been) generated\\b|GSTR-2B (?:for (?:the )?current return period )?is not generated by (?:the )?system/i;
           var banner=Q('.alert-danger,.alert-error,[role=alert],.error-message').some(e=>V(e)&&unavailable.test(norm2b(F(e))));
           var direct=/^Error\\s*[!:.-]?\\s*(?:Either there (?:is|are) |There (?:is|are) )?(?:GSTR-2B|no records? (?:for|to generate) GSTR-2B)/i.test(body2b)&&unavailable.test(body2b.slice(0,240));
           W.__cgNo2b=(banner||direct)?(W.__cgNo2b||0)+1:0;
-          return O(W.__cgNo2b>=3?'NOTGEN':'DASH');
-        }
-        if(dashboard){
-          if(W.__cgCard&&Date.now()-W.__cgCard<12000)return O('DASH');
-          if(!usable(dashboard))return O('DASH');
-          if(W.__cgSearchWait>0){W.__cgSearchWait--;return O('DASH');}
-          W.__cgSearchWait=3;
+          if(W.__cgNo2b>=3)return O('NOTGEN');
+          if(gen||W.__cG||W.__cgNo2b||/offline download for GSTR-2B/i.test(body2b))return O('DASH');
         }
         if(href.includes('/returns')&&(sv=P(Q('select'))))return sv;
         if(sv=D.querySelector('a[href*="/returns/auth/dash"]'))return cl(sv);
