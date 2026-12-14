@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.4.9
+  RELEASE_TAG: ios-v6.4.10
 
 jobs:
   build:
@@ -133,9 +133,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.4.9 — iOS GSTR-2B download fix)
+          ## CloudGST iPad / iPhone IPA (v6.4.10 — GSTR-1 JSON month tabs)
 
-          **GSTR-2B:** iPad and iPhone now check delayed JSON links and direct binary responses, with one guarded retry. Android and Windows fetch paths unchanged.
+          **GSTR-1 JSON:** Selecting a Master Sheet month now updates the filing period and reloads that month’s invoices.
 
           **New GST Reg → Document Basket:** Save WhatsApp shares one by one on this device, preview photos/PDFs and send selected files to registration. Use New before switching clients. Save / Open / Save As use encrypted Google Drive storage. Update the existing Apps Script deployment, configure SYNC_SECRET on all devices and keep your separate Basket password safe.
 
@@ -246,11 +246,11 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.4.9 (iOS GSTR-2B download fix)" \
+            --title "CloudGST iPad / iPhone v6.4.10 (GSTR-1 JSON month tabs)" \
             --notes-file notes_ios.md
 
       - name: Save latest IPA to repo (raw download link)
-        if: env.RELEASE_TAG != 'ios-v6.4.9'
+        if: env.RELEASE_TAG != 'ios-v6.4.10'
         continue-on-error: true
         run: |
           cp CloudGST.ipa ios/prebuilt/CloudGST_Latest.ipa
