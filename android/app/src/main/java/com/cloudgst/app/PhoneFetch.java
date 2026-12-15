@@ -751,7 +751,6 @@ public class PhoneFetch {
             }
             JSONObject g = new JSONObject();
             g.put("jsonBase64", Base64.encodeToString(json.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
-            g.put("fileName", "GSTR2B_" + gstin + "_" + rtnprd + ".json");
             g.put("bytes", json.getBytes(StandardCharsets.UTF_8).length);
             JSONObject p = baseOk();
             p.put("gstr2b", g);
