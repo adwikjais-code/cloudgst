@@ -473,7 +473,7 @@
     function openFilesMenu(sr, anchorBtn) {
       if (filesMenuEl && filesMenuSr === sr) { closeFilesMenu(); return; }
       closeFilesMenu();
-      const c = clients.find(item => item.sr === sr);
+      const c = findClientBySr(sr);
       if (!c) return;
       const isEtsy = c.clientType === "Etsy Client";
 
@@ -604,7 +604,7 @@
 
     function openContactMenu(sr, anchorBtn) {
       closeFilesMenu();
-      const c = clients.find(item => item.sr === sr); if (!c) return;
+      const c = findClientBySr(sr); if (!c) return;
       const raw = String(c.mobile || "").replace(/\D/g, "");
       const menu = document.createElement("div");
       menu.className = "fixed z-[60] w-64 max-w-[calc(100vw-16px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-1.5 text-left";
@@ -628,7 +628,7 @@
       const key = "wa:" + sr;
       if (filesMenuEl && filesMenuSr === key) { closeFilesMenu(); return; }
       closeFilesMenu();
-      const c = clients.find(item => item.sr === sr);
+      const c = findClientBySr(sr);
       if (!c) return;
       const isEtsy = c.clientType === "Etsy Client";
       const isFreeAcc = isApneFreeClient(c);

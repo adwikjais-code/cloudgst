@@ -27,6 +27,15 @@
     function setLastRovSyncAt(ts) { try { localStorage.setItem(LAST_ROV_SYNC_AT_KEY, String(ts || Date.now())); } catch (e) {} }
 
     let clients = [];
+
+    // DOM data attributes are strings, while older local/cloud records can store `sr`
+    // as either a number or a string. Resolve the client consistently for every row action.
+    function findClientBySr(sr) {
+      const key = String(sr == null ? "" : sr).trim();
+      if (!key) return null;
+      return clients.find(client => String(client.sr == null ? "" : client.sr).trim() === key) || null;
+    }
+
     let noticeLog = [];
     try {
       const savedNl = localStorage.getItem(NOTICE_LOG_STORAGE_KEY);
@@ -1094,7 +1103,7 @@
     });
 
     function openClientDrive(sr) {
-      const c = clients.find(item => item.sr === sr);
+      const c = findClientBySr(sr);
       if (!c) return;
       const cleanUpper = (c.client || "").trim().toUpperCase().replace(/\*/g, "").trim();
       const cleanName = (c.client || "").trim().replace(/\*/g, "").trim();
@@ -1202,7 +1211,7 @@
     }
 
     async function triggerGstLogin(sr) {
-      const c = clients.find(item => item.sr === sr);
+      const c = findClientBySr(sr);
       if (!c) return;
       const username = (c.id || "").trim();
 
@@ -1264,7 +1273,7 @@
       // isliye kabhi upar/door nahi jaata. Dobara button dabane ya bahar tap karne par band.
       const old = document.getElementById("filingStatusOption");
       if (old) { const same = old.dataset.sr === String(sr); old.remove(); if (same) return; }
-      const client = clients.find(c => c.sr === sr);
+      const client = findClientBySr(sr);
       if (!client || !anchor) return;
       const chip = document.createElement("span");
       chip.id = "filingStatusOption";
@@ -1291,7 +1300,7 @@
     }
 
     async function toggleFilingStatus(sr) {
-      const target = clients.find(c => c.sr === sr);
+      const target = findClientBySr(sr);
       if (!target) return;
       updateReferenceSuggestions();
       target.filed = !target.filed;
@@ -2170,8 +2179,9 @@
 
       document.querySelectorAll(".client-files-btn").forEach(btn => {
         btn.addEventListener("click", ev => {
+          ev.preventDefault();
           ev.stopPropagation();
-          openFilesMenu(parseInt(btn.getAttribute("data-files-sr"), 10), btn);
+          openFilesMenu(btn.getAttribute("data-files-sr"), btn);
         });
       });
 
@@ -2189,8 +2199,9 @@
 
       document.querySelectorAll(".client-wa-btn").forEach(btn => {
         btn.addEventListener("click", ev => {
+          ev.preventDefault();
           ev.stopPropagation();
-          openWaMenu(parseInt(btn.getAttribute("data-wa-sr"), 10), btn);
+          openWaMenu(btn.getAttribute("data-wa-sr"), btn);
         });
       });
 
@@ -2256,7 +2267,7 @@
     }
 
     function openEditModal(sr) {
-      const target = clients.find(c => c.sr === sr);
+      const target = findClientBySr(sr);
       if (!target) return;
       document.getElementById("modalTitle").textContent = `Edit Client: ${target.client}`;
       document.getElementById("modalSubtitle").textContent = `${target.firm} (${target.category} #${target.sheetSr})`;
