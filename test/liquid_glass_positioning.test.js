@@ -9,17 +9,26 @@ const stylesheets = [
   'android/app/src/main/assets/app/css/liquid-glass.css',
 ];
 
-test('Client action popovers stay fixed when Liquid Glass styles are applied', () => {
+test('Client action menus retain the exact fixed-position placement model from CloudGST_30.ipa', () => {
   const actionCode = fs.readFileSync(path.join(root, 'web/js/etsy-parser.js'), 'utf8');
-  for (const name of ['openFilesMenu', 'openContactMenu', 'openWaMenu']) {
+  const legacyTriggers = {
+    openFilesMenu: /let left = Math\.min\(Math\.max\(8, rect\.right - mw\), window\.innerWidth - mw - 8\);\s*let top = rect\.bottom \+ 6;\s*if \(top \+ mh > window\.innerHeight - 8\) top = Math\.max\(8, rect\.top - mh - 6\);/,
+    openContactMenu: /menu\.style\.left=Math\.min\(Math\.max\(8,rect\.left\),window\.innerWidth-mw-8\)\+"px";\s*menu\.style\.top=\(rect\.bottom\+mh\+8<window\.innerHeight\?rect\.bottom\+5:Math\.max\(8,rect\.top-mh-5\)\)\+"px";/,
+    openWaMenu: /let left = Math\.min\(Math\.max\(8, rect\.right - mw\), window\.innerWidth - mw - 8\);\s*let top = rect\.bottom \+ 6;\s*if \(top \+ mh > window\.innerHeight - 8\) top = Math\.max\(8, rect\.top - mh - 6\);/,
+  };
+
+  for (const [name, placement] of Object.entries(legacyTriggers)) {
     const start = actionCode.indexOf(`function ${name}(`);
     assert.notEqual(start, -1, `Missing ${name}`);
-    const menuClass = actionCode.slice(start, start + 1800).match(/menu\.className\s*=\s*["']([^"']+)["']/);
-    assert.ok(menuClass, `${name}: expected a styled menu`);
-    assert.match(menuClass[1], /(?:^|\s)fixed(?:\s|$)/, `${name}: menu must use fixed positioning`);
-    assert.match(menuClass[1], /(?:^|\s)rounded-xl(?:\s|$)/, `${name}: test must cover the rounded class that caused the regression`);
+    const body = actionCode.slice(start, start + 2600);
+    assert.match(body, /menu\.className\s*=\s*["']fixed\b/, `${name}: match the known-working iOS menu positioning`);
+    assert.match(body, /anchorBtn\.getBoundingClientRect\(\)/, `${name}: position from the tapped control`);
+    assert.match(body, placement, `${name}: keep the CloudGST_30.ipa viewport placement behavior`);
+    assert.doesNotMatch(body, /cgPlacePopover|popover-position\.js/);
   }
+});
 
+test('Liquid Glass rounded utilities never override fixed menu positioning', () => {
   for (const relativePath of stylesheets) {
     const css = fs.readFileSync(path.join(root, relativePath), 'utf8');
     const roundedUtility = css.match(/\.rounded-2xl\s*,\s*\.rounded-xl\s*,\s*\.rounded-lg\s*\{([^}]*)\}/);
@@ -27,7 +36,7 @@ test('Client action popovers stay fixed when Liquid Glass styles are applied', (
     assert.doesNotMatch(
       roundedUtility[1],
       /(?:^|;)\s*position\s*:/i,
-      `${relativePath}: generic rounded classes must not override .fixed/.absolute/.sticky positioning`,
+      `${relativePath}: generic rounded classes must not override fixed positioning`,
     );
   }
 });
