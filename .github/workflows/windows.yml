@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.5.2
+  RELEASE_TAG: windows-v6.5.3
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,10 +105,10 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.5.2 — Separate GST Registration app)
+          ## CloudGST Windows PC App (v6.5.3 — Separate GST Registration app)
 
           **GST Registration** now installs separately. Use its Share target for new registration documents.
-          CloudGST retains client documents, Etsy, fees, filing and portal tools. This release fixes Client page Files, WhatsApp, and Call/WhatsApp quick actions. Updating does not migrate or erase previous registration records.
+          CloudGST retains client documents, Etsy, fees, filing and portal tools. v6.5.3 fixes the Client page Files, WhatsApp, and Call/WhatsApp menus so they stay visible and tappable across platforms. Updating does not migrate or erase previous registration records.
           Install over your existing CloudGST installation, do not uninstall. See [setup](https://github.com/adwikjais-code/cloudgst/blob/main/docs/REGISTRATION_BASKETS.md).
           EOF
           {
@@ -123,5 +123,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.5.2" \
+            --title "CloudGST Windows PC v6.5.3" \
             --notes-file notes_win.md
