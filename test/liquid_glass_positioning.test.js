@@ -2,7 +2,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const placePopover = require('../web/js/popover-position');
 
 const root = path.resolve(__dirname, '..');
 const stylesheets = [
@@ -10,66 +9,26 @@ const stylesheets = [
   'android/app/src/main/assets/app/css/liquid-glass.css',
 ];
 
-function mockPopover(width, height) {
-  return {
-    offsetWidth: width,
-    offsetHeight: height,
-    style: {},
-    getBoundingClientRect() { return { width, height }; },
-  };
-}
-
-test('Client action menus are anchored through the visual-viewport-aware popover helper', () => {
+test('Client action menus retain the exact fixed-position placement model from CloudGST_30.ipa', () => {
   const actionCode = fs.readFileSync(path.join(root, 'web/js/etsy-parser.js'), 'utf8');
-  for (const name of ['openFilesMenu', 'openContactMenu', 'openWaMenu']) {
+  const legacyTriggers = {
+    openFilesMenu: /let left = Math\.min\(Math\.max\(8, rect\.right - mw\), window\.innerWidth - mw - 8\);\s*let top = rect\.bottom \+ 6;\s*if \(top \+ mh > window\.innerHeight - 8\) top = Math\.max\(8, rect\.top - mh - 6\);/,
+    openContactMenu: /menu\.style\.left=Math\.min\(Math\.max\(8,rect\.left\),window\.innerWidth-mw-8\)\+"px";\s*menu\.style\.top=\(rect\.bottom\+mh\+8<window\.innerHeight\?rect\.bottom\+5:Math\.max\(8,rect\.top-mh-5\)\)\+"px";/,
+    openWaMenu: /let left = Math\.min\(Math\.max\(8, rect\.right - mw\), window\.innerWidth - mw - 8\);\s*let top = rect\.bottom \+ 6;\s*if \(top \+ mh > window\.innerHeight - 8\) top = Math\.max\(8, rect\.top - mh - 6\);/,
+  };
+
+  for (const [name, placement] of Object.entries(legacyTriggers)) {
     const start = actionCode.indexOf(`function ${name}(`);
     assert.notEqual(start, -1, `Missing ${name}`);
-    const body = actionCode.slice(start, start + 2400);
-    assert.match(body, /menu\.className\s*=\s*["']absolute\b/, `${name}: use document-coordinate positioning`);
-    assert.match(body, /cgPlacePopover\(menu,\s*anchorBtn/, `${name}: place relative to the tapped button`);
+    const body = actionCode.slice(start, start + 2600);
+    assert.match(body, /menu\.className\s*=\s*["']fixed\b/, `${name}: match the known-working iOS menu positioning`);
+    assert.match(body, /anchorBtn\.getBoundingClientRect\(\)/, `${name}: position from the tapped control`);
+    assert.match(body, placement, `${name}: keep the CloudGST_30.ipa viewport placement behavior`);
+    assert.doesNotMatch(body, /cgPlacePopover|popover-position\.js/);
   }
 });
 
-test('popover uses visible visual viewport rather than stale iOS innerHeight', () => {
-  const popover = mockPopover(200, 180);
-  const anchor = { getBoundingClientRect: () => ({ left: 300, right: 380, top: 200, bottom: 240 }) };
-  const win = {
-    innerWidth: 390,
-    innerHeight: 420, // Can be stale in WKWebView/Safari after viewport resizing.
-    scrollX: 0,
-    scrollY: 0,
-    document: { documentElement: { clientWidth: 390, clientHeight: 420 } },
-    visualViewport: { offsetLeft: 0, offsetTop: 0, width: 390, height: 800 },
-  };
-
-  const placed = placePopover(popover, anchor, { align: 'right', gap: 6 }, win);
-  assert.equal(placed.side, 'below');
-  assert.equal(placed.top, 246);
-  assert.equal(popover.style.position, 'absolute');
-  assert.equal(popover.style.left, '180px');
-  assert.equal(popover.style.top, '246px');
-});
-
-test('popover clamps to the visible viewport and flips only when the anchor is near its edge', () => {
-  const popover = mockPopover(200, 180);
-  const anchor = { getBoundingClientRect: () => ({ left: 240, right: 300, top: 380, bottom: 420 }) };
-  const win = {
-    innerWidth: 390,
-    innerHeight: 500,
-    scrollX: 100,
-    scrollY: 300,
-    document: { documentElement: { clientWidth: 390, clientHeight: 500 } },
-    visualViewport: { offsetLeft: 10, offsetTop: 100, width: 300, height: 500 },
-  };
-
-  const placed = placePopover(popover, anchor, { align: 'right', gap: 6 }, win);
-  assert.equal(placed.side, 'above');
-  assert.equal(placed.top, 494);
-  assert.ok(placed.left >= 118); // scrollX + visualViewport.offsetLeft + margin
-  assert.ok(placed.left + 200 <= 410 - 8);
-});
-
-test('Liquid Glass rounded utilities never override menu positioning', () => {
+test('Liquid Glass rounded utilities never override fixed menu positioning', () => {
   for (const relativePath of stylesheets) {
     const css = fs.readFileSync(path.join(root, relativePath), 'utf8');
     const roundedUtility = css.match(/\.rounded-2xl\s*,\s*\.rounded-xl\s*,\s*\.rounded-lg\s*\{([^}]*)\}/);
@@ -77,7 +36,7 @@ test('Liquid Glass rounded utilities never override menu positioning', () => {
     assert.doesNotMatch(
       roundedUtility[1],
       /(?:^|;)\s*position\s*:/i,
-      `${relativePath}: generic rounded classes must preserve popover positioning`,
+      `${relativePath}: generic rounded classes must not override fixed positioning`,
     );
   }
 });

@@ -482,7 +482,7 @@
       if (isEtsy) items.push({ key: "etsy", icon: "📤", label: "Etsy Statement Upload", sub: "CSV / Excel → Master Etsy Sheet (month wise)" });
 
       const menu = document.createElement("div");
-      menu.className = "absolute z-[60] w-72 max-w-[calc(100vw-16px)] bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 text-left";
+      menu.className = "fixed z-[60] w-72 max-w-[calc(100vw-16px)] bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 text-left";
       menu.innerHTML = '<div class="px-3 pt-1 pb-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wide truncate">' +
         String(c.client || "").replace(/[<>&]/g, "") + '</div>' +
         items.map(it =>
@@ -496,9 +496,13 @@
         ).join("");
       document.body.appendChild(menu);
 
-      if (typeof window.cgPlacePopover === "function") {
-        window.cgPlacePopover(menu, anchorBtn, { align: "right", gap: 6 });
-      }
+      const rect = anchorBtn.getBoundingClientRect();
+      const mw = menu.offsetWidth, mh = menu.offsetHeight;
+      let left = Math.min(Math.max(8, rect.right - mw), window.innerWidth - mw - 8);
+      let top = rect.bottom + 6;
+      if (top + mh > window.innerHeight - 8) top = Math.max(8, rect.top - mh - 6);
+      menu.style.left = left + "px";
+      menu.style.top = top + "px";
 
       menu.querySelectorAll("[data-files-action]").forEach(b => {
         b.addEventListener("click", () => {
@@ -603,14 +607,14 @@
       const c = findClientBySr(sr); if (!c) return;
       const raw = String(c.mobile || "").replace(/\D/g, "");
       const menu = document.createElement("div");
-      menu.className = "absolute z-[60] w-64 max-w-[calc(100vw-16px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-1.5 text-left";
+      menu.className = "fixed z-[60] w-64 max-w-[calc(100vw-16px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-1.5 text-left";
       menu.innerHTML = '<div class="px-3 pt-1 pb-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-wide">Contact • ' + String(c.client || "").replace(/[<>&]/g, "") + '</div>' +
         '<a href="tel:' + raw + '" class="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-indigo-50 text-slate-800 transition"><span class="text-lg">📞</span><span class="text-xs font-bold">Call</span></a>' +
         '<button type="button" class="contact-wa-action w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-emerald-50 text-slate-800 transition text-left"><span class="text-emerald-600">' + WA_ICON_SVG + '</span><span class="text-xs font-bold">WhatsApp message</span></button>';
       document.body.appendChild(menu);
-      if (typeof window.cgPlacePopover === "function") {
-        window.cgPlacePopover(menu, anchorBtn, { align: "left", gap: 5 });
-      }
+      const rect=anchorBtn.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight;
+      menu.style.left=Math.min(Math.max(8,rect.left),window.innerWidth-mw-8)+"px";
+      menu.style.top=(rect.bottom+mh+8<window.innerHeight?rect.bottom+5:Math.max(8,rect.top-mh-5))+"px";
       menu.querySelector(".contact-wa-action").addEventListener("click",()=>{
         closeFilesMenu(); if(!raw || raw.length<10){showToast("Client ka mobile number valid nahi hai!");return;}
         const ph=raw.length===10?"91"+raw:raw;
@@ -640,7 +644,7 @@
       items.push({ key: "gstPending", icon: "📋", label: "GST रिटर्न पेंडिंग", sub: "रिटर्न बाकी होने की सूचना" });
 
       const menu = document.createElement("div");
-      menu.className = "absolute z-[60] w-80 max-w-[calc(100vw-16px)] bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 text-left";
+      menu.className = "fixed z-[60] w-80 max-w-[calc(100vw-16px)] bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 text-left";
       menu.innerHTML = '<div class="px-3 pt-1 pb-1.5 text-[10px] font-bold text-emerald-700 uppercase tracking-wide truncate">WhatsApp • ' +
         String(c.client || "").replace(/[<>&]/g, "") + '</div>' +
         items.map(it =>
@@ -654,9 +658,13 @@
         ).join("");
       document.body.appendChild(menu);
 
-      if (typeof window.cgPlacePopover === "function") {
-        window.cgPlacePopover(menu, anchorBtn, { align: "right", gap: 6 });
-      }
+      const rect = anchorBtn.getBoundingClientRect();
+      const mw = menu.offsetWidth, mh = menu.offsetHeight;
+      let left = Math.min(Math.max(8, rect.right - mw), window.innerWidth - mw - 8);
+      let top = rect.bottom + 6;
+      if (top + mh > window.innerHeight - 8) top = Math.max(8, rect.top - mh - 6);
+      menu.style.left = left + "px";
+      menu.style.top = top + "px";
 
       menu.querySelectorAll("[data-wa-action]").forEach(b => {
         b.addEventListener("click", () => {

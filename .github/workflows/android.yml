@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.5.4
+  RELEASE_TAG: android-v6.5.5
 
 jobs:
   build:
@@ -120,19 +120,19 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.5.4 — Separate GST Registration app)
+          ## CloudGST Android APK (v6.5.5 — Separate GST Registration app)
 
           **GST Registration** now installs separately. Use its Share target for new registration documents.
-          CloudGST retains client documents, Etsy, fees, filing and portal tools. v6.5.4 fixes misplaced Client Files, WhatsApp, and Call/WhatsApp menus by anchoring them to the tapped row within the actual visible screen area. Updating does not migrate or erase previous registration records.
+          CloudGST retains client documents, Etsy, fees, filing and portal tools. v6.5.5 restores the Client Files, WhatsApp, and Call/WhatsApp menu positioning used by the known-working CloudGST_30.ipa, with the same fixed-position viewport placement. Updating does not migrate or erase previous registration records.
           Install over your existing CloudGST installation, do not uninstall. See [setup](https://github.com/adwikjais-code/cloudgst/blob/main/docs/REGISTRATION_BASKETS.md).
           EOF
-          cp CloudGST.apk CloudGST-v6.5.4.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_5_4.zip" app)
-          ls -lh "CloudGST-v6.5.4.apk" "CloudGST_web_v6_5_4.zip"
+          cp CloudGST.apk CloudGST-v6.5.5.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_5_5.zip" app)
+          ls -lh "CloudGST-v6.5.5.apk" "CloudGST_web_v6_5_5.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.5.4.apk" "CloudGST.apk" "CloudGST_web_v6_5_4.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.5.5.apk" "CloudGST.apk" "CloudGST_web_v6_5_5.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.5.4 (Separate GST Registration app)" \
+            --title "CloudGST Android v6.5.5 (Separate GST Registration app)" \
             --notes-file notes.md
