@@ -112,7 +112,7 @@ test('November: recheck 2B once on the same slot; clear stale status and preserv
   data.status.tcs={state:'skipped'};
   const prev={gstr2bNotGenerated:true,ecomGross:10000,ecomTcs:50,docCollected:true};
   const result=merge(prev,data,'2026-27 / 11',gstin).localPortalObj;
-  assert.equal(result.igst,180);assert.equal(result.gstr2bNotGenerated,false);assert.equal(result.gstr2bStatus,'');
+  assert.equal(result.igst,180);assert.equal(result.gstr2bNotGenerated,false);assert.equal(result.gstr2bStatus,'TCS_SKIPPED');
   assert.equal(result.ecomGross,10000);assert.equal(result.ecomTcs,50);assert.equal(result.docCollected,true);
   const next=merge(result,{notGenerated2b:true,ecommerceTcs:{totalGrossTaxable:12000}},'2026-27 / 11',gstin).localPortalObj;
   assert.equal(next.igst,180);assert.equal(next.ecomGross,12000);assert.match(next.partialNote,/refresh/);
@@ -138,4 +138,160 @@ test('iPad 2B-only: no TCS request, per-request progress and named timeout, no p
   payload='';const late=fetch();now=201000;tick();await assert.rejects(late,{code:'bridge_timeout'});
   payload=JSON.stringify({ok:false,code:'timeout_search'});await assert.rejects(fetch(),{code:'timeout_search'});
   assert.equal(calls.length,3);
+});
+
+test('skipped portal sections are marked unavailable and preserve existing same-period values', () => {
+  const skipped = merge(null, {
+    status: { gstr2b: { state: 'skipped' }, tcs: { state: 'skipped' } },
+    ecommerceTcs: { totalGrossTaxable: 999, totalTcs: 9 }
+  }, period, gstin);
+  assert.equal(skipped.localPortalObj.igst, 0);
+  assert.equal(skipped.localPortalObj.ecomGross, 999);
+  assert.deepEqual(skipped.localPortalObj.missing, { gstr2b: true, tcs: true });
+  assert.equal(skipped.gstr2bStatus, '2B_SKIPPED|TCS_SKIPPED');
+
+  const prior = { period, igst: 1200, cgst: 600, sgst: 600, cess: 0, ineligible: 12, suppliers: 4,
+    b2bSellers: [{ gstin, invoices: [{ num: 'A1' }] }], b2bJsonNote: '',
+    ecomGross: 3000, ecomNet: 2900, ecomTcs: 30, ecomPlatforms: 'ETSY', ecoList: [{ name: 'ETSY' }],
+    missing: { gstr2b: false, tcs: false } };
+  const kept = merge(prior, { status: { gstr2b: { state: 'skipped' }, tcs: { state: 'skipped' } } }, period, gstin).localPortalObj;
+  assert.equal(kept.igst, 1200);
+  assert.equal(kept.ecomTcs, 30);
+  assert.equal(kept.missing.gstr2b, true);
+  assert.equal(kept.missing.tcs, true);
+});
+
+test('explicit zero E-Com net total is not replaced by gross-minus-returns', () => {
+  const result = merge(null, { ecommerceTcs: { totalGrossTaxable: 125, totalReturned: 125, totalNetValue: 0 } }, period, gstin);
+  assert.equal(result.localPortalObj.ecomNet, 0);
+});
+
+test('Load All only applies the selected return period and never lets a sibling period replace it', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../web/js/portal-module.js'), 'utf8');
+  const start = source.indexOf('      async function gpLoadAllSavedJson() {');
+  assert.notEqual(start, -1);
+  let open = source.indexOf('{', start), depth = 0, end = -1;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  const calls = [], applied = [], messages = [];
+  const files = {
+    nov: { name: 'nov.json', text: JSON.stringify({ fp: '112026', gstin, b2cs: [] }) },
+    oct: { name: 'oct.json', text: JSON.stringify({ fp: '102026', gstin, b2cs: [] }) },
+    other: { name: 'other.json', text: JSON.stringify({ fp: '112026', gstin: '09ABCDE1234F1Z5', b2cs: [] }) }
+  };
+  const select = { options: Object.keys(files).map(value => ({ value, textContent: value })) };
+  const context = {
+    document: { getElementById: id => id === 'gpSavedJsonSel' ? select : null },
+    gpGetSelectedFp: () => '112026',
+    postVerifiedToAppsScript: async data => { calls.push(data.id); return { ok: true, data: files[data.id] }; },
+    gpApplyGstr1JsonObject: (name, obj) => { if (obj.gstin !== gstin) return false; applied.push(obj.fp); return true; },
+    gpUpdateFolderBanner() {}, gpRenderSerialList() {}, gpToast: m => messages.push(m)
+  };
+  const run = vm.runInNewContext(`${source.slice(start, end)}; gpLoadAllSavedJson();`, context);
+  await run;
+  assert.deepEqual(applied, ['112026']);
+  assert.deepEqual(calls, ['nov', 'oct', 'other']);
+  assert.match(messages.at(-1), /1 JSON selected period/);
+  assert.match(messages.at(-1), /1 dusre period ki skip/);
+});
+
+test('reported UI and Sheet safeguards are present in shared source', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../web/index.html'), 'utf8');
+  const master = source('master-etsy.js');
+  const tracker = source('tracker-and-sync.js');
+  const script = fs.readFileSync(path.join(__dirname, '../APPS_SCRIPT_AppSync.gs'), 'utf8');
+  assert.match(html, /id="pinLockOverlay"[^>]*z-index:2147483647/);
+  assert.match(master, /IndexedDB backup me save hui/);
+  assert.match(tracker, /Do not evict the Etsy Master Sheet/);
+  assert.match(script, /driveLink = samePeriodRow \? existingDrive : historyDrive/);
+  assert.match(script, /if \(rec\.gstr2bSkipped\)/);
+  assert.match(script, /if \(rec\.tcsSkipped\)/);
+});
+
+test('Apps Script Portal_History preserves only the explicitly skipped same-period section', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../APPS_SCRIPT_AppSync.gs'), 'utf8');
+  const start = source.indexOf('function upsertPortalHistory_(ss, rec) {');
+  assert.notEqual(start, -1);
+  const open = source.indexOf('{', start); let depth = 0, end = -1;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  const rows = [Array(20).fill('')];
+  rows.push(['PAID CLINTS', 'Fixture', gstin, '2026-27 / 05', 100, 20, 20, 0, 5, 1, 300, 275, 3, 'old platform', 'old b2b', 'old eco', 'old drive', 'old time', true, '']);
+  const sheet = {
+    getLastRow: () => rows.length,
+    getRange(row, col, nRows = 1, nCols = 1) {
+      return {
+        getDisplayValues: () => rows.slice(row - 1, row - 1 + nRows).map(r => r.slice(col - 1, col - 1 + nCols).map(v => String(v ?? ''))),
+        getValues: () => rows.slice(row - 1, row - 1 + nRows).map(r => r.slice(col - 1, col - 1 + nCols)),
+        getValue: () => rows[row - 1][col - 1],
+        setValues: values => values.forEach((r, idx) => { rows[row - 1 + idx].splice(col - 1, r.length, ...r); }),
+        setValue: value => { rows[row - 1][col - 1] = value; },
+        insertCheckboxes() {}
+      };
+    },
+    appendRow: row => rows.push(row)
+  };
+  const context = {
+    ensurePortalHistorySheet_: () => sheet,
+    normPortalPeriod_: value => String(value || '').replace(/\s+/g, '').toUpperCase(),
+    cleanClientName: value => String(value || '').trim().toLowerCase(),
+    console
+  };
+  vm.runInNewContext(`${source.slice(start, end)}; upsertPortalHistory_`, context);
+  const upsert = context.upsertPortalHistory_;
+  upsert({}, { category: 'PAID CLINTS', client: 'Fixture', gstin, period, igst: 0, cgst: 0, sgst: 0, cess: 0,
+    ineligible: 0, suppliers: 0, ecomGross: 500, ecomNet: 450, ecomTcs: 5, ecomPlatforms: 'new',
+    b2bSellersJson: 'new-b2b', ecoListJson: 'new-eco', driveLink: 'new-drive', updatedAt: 'new-time',
+    gstr2bStatus: '2B_SKIPPED', gstr2bSkipped: true, tcsSkipped: false });
+  assert.deepEqual(rows[1].slice(4, 10), [100, 20, 20, 0, 5, 1]);
+  assert.equal(rows[1][10], 500);
+  assert.equal(rows[1][13], 'new');
+  assert.equal(rows[1][14], 'old b2b');
+  assert.equal(rows[1][15], 'new-eco');
+  assert.equal(rows[1][16], 'old drive');
+  assert.equal(rows[1][18], true);
+
+  upsert({}, { category: 'PAID CLINTS', client: 'Fixture', gstin, period, igst: 900, cgst: 0, sgst: 0, cess: 0,
+    ineligible: 0, suppliers: 2, ecomGross: 0, ecomNet: 0, ecomTcs: 0, ecomPlatforms: '',
+    b2bSellersJson: 'newer-b2b', ecoListJson: '', driveLink: 'newer-drive', updatedAt: 'newer-time',
+    gstr2bStatus: 'TCS_SKIPPED', gstr2bSkipped: false, tcsSkipped: true });
+  assert.deepEqual(rows[1].slice(4, 10), [900, 0, 0, 0, 0, 2]);
+  assert.equal(rows[1][10], 500);
+  assert.equal(rows[1][13], 'new');
+  assert.equal(rows[1][14], 'newer-b2b');
+  assert.equal(rows[1][15], 'new-eco');
+  assert.equal(rows[1][16], 'newer-drive');
+});
+
+
+test('skipped section status survives Sheet token parsing and client history reload', () => {
+  const { gpParseGstr2bStatusFlags: parse } = require('../web/js/gstr2b-parser');
+  const flags = parse('NOT_GENERATED|2B_SKIPPED|TCS_SKIPPED');
+  assert.equal(flags.gstr2bNotGenerated, true);
+  assert.deepEqual(flags.missing, { gstr2b: true, tcs: true });
+  assert.match(flags.partialNote, /select nahi tha/);
+});
+
+test('Apps Script client summary never overwrites a skipped section with zero', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../APPS_SCRIPT_AppSync.gs'), 'utf8');
+  const start = source.indexOf('function writePortalClientDataValue_(');
+  assert.notEqual(start, -1);
+  const open = source.indexOf('{', start); let depth = 0, end = -1;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  const values = new Map([[3, 1200]]);
+  const sheet = { getRange: (_row, col) => ({ setValue: value => values.set(col, value) }) };
+  const write = vm.runInNewContext(`${source.slice(start, end)}; writePortalClientDataValue_`, {});
+  write(sheet, 2, 3, 0, true, true); // skipped, same period -> preserve
+  assert.equal(values.get(3), 1200);
+  write(sheet, 2, 4, 0, true, false); // skipped, new period -> blank, not a misleading zero
+  assert.equal(values.get(4), '');
+  write(sheet, 2, 5, 75, false, false); // fetched section still writes its amount
+  assert.equal(values.get(5), 75);
 });

@@ -2127,9 +2127,13 @@ function doGet(e) {
           var has2bNotGen = p2bTokens.indexOf('NOT_GENERATED') > -1 || p2bSt.indexOf('NOT') === 0;
           var has2bFail = p2bTokens.indexOf('2B_FAILED') > -1;
           var hasTcsFail = p2bTokens.indexOf('TCS_FAILED') > -1;
+          var has2bSkipped = p2bTokens.indexOf('2B_SKIPPED') > -1;
+          var hasTcsSkipped = p2bTokens.indexOf('TCS_SKIPPED') > -1;
           var partialParts = [];
           if (has2bFail) partialParts.push('GSTR-2B portal se fetch nahi hua');
+          else if (has2bSkipped) partialParts.push('GSTR-2B is fetch me select nahi tha');
           if (hasTcsFail) partialParts.push('E-Com / TCS portal se fetch nahi hua');
+          else if (hasTcsSkipped) partialParts.push('E-Com / TCS is fetch me select nahi tha');
           if (!pPer && !pUpd && !pIgst && !pCgst && !pSgst && !pEGrs && !pNotC && !pDrv && !p2bSt) return null;
           return {
             period: pPer, noticesCount: pNotC, noticesSummary: pNotS,
@@ -2138,7 +2142,7 @@ function doGet(e) {
             driveLink: pDrv, updatedAt: pUpd, b2bSellers: b2bArr, ecoList: ecoArr, docCollected: pDocC,
             gstr2bStatus: p2bSt,
             gstr2bNotGenerated: has2bNotGen,
-            missing: (has2bFail || hasTcsFail) ? { gstr2b: has2bFail, tcs: hasTcsFail } : undefined,
+            missing: (has2bFail || hasTcsFail || has2bSkipped || hasTcsSkipped) ? { gstr2b: has2bFail || has2bSkipped, tcs: hasTcsFail || hasTcsSkipped } : undefined,
             partialNote: partialParts.length ? ('Adhoora fetch — ' + partialParts.join(' | ')) : ''
           };
         })(),
@@ -2198,6 +2202,11 @@ function ensurePortalHistorySheet_(ss) {
   return sh;
 }
 
+function writePortalClientDataValue_(targetSheet, targetRow, col, value, skipped, samePeriodRow) {
+  if (col <= 0 || (skipped && samePeriodRow)) return;
+  targetSheet.getRange(targetRow, col).setValue(skipped ? '' : value);
+}
+
 function upsertPortalHistory_(ss, rec) {
   try {
     var perKey = normPortalPeriod_(rec.period);
@@ -2232,7 +2241,29 @@ function upsertPortalHistory_(ss, rec) {
       String(rec.driveLink || ''), String(rec.updatedAt || ''),
       docKnown ? rec.docCollected : false, String(rec.gstr2bStatus || '')
     ];
+    if (rec.gstr2bSkipped) {
+      for (var blank2b = 4; blank2b < 10; blank2b++) rowArr[blank2b] = '';
+      rowArr[14] = '';
+      rowArr[16] = '';
+    }
+    if (rec.tcsSkipped) {
+      for (var blankTcs = 10; blankTcs < 14; blankTcs++) rowArr[blankTcs] = '';
+      rowArr[15] = '';
+    }
     if (matchRow > 0) {
+      if (rec.gstr2bSkipped) {
+        // Is period ke 2B fields fetch nahi hue: pehle se saved same-period values mat mitaao.
+        var old2b = sh.getRange(matchRow, 5, 1, 6).getValues()[0];
+        for (var i2b = 0; i2b < 6; i2b++) rowArr[4 + i2b] = old2b[i2b];
+        rowArr[14] = sh.getRange(matchRow, 15).getValue();
+        rowArr[16] = sh.getRange(matchRow, 17).getValue();
+      }
+      if (rec.tcsSkipped) {
+        // Is period ka TCS fetch nahi hua: same-period ke purane E-Com fields preserve karo.
+        var oldTcs = sh.getRange(matchRow, 11, 1, 4).getValues()[0];
+        for (var itcs = 0; itcs < 4; itcs++) rowArr[10 + itcs] = oldTcs[itcs];
+        rowArr[15] = sh.getRange(matchRow, 16).getValue();
+      }
       if (!docKnown) {
         // Caller ne Doc Collected bheja hi nahi — existing checkbox preserve karo, false se overwrite mat karo
         try { rowArr[18] = sh.getRange(matchRow, 19).getValue() === true; } catch (keepErr) { rowArr[18] = false; }
@@ -2305,9 +2336,13 @@ function readPortalHistoryMap_(ss) {
       var has2bNotGen = p2bTokens.indexOf('NOT_GENERATED') > -1 || p2bSt.indexOf('NOT') === 0;
       var has2bFail = p2bTokens.indexOf('2B_FAILED') > -1;
       var hasTcsFail = p2bTokens.indexOf('TCS_FAILED') > -1;
+      var has2bSkipped = p2bTokens.indexOf('2B_SKIPPED') > -1;
+      var hasTcsSkipped = p2bTokens.indexOf('TCS_SKIPPED') > -1;
       var partialParts = [];
       if (has2bFail) partialParts.push('GSTR-2B portal se fetch nahi hua');
+      else if (has2bSkipped) partialParts.push('GSTR-2B is fetch me select nahi tha');
       if (hasTcsFail) partialParts.push('E-Com / TCS portal se fetch nahi hua');
+      else if (hasTcsSkipped) partialParts.push('E-Com / TCS is fetch me select nahi tha');
       var obj = {
         period: perKey, noticesCount: 0, noticesSummary: '',
         igst: Number(String(r[4] || '0').replace(/[^0-9.\-]/g, '')) || 0,
@@ -2326,7 +2361,7 @@ function readPortalHistoryMap_(ss) {
         docCollected: pDocC,
         gstr2bStatus: p2bSt,
         gstr2bNotGenerated: has2bNotGen,
-        missing: (has2bFail || hasTcsFail) ? { gstr2b: has2bFail, tcs: hasTcsFail } : undefined,
+        missing: (has2bFail || hasTcsFail || has2bSkipped || hasTcsSkipped) ? { gstr2b: has2bFail || has2bSkipped, tcs: hasTcsFail || hasTcsSkipped } : undefined,
         partialNote: partialParts.length ? ('Adhoora fetch — ' + partialParts.join(' | ')) : ''
       };
       if (gst) {
@@ -2704,12 +2739,31 @@ function handleSyncAction(ss, data) {
       ensurePortalColumns(targetSheet, targetCols);
 
       var driveLink = '';
+      var requestedPeriod = String(data.period || ((data.fy || '') + ' / ' + (data.month || '')));
+      var existingPeriod = targetCols.portalPeriod > 0 ? String(targetSheet.getRange(targetRow, targetCols.portalPeriod).getDisplayValue() || '') : '';
+      var samePeriodRow = !!(normPortalPeriod_(requestedPeriod) && normPortalPeriod_(requestedPeriod) === normPortalPeriod_(existingPeriod));
       var existingDrive = targetCols.gstr2bDriveLink > 0 ? String(targetSheet.getRange(targetRow, targetCols.gstr2bDriveLink).getDisplayValue() || '').trim() : '';
+      var historyDrive = '';
+      if (!samePeriodRow && wantGstin) {
+        try {
+          var historySheet = ss.getSheetByName('Portal_History');
+          if (historySheet && historySheet.getLastRow() >= 2) {
+            var historyIds = historySheet.getRange(2, 3, historySheet.getLastRow() - 1, 2).getDisplayValues();
+            for (var hdi = 0; hdi < historyIds.length; hdi++) {
+              if (String(historyIds[hdi][0] || '').trim().toUpperCase() === wantGstin && normPortalPeriod_(historyIds[hdi][1]) === normPortalPeriod_(requestedPeriod)) {
+                historyDrive = String(historySheet.getRange(hdi + 2, 17).getDisplayValue() || '').trim();
+                break;
+              }
+            }
+          }
+        } catch (historyDriveError) {}
+      }
       if (data.saveDrive && data.gstr2bJsonBase64) {
         try {
           var folder = getClientFolder(data.client, targetTab, true, wantGstin);
           if (folder) {
-            var fname = data.gstr2bFileName || ('GSTR2B_' + (wantGstin || wantClean) + '_' + String(data.period || '').replace(/[^A-Za-z0-9_-]/g, '') + '.json');
+            var safePeriod = String(requestedPeriod || '').replace(/[^A-Za-z0-9_-]/g, '');
+            var fname = String(data.gstr2bFileName || ('GSTR2B_' + (wantGstin || wantClean) + '_' + safePeriod + '.json')).replace(/[\\/:*?\"<>|]/g, '_');
             var rawB64 = String(data.gstr2bJsonBase64).indexOf(',') >= 0 ? String(data.gstr2bJsonBase64).split(',')[1] : String(data.gstr2bJsonBase64);
             var blob = Utilities.newBlob(Utilities.base64Decode(rawB64), /\.zip$/i.test(fname) ? 'application/zip' : 'application/json', fname);
             var oldFiles = folder.getFilesByName(fname);
@@ -2722,25 +2776,28 @@ function handleSyncAction(ss, data) {
           }
         } catch (de) { return {status:'error', message:'GSTR-2B Drive save failed. Check client folder and retry.'}; }
       } else {
-        driveLink = existingDrive;
+        // Sheet row me sirf usi period ka link dikhna chahiye; purane mahine ka Drive link reuse na ho.
+        driveLink = samePeriodRow ? existingDrive : historyDrive;
       }
 
       var nowStr = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'dd-MMM-yyyy HH:mm');
       targetSheet.getRange(targetRow, targetCols.portalPeriod).setValue(String(data.period || ((data.fy || '') + ' / ' + (data.month || ''))));
       targetSheet.getRange(targetRow, targetCols.portalNoticesCount).setValue(Number(data.noticesCount || 0));
       targetSheet.getRange(targetRow, targetCols.portalNotices).setValue(String(data.noticesSummary || ''));
-      targetSheet.getRange(targetRow, targetCols.gstr2bIgst).setValue(Number(data.igst || 0));
-      targetSheet.getRange(targetRow, targetCols.gstr2bCgst).setValue(Number(data.cgst || 0));
-      targetSheet.getRange(targetRow, targetCols.gstr2bSgst).setValue(Number(data.sgst || 0));
-      targetSheet.getRange(targetRow, targetCols.gstr2bCess).setValue(Number(data.cess || 0));
-      targetSheet.getRange(targetRow, targetCols.gstr2bIneligible).setValue(Number(data.ineligible || 0));
-      targetSheet.getRange(targetRow, targetCols.gstr2bSuppliers).setValue(Number(data.suppliers || 0));
-      targetSheet.getRange(targetRow, targetCols.ecomGross).setValue(Number(data.ecomGross || 0));
-      targetSheet.getRange(targetRow, targetCols.ecomNet).setValue(Number(data.ecomNet || 0));
-      targetSheet.getRange(targetRow, targetCols.ecomTcs).setValue(Number(data.ecomTcs || 0));
-      targetSheet.getRange(targetRow, targetCols.ecomPlatforms).setValue(String(data.ecomPlatforms || ''));
-      if (targetCols.b2bSellersJson > 0) targetSheet.getRange(targetRow, targetCols.b2bSellersJson).setValue(String(data.b2bSellersJson || ''));
-      if (targetCols.ecoListJson > 0) targetSheet.getRange(targetRow, targetCols.ecoListJson).setValue(String(data.ecoListJson || ''));
+      var skip2b = data.gstr2bSkipped === true;
+      var skipTcs = data.tcsSkipped === true;
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bIgst, Number(data.igst || 0), skip2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bCgst, Number(data.cgst || 0), skip2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bSgst, Number(data.sgst || 0), skip2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bCess, Number(data.cess || 0), skip2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bIneligible, Number(data.ineligible || 0), skip2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bSuppliers, Number(data.suppliers || 0), skip2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomGross, Number(data.ecomGross || 0), skipTcs, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomNet, Number(data.ecomNet || 0), skipTcs, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomTcs, Number(data.ecomTcs || 0), skipTcs, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomPlatforms, String(data.ecomPlatforms || ''), skipTcs, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.b2bSellersJson, String(data.b2bSellersJson || ''), skip2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecoListJson, String(data.ecoListJson || ''), skipTcs, samePeriodRow);
       targetSheet.getRange(targetRow, targetCols.gstr2bDriveLink).setValue(driveLink);
       targetSheet.getRange(targetRow, targetCols.portalUpdatedAt).setValue(nowStr);
       if (targetCols.gstr2bStatus > 0) targetSheet.getRange(targetRow, targetCols.gstr2bStatus).setValue(String(data.gstr2bStatus || ''));
@@ -2761,7 +2818,9 @@ function handleSyncAction(ss, data) {
         b2bSellersJson: data.b2bSellersJson, ecoListJson: data.ecoListJson,
         driveLink: driveLink, updatedAt: nowStr,
         docCollected: (typeof data.docCollected === 'boolean') ? data.docCollected : undefined,
-        gstr2bStatus: data.gstr2bStatus
+        gstr2bStatus: data.gstr2bStatus,
+        gstr2bSkipped: skip2b,
+        tcsSkipped: skipTcs
       });
       SpreadsheetApp.flush();
 

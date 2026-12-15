@@ -2,6 +2,10 @@
     // PAGE 4 LOGIC: 📊 MASTER ETSY FILE (LIVE VIEW, EDIT & 2-WAY AUTOMATIC DRIVE SYNC)
     // ===================================================================================
     const MASTER_ETSY_STORAGE_KEY = "gst_master_etsy_workbooks_v1";
+    const MASTER_ETSY_STORAGE_TS_KEY = "gst_master_etsy_workbooks_saved_at_v1";
+    const MASTER_ETSY_BACKUP_DB = "cloudgst_master_etsy_backup_v1";
+    let masterBackupSavedAt = 0;
+    let masterStorageWarningShown = false;
     let masterActiveFy = "2026-27"; // "2026-27" | "2027-28" | "2028-29"
 
     const ALL_MASTER_MONTH_TABS = [
@@ -58,6 +62,22 @@
       { tab: "Feb29", full: "February 2029", m: 2, y: 2029, fy: "2028-29" },
       { tab: "Mar29", full: "March 2029", m: 3, y: 2029, fy: "2028-29" }
     ];
+
+    // Keep the JSON return-year selector aligned with every month tab supported by the Master Sheet.
+    {
+      const yearSelect = document.getElementById("jsonYearSelect");
+      if (yearSelect) {
+        const years = Array.from(new Set(ALL_MASTER_MONTH_TABS.map(m => String(m.y)))).sort();
+        years.forEach(year => {
+          if (!Array.from(yearSelect.options).some(o => o.value === year)) {
+            const option = document.createElement("option");
+            option.value = year;
+            option.textContent = year;
+            yearSelect.appendChild(option);
+          }
+        });
+      }
+    }
 
     function getActiveFyMonthTabs() {
       return ALL_MASTER_MONTH_TABS.filter(m => m.fy === masterActiveFy);
@@ -214,31 +234,117 @@
       return compact;
     }
 
+    function openMasterBackupDb() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) return reject(new Error("IndexedDB unavailable"));
+        const req = indexedDB.open(MASTER_ETSY_BACKUP_DB, 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains("backups")) req.result.createObjectStore("backups");
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+      });
+    }
+
+    function writeMasterBackup(json, savedAt) {
+      return openMasterBackupDb().then(db => new Promise((resolve, reject) => {
+        const tx = db.transaction("backups", "readwrite");
+        const store = tx.objectStore("backups");
+        const current = store.get("workbooks");
+        current.onsuccess = () => {
+          if (!current.result || Number(current.result.savedAt || 0) < savedAt) {
+            store.put({ json, savedAt }, "workbooks");
+          }
+        };
+        tx.oncomplete = () => { db.close(); resolve(true); };
+        tx.onerror = tx.onabort = () => { const e = tx.error || new Error("IndexedDB write failed"); db.close(); reject(e); };
+      }));
+    }
+
+    function readMasterBackup() {
+      return openMasterBackupDb().then(db => new Promise((resolve, reject) => {
+        const tx = db.transaction("backups", "readonly");
+        const req = tx.objectStore("backups").get("workbooks");
+        req.onsuccess = () => { const value = req.result || null; db.close(); resolve(value); };
+        req.onerror = () => { const e = req.error || new Error("IndexedDB read failed"); db.close(); reject(e); };
+      }));
+    }
+
+    function normalizeMasterWorkbooks(raw) {
+      const parsed = JSON.parse(raw || "{}") || {};
+      Object.keys(parsed).forEach(k => {
+        const wb = parsed[k];
+        if (wb && typeof wb === "object") ensureWorkbookHasAllFyTabs(wb);
+      });
+      return parsed;
+    }
+
     function loadMasterWorkbooks() {
+      let localSavedAt = 0;
       try {
         const raw = localStorage.getItem(MASTER_ETSY_STORAGE_KEY);
+        localSavedAt = Number(localStorage.getItem(MASTER_ETSY_STORAGE_TS_KEY) || 0);
         if (raw) {
-          masterWorkbooks = JSON.parse(raw) || {};
+          masterWorkbooks = normalizeMasterWorkbooks(raw);
           let hadBloated = false;
           Object.keys(masterWorkbooks).forEach(k => {
             const wb = masterWorkbooks[k];
-            if (wb && typeof wb === "object") {
-              if (wb.tabs && Object.keys(wb.tabs).length >= 24) hadBloated = true;
-              ensureWorkbookHasAllFyTabs(wb);
-            }
+            if (wb && wb.tabs && Object.keys(wb.tabs).length >= 24) hadBloated = true;
           });
-          // Purane 48-empty-tab bloated storage ko turant compact karke space khali karein
-          if (hadBloated || raw.length > 200000) {
-            saveMasterWorkbooks();
-          }
+          // Older oversized cache remains compacted, but never discard a workbook to free quota.
+          if (hadBloated || raw.length > 200000) saveMasterWorkbooks();
         }
       } catch (e) { masterWorkbooks = {}; }
+      masterBackupSavedAt = localSavedAt;
+      readMasterBackup().then(record => {
+        if (!record || !record.json || Number(record.savedAt || 0) <= localSavedAt) return;
+        try {
+          masterWorkbooks = normalizeMasterWorkbooks(record.json);
+          masterBackupSavedAt = Number(record.savedAt) || Date.now();
+          try {
+            localStorage.setItem(MASTER_ETSY_STORAGE_KEY, record.json);
+            localStorage.setItem(MASTER_ETSY_STORAGE_TS_KEY, String(masterBackupSavedAt));
+          } catch (_) {}
+          if (typeof renderMasterEtsyPage === "function") renderMasterEtsyPage();
+          if (typeof refreshAllClientRovsFromWorkbooks === "function") refreshAllClientRovsFromWorkbooks();
+          if (typeof syncMasterInvoicePartToJsonPage === "function" && currentAppPage === "json") {
+            syncMasterInvoicePartToJsonPage({ autoPickLatest: false });
+            renderJsonPage();
+          }
+          if (!masterStorageWarningShown && typeof showToast === "function") {
+            masterStorageWarningShown = true;
+            showToast("♻️ Master Etsy backup se latest local data restore kiya.");
+          }
+        } catch (e) { console.error("Master Etsy backup restore failed", e); }
+      }).catch(() => {});
     }
 
     function saveMasterWorkbooks() {
       try {
-        localStorage.setItem(MASTER_ETSY_STORAGE_KEY, JSON.stringify(buildCompactMasterWorkbooks()));
-      } catch (e) {}
+        const json = JSON.stringify(buildCompactMasterWorkbooks());
+        const savedAt = Math.max(Date.now(), masterBackupSavedAt + 1);
+        masterBackupSavedAt = savedAt;
+        try {
+          localStorage.setItem(MASTER_ETSY_STORAGE_KEY, json);
+          localStorage.setItem(MASTER_ETSY_STORAGE_TS_KEY, String(savedAt));
+          masterBackupSavedAt = savedAt;
+        } catch (storageError) {
+          // Storage full: keep all unsynced workbook edits in IndexedDB, never evict them.
+          writeMasterBackup(json, savedAt).then(() => {
+            masterBackupSavedAt = Math.max(masterBackupSavedAt, savedAt);
+            if (!masterStorageWarningShown && typeof showToast === "function") {
+              masterStorageWarningShown = true;
+              showToast("⚠️ Device storage full — Master Etsy data IndexedDB backup me save hui.");
+            }
+          }).catch(backupError => {
+            console.error("Master Etsy IndexedDB backup failed", backupError);
+            if (!masterStorageWarningShown && typeof showToast === "function") {
+              masterStorageWarningShown = true;
+              showToast("❌ Device storage full: Master Etsy change save nahi hua. Sync/export karke space khali karein.");
+            }
+          });
+        }
+      } catch (e) { console.error("Master Etsy save failed", e); }
     }
 
     // ---- Invoice lock & sequence helpers: duplicate / repeat prevention + release audit ----

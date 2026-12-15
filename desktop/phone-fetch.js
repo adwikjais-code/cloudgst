@@ -494,7 +494,7 @@ class DesktopFetch {
           source: "phone",
           gstr2b: {
             jsonBase64: buf.toString("base64"),
-            fileName: "gstr2b.json",
+            fileName: `GSTR2B_${gstin}_${rtnprd}.json`,
             bytes: buf.length
           },
           warnings: []

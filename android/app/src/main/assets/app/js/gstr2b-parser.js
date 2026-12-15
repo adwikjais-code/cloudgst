@@ -180,13 +180,17 @@
     var hasNotGen = tokens.indexOf("NOT_GENERATED") >= 0 || s.indexOf("NOT") === 0;
     var has2bFail = tokens.indexOf("2B_FAILED") >= 0;
     var hasTcsFail = tokens.indexOf("TCS_FAILED") >= 0;
+    var has2bSkipped = tokens.indexOf("2B_SKIPPED") >= 0;
+    var hasTcsSkipped = tokens.indexOf("TCS_SKIPPED") >= 0;
     var parts = [];
     if (has2bFail) parts.push("GSTR-2B portal se fetch nahi hua");
+    else if (has2bSkipped) parts.push("GSTR-2B is fetch me select nahi tha");
     if (hasTcsFail) parts.push("E-Com / TCS portal se fetch nahi hua");
+    else if (hasTcsSkipped) parts.push("E-Com / TCS is fetch me select nahi tha");
     return {
       gstr2bStatus: s,
       gstr2bNotGenerated: hasNotGen,
-      missing: { gstr2b: has2bFail, tcs: hasTcsFail },
+      missing: { gstr2b: has2bFail || has2bSkipped, tcs: hasTcsFail || hasTcsSkipped },
       partialNote: parts.length ? ("Adhoora fetch — " + parts.join(" | ")) : ""
     };
   }
@@ -297,9 +301,12 @@
     var f = flags || {};
     var miss = f.missing || {};
     var tokens = [];
+    var skipped = f.skipped || {};
     if (f.gstr2bNotGenerated) tokens.push("NOT_GENERATED");
-    else if (miss.gstr2b) tokens.push("2B_FAILED");
-    if (miss.tcs) tokens.push("TCS_FAILED");
+    if (skipped.gstr2b) tokens.push("2B_SKIPPED");
+    else if (!f.gstr2bNotGenerated && miss.gstr2b) tokens.push("2B_FAILED");
+    if (skipped.tcs) tokens.push("TCS_SKIPPED");
+    else if (miss.tcs) tokens.push("TCS_FAILED");
     return tokens.join("|");
   }
 
@@ -382,7 +389,7 @@
       for (let offset=0; offset<bytes.length; offset+=24576) {
         parts.push(btoa(String.fromCharCode(...bytes.subarray(offset,offset+24576))));
       }
-      Object.assign(g2b,{jsonBase64:parts.join(''),fileName:'gstr2b.json',bytes:bytes.length});
+      Object.assign(g2b,{jsonBase64:parts.join(''),fileName:'GSTR2B_'+gstin+'_'+identities[0].rtnprd+'.json',bytes:bytes.length});
       delete g2b.zipBase64;
       return;
     }
@@ -457,7 +464,7 @@
     var retainStatement = !!(prevHasValid2b && !prev.gstr2bNotGenerated &&
       (d.notGenerated2b || d.status?.gstr2b?.code === 'gstr2b_not_generated') &&
       (prev.suppliers || prev.igst || prev.cgst || prev.sgst || prev.cess || prev.ineligible || prev.b2bSellers?.length));
-    var keepPrev2b = !!(prevHasValid2b && (pt.gstr2b || g2bSkipped || retainStatement));
+    var keepPrev2b = !!(prev && (pt.gstr2b || g2bSkipped || retainStatement));
     // Failed fetch ka pichhla amount data-loss se bachane ke liye preserve hota hai;
     // failed refresh ko missing mark karte hain taaki UI purana amount fresh TCS ke roop me na dikhaye.
     var keepPrevTcs = !!(prev && (pt.tcs || tcsFailed || tcsSkipped || tcsPeriodVerificationFailed));
@@ -497,13 +504,17 @@
     }
 
     var b2bPack = gpPackB2bJson(b2bSellers);
-    var missingGstr2b = !!(pt.gstr2b && !keepPrev2b);
-    var missingTcs = !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs || (tcsSkipped && prevTcsMissing));
+    var missingGstr2b = !!(g2bSkipped || (pt.gstr2b && (!prev || !!prev.missing?.gstr2b)));
+    var missingTcs = !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs || tcsSkipped);
     var partialNote = (d.partial && d.partial.text) ? String(d.partial.text) : "";
+    if (!partialNote && (g2bSkipped || tcsSkipped)) {
+      partialNote = [g2bSkipped ? "GSTR-2B इस fetch में select नहीं था" : "", tcsSkipped ? "E-Com / TCS इस fetch में select नहीं था" : ""].filter(Boolean).join(" • ");
+    }
     if (retainStatement) partialNote = '2B refresh नहीं हुआ — पिछला डेटा दिखाया गया है। ' + partialNote;
     var gstr2bStatusToken = gpBuildGstr2bStatusToken({
       gstr2bNotGenerated: gstr2bNotGenerated,
-      missing: { gstr2b: missingGstr2b, tcs: missingTcs }
+      missing: { gstr2b: missingGstr2b, tcs: missingTcs },
+      skipped: { gstr2b: g2bSkipped, tcs: tcsSkipped }
     });
 
     return {
@@ -518,7 +529,9 @@
         ineligible: Number(s2.ineligibleTotal || 0),
         suppliers: Number(s2.b2bSuppliersCount || b2bSellers.length || 0),
         ecomGross: Number(ec.totalGrossTaxable || 0),
-        ecomNet: Number(ec.totalNetValue || (Number(ec.totalGrossTaxable || 0) - Number(ec.totalReturned || 0)) || 0),
+        ecomNet: Number(ec.totalNetValue !== undefined && ec.totalNetValue !== null && ec.totalNetValue !== ""
+          ? ec.totalNetValue
+          : (Number(ec.totalGrossTaxable || 0) - Number(ec.totalReturned || 0))),
         ecomTcs: Number(ec.totalTcs || 0),
         ecomPlatforms: ecoPlat,
         b2bSellers: b2bSellers,
