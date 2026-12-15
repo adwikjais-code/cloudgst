@@ -524,7 +524,6 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             "source": "phone",
             "gstr2b": [
                 "jsonBase64": jsonData.base64EncodedString(),
-                "fileName": "gstr2b.json",
                 "bytes": jsonData.count
             ],
             "warnings": []

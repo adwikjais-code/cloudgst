@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.5.0
+  RELEASE_TAG: windows-v6.5.1
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.5.0 — Separate GST Registration app)
+          ## CloudGST Windows PC App (v6.5.1 — Separate GST Registration app)
 
           **GST Registration** now installs separately. Use its Share target for new registration documents.
           CloudGST retains client documents, Etsy, fees, filing and portal tools. Updating does not migrate or erase previous registration records.
@@ -123,5 +123,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.5.0" \
+            --title "CloudGST Windows PC v6.5.1" \
             --notes-file notes_win.md

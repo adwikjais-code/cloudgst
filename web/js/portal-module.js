@@ -539,6 +539,8 @@
           // fresh device/offline state me undefined bhejne se sheet ka tick false se overwrite ho jata hai
           docCollected: _prevPd ? prevDocCol : undefined,
           gstr2bStatus: merged.gstr2bStatus,
+          gstr2bSkipped: data.status?.gstr2b?.state === "skipped",
+          tcsSkipped: data.status?.tcs?.state === "skipped",
           saveDrive: !!saveDrive,
           gstr2bFileName: data.gstr2b?.fileName || "",
           gstr2bJsonBase64: saveDrive ? (data.gstr2b?.jsonBase64 || "") : ""
@@ -692,11 +694,13 @@
 
         const is2bMissing = !!(pd.missing && pd.missing.gstr2b);
         const isTcsMissing = !!(pd.missing && pd.missing.tcs);
+        const is2bSkipped = String(pd.gstr2bStatus || st.gstr2bStatus || "").includes("2B_SKIPPED");
+        const isTcsSkipped = String(pd.gstr2bStatus || st.gstr2bStatus || "").includes("TCS_SKIPPED");
         const isPartial = !!(pd.gstr2bNotGenerated || is2bMissing || isTcsMissing || st.partialNote || pd.partialNote);
         const gstr2bBodyHtml = pd.gstr2bNotGenerated
           ? `<div class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-3 text-xs text-slate-600 italic">इस Fetch में 2B फ़ाइल नहीं मिली। पोर्टल पर उपलब्ध है तो Re-Fetch दबाएँ।</div>`
           : (is2bMissing
-            ? `<div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-3 text-xs text-amber-800 font-medium">⚠️ GSTR-2B portal se fetch nahi ho paya (purana valid data bhi nahi tha) — dobara Fetch karke retry karein.</div>`
+            ? `<div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-3 text-xs text-amber-800 font-medium">⚠️ ${is2bSkipped ? "GSTR-2B इस बार fetch options में select नहीं था" : "GSTR-2B portal se fetch nahi ho paya (purana valid data bhi nahi tha) — dobara Fetch karke retry karein."}</div>`
             : `<div class="grid grid-cols-3 gap-2">
                 <div class="bg-slate-50 rounded-lg p-2.5">
                   <div class="text-[10px] text-slate-400 font-semibold">IGST</div>
@@ -1022,7 +1026,7 @@
                       ? `<div class="font-bold text-amber-600 text-[13px]" title="GSTR-2B is baar portal se fetch nahi ho paya (purana data bhi nahi tha)">—</div><div class="text-[10px] text-amber-600 font-semibold">2B fail hua</div>`
                       : `<div class="font-bold text-slate-900 text-[13px]">${gpFmtInr(itcSum)}</div><div class="text-[10px] text-slate-400">I ${gpFmtInr(pd.igst)} · C ${gpFmtInr(pd.cgst)}</div>`)
                   ) : '<span class="text-slate-300">—</span>'}</td>
-                  <td class="py-3 px-3 align-middle text-right tabular-nums">${pd ? (pd.missing && pd.missing.tcs ? `<div class="font-bold text-amber-600 text-[13px]" title="E-Com / TCS is baar portal se fetch nahi ho paya">—</div><div class="text-[10px] text-amber-600 font-semibold">TCS fail hua</div>` : `<div class="font-bold ${hasEcom ? "text-emerald-700" : "text-slate-400"} text-[13px]">${gpFmtInr(pd.ecomGross)}</div><div class="text-[10px] text-slate-400">TCS ${gpFmtInr(pd.ecomTcs)}</div>`) : '<span class="text-slate-300">—</span>'}</td>
+                  <td class="py-3 px-3 align-middle text-right tabular-nums">${pd ? (pd.missing && pd.missing.tcs ? `<div class="font-bold text-amber-600 text-[13px]" title="${isTcsSkipped ? "E-Com / TCS is fetch me select nahi tha" : "E-Com / TCS is baar portal se fetch nahi ho paya"}">—</div><div class="text-[10px] text-amber-600 font-semibold">${isTcsSkipped ? "TCS skip hua" : "TCS fail hua"}</div>` : `<div class="font-bold ${hasEcom ? "text-emerald-700" : "text-slate-400"} text-[13px]">${gpFmtInr(pd.ecomGross)}</div><div class="text-[10px] text-slate-400">TCS ${gpFmtInr(pd.ecomTcs)}</div>`) : '<span class="text-slate-300">—</span>'}</td>
                   <td class="py-3 px-3 align-middle text-center">${docCellHtml}</td>
                   <td class="py-3 px-3 align-middle text-center">${statusBadge}</td>
                   <td class="py-3 pl-3 pr-4 align-middle text-right">${gpNativePortalBtn(c)}${gpBuildActionCellHtml(c, st, ready, isExp, pd)}</td>
@@ -2102,24 +2106,34 @@
         }
       }
 
+      window.gpRefreshSavedJsonList = gpRefreshSavedJsonList;
+
       async function gpLoadAllSavedJson() {
         const sel = document.getElementById("gpSavedJsonSel");
         if (!sel) return;
         const opts = Array.from(sel.options).filter(o => o.value);
         if (!opts.length) return gpToast("⚠️ json folder khaali hai — pehle JSON page se “Drive me Save” karein.");
         gpToast(`⏳ ${opts.length} JSON Drive se load ho rahi hain…`);
-        let ok = 0;
+        const wantFp = gpGetSelectedFp();
+        let ok = 0, mismatch = 0, skipped = 0;
+        const matchedGstins = new Set();
         for (const o of opts) {
           try {
             const res = await postVerifiedToAppsScript({ action: "readGstr1Json", id: o.value });
-            if (!res.ok) continue;
+            if (!res.ok) { skipped++; continue; }
             const obj = JSON.parse(String((res.data && res.data.text) || "{}"));
-            if (gpApplyGstr1JsonObject((res.data && res.data.name) || o.textContent, obj, true)) ok++;
-          } catch (_) {}
+            const gstin = String(obj.gstin || "").trim().toUpperCase();
+            if (String(obj.fp || "").trim() !== wantFp) { mismatch++; continue; }
+            if (!gstin || matchedGstins.has(gstin)) { skipped++; continue; }
+            if (gpApplyGstr1JsonObject((res.data && res.data.name) || o.textContent, obj, true)) {
+              matchedGstins.add(gstin);
+              ok++;
+            } else skipped++;
+          } catch (_) { skipped++; }
         }
         gpUpdateFolderBanner();
         gpRenderSerialList();
-        gpToast(`☁️ ${ok}/${opts.length} JSON match ho gayi (baaki clients list me nahi mile ya parse fail).`);
+        gpToast(`☁️ ${ok} JSON selected period (${wantFp}) match hui${mismatch ? ` • ${mismatch} dusre period ki skip` : ""}${skipped ? ` • ${skipped} unmatched/invalid` : ""}.`);
       }
 
       async function gpLoadSavedJsonById(id) {

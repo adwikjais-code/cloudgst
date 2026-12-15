@@ -222,25 +222,19 @@
       saveClients();
     }
 
+    let storageQuotaWarningShown = false;
     function safeStorageSet(key, value) {
       try {
         localStorage.setItem(key, value);
         return true;
       } catch (e) {
-        // QuotaExceededError recovery: compact ya clear cached Master Etsy workbooks taaki critical data/password kabhi fail na ho
-        try {
-          if (typeof MASTER_ETSY_STORAGE_KEY !== "undefined" && key !== MASTER_ETSY_STORAGE_KEY) {
-            if (typeof saveMasterWorkbooks === "function") saveMasterWorkbooks();
-            try {
-              localStorage.setItem(key, value);
-              return true;
-            } catch (e2) {
-              localStorage.removeItem(MASTER_ETSY_STORAGE_KEY);
-              localStorage.setItem(key, value);
-              return true;
-            }
-          }
-        } catch (e3) {}
+        // Do not evict the Etsy Master Sheet: it can contain unsynced invoices and fees.
+        // The Master module persists its own fallback in IndexedDB; warn if another critical
+        // local record (clients/auth/settings) cannot be stored at all.
+        if (!storageQuotaWarningShown && typeof showToast === "function") {
+          storageQuotaWarningShown = true;
+          showToast("⚠️ Device storage full — app ka local save fail hua. Master Etsy backup rakhi hai; Sheets sync karein aur device storage free karein.");
+        }
         return false;
       }
     }
