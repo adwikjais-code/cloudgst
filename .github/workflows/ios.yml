@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.5.2
+  RELEASE_TAG: ios-v6.5.3
 
 jobs:
   build:
@@ -133,10 +133,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.5.2 — Separate GST Registration app)
+          ## CloudGST iPad / iPhone IPA (v6.5.3 — Separate GST Registration app)
 
           **GST Registration** now installs separately. Use its Share target for new registration documents.
-          CloudGST retains client documents, Etsy, fees, filing and portal tools. This release fixes Client page Files, WhatsApp, and Call/WhatsApp quick actions. Updating does not migrate or erase previous registration records.
+          CloudGST retains client documents, Etsy, fees, filing and portal tools. v6.5.3 fixes the Client page Files, WhatsApp, and Call/WhatsApp menus so they stay visible and tappable across platforms. Updating does not migrate or erase previous registration records.
           Install over your existing CloudGST installation, do not uninstall. See [setup](https://github.com/adwikjais-code/cloudgst/blob/main/docs/REGISTRATION_BASKETS.md).
           EOF
           cat verify_ios.md >> notes_ios.md
@@ -145,14 +145,14 @@ jobs:
           set -o pipefail
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.5.2 (Separate GST Registration app)" \
+            --title "CloudGST iPad / iPhone v6.5.3 (Separate GST Registration app)" \
             --notes-file notes_ios.md 2>&1 | tee publish.log || {
             echo "::error title=Release publish::$(tail -1 publish.log | cut -c1-220)"
             exit 1
           }
 
       - name: Save latest IPA to repo (raw download link)
-        if: env.RELEASE_TAG != 'ios-v6.5.2'
+        if: env.RELEASE_TAG != 'ios-v6.5.3'
         continue-on-error: true
         run: |
           cp CloudGST.ipa ios/prebuilt/CloudGST_Latest.ipa

@@ -206,11 +206,6 @@ nav.sticky::after {
 .shadow-md { box-shadow: var(--lg-shadow-2), var(--lg-inset) !important; }
 .shadow-lg, .shadow-xl { box-shadow: var(--lg-shadow-3), var(--lg-inset) !important; }
 
-.rounded-2xl, .rounded-xl, .rounded-lg {
-  /* Apple continuous-corner feel — halka highlight ring */
-  position: relative;
-}
-
 [class*="rounded-2xl"], [class*="rounded-xl"] {
   transition: box-shadow 0.35s var(--lg-ease), transform 0.35s var(--lg-ease);
 }
