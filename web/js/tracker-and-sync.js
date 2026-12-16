@@ -205,7 +205,7 @@
       // Fresh install (na strong password, na legacy PIN): seedha strong password set karao (no hardcoded fallback PIN)
       document.getElementById("deviceOtpOverlay").classList.add("hidden");
       if (!hasStrongPw() && !appPin) {
-        document.getElementById("pinLockOverlay").classList.remove("hidden");
+        document.getElementById("pinLockOverlay").classList.add("hidden");
         if (typeof openPwModal === "function") openPwModal("migrate");
         return;
       }
@@ -3849,7 +3849,8 @@
       document.getElementById("changePwTitle").textContent = isChange ? "Password Badlein" : (mode === "migrate" ? "Strong Password Banayein" : "Naya Password Set Karein");
       document.getElementById("changePwSub").textContent = isChange ? "Pehle purana password verify karein" : "Purana 6-digit PIN ab band hoga. Naya strong password zaroori hai.";
       // pinLockOverlay uses z-index 2147483647; setup/reset must render above it.
-      ov.style.zIndex = isChange ? "" : "2147483648";
+      if (!isChange) document.getElementById("pinLockOverlay").classList.add("hidden");
+      ov.style.zIndex = isChange ? "" : "60";
       ["oldPinInput","newPinInputSecure","confirmNewPinInput"].forEach(id => { const el = document.getElementById(id); el.value = ""; el.type = "password"; });
       document.getElementById("changePinErrorMsg").classList.add("hidden");
       renderMeter();
@@ -3874,6 +3875,7 @@
       const err = document.getElementById("pinErrorMsg");
       if (!hasStrongPw() && !appPin) {
         document.getElementById("pinInput").value = "";
+        document.getElementById("pinLockOverlay").classList.add("hidden");
         openPwModal("migrate");
         return;
       }

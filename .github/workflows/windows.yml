@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.4
+  RELEASE_TAG: windows-v6.6.5
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,9 +105,9 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.4 — Windows first-run password setup fix)
+          ## CloudGST Windows PC App (v6.6.5 — first-run password setup overlay hotfix)
 
-          Fixes first-run Protected Client Portal password setup on Windows: the setup dialog now opens above the lock screen after saved auth restoration, and a fresh user is routed to password creation instead of an unlock attempt.
+          Hotfix for first-run password setup: hide the unlock overlay before opening the new-password form so it cannot cover the form in Electron/Windows.
           EOF
           {
             echo '```'
@@ -121,5 +121,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.4 (Windows first-run password setup fix)" \
+            --title "CloudGST Windows PC v6.6.5 (first-run password setup overlay hotfix)" \
             --notes-file notes_win.md
