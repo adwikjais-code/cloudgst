@@ -261,7 +261,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             let isAttachment = disp.lowercased().contains("attachment")
                 || mime.contains("zip")
                 || mime.contains("octet-stream")
-                || mime.contains("json")
+                // Main-frame JSON page = raw JSON download. Subframe (iframe) JSON
+                // sirf portal ka API response hai — use file mat samjho.
+                || (mime.contains("json") && navigationResponse.isForMainFrame)
                 || !navigationResponse.canShowMIMEType
             if isAttachment {
                 decisionHandler(.download)
@@ -393,6 +395,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             W.__cg2bArmed=true;
             function capture2b(blob){
               if(W.__cg2bCaptureOff)return;
+              // Returns dashboard/search APIs ka JSON 2B file nahi hai: sirf 2B offline
+              // page (gstr2b.gst.gov.in) ya kisi 2B action (arm2b) ke baad hi capture karo.
+              if(!(W.__cg2bClick||/^https:\/\/gstr2b\.gst\.gov\.in\//i.test(String(location.href||''))))return;
               if(!blob||blob.size<40||blob.size>25*1024*1024)return;
               blob.slice(0,65536).arrayBuffer().then(function(buf){
                 var bytes=new Uint8Array(buf),head=new TextDecoder().decode(bytes).replace(/^\uFEFF/,'');
@@ -802,9 +807,11 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         // Only arm on a 2B action. Observe the portal's own binary response when
         // WebKit never sees a navigation or an object URL. Never replay the request.
         function arm2b(){
+          W.__cg2bClick=1;
           if(W.__cg2bArmed)return;
           W.__cg2bArmed=true;
           function capture(blob){
+            if(!(W.__cg2bClick||/^https:\\/\\/gstr2b\\.gst\\.gov\\.in\\//i.test(String(location.href||''))))return;
             if(!blob||blob.size<40||blob.size>25*1024*1024)return;
             blob.slice(0,65536).arrayBuffer().then(buf=>{
               var bytes=new Uint8Array(buf),head=new TextDecoder().decode(bytes).replace(/^\\uFEFF/,'');
