@@ -3533,7 +3533,11 @@
         } else {
           idbSetSec(AUTH_KEY, readAuthRaw());
         }
-      } catch (e) {}
+      } catch (e) {} finally {
+        // Wait for IndexedDB's saved auth to restore before deciding whether this is
+        // a first-run setup or an existing-password unlock.
+        try { checkDeviceAndAuthenticate(); } catch (_) {}
+      }
     })();
 
     const isEnc = v => typeof v === "string" && (v.indexOf("enc:v1:") === 0 || v.indexOf("enc:d1:") === 0);
@@ -3844,7 +3848,8 @@
       document.getElementById("cancelChangePinBtn").classList.toggle("hidden", !isChange);
       document.getElementById("changePwTitle").textContent = isChange ? "Password Badlein" : (mode === "migrate" ? "Strong Password Banayein" : "Naya Password Set Karein");
       document.getElementById("changePwSub").textContent = isChange ? "Pehle purana password verify karein" : "Purana 6-digit PIN ab band hoga. Naya strong password zaroori hai.";
-      ov.style.zIndex = isChange ? "" : "60"; // migrate/reset me lock screen ke upar
+      // pinLockOverlay uses z-index 2147483647; setup/reset must render above it.
+      ov.style.zIndex = isChange ? "" : "2147483648";
       ["oldPinInput","newPinInputSecure","confirmNewPinInput"].forEach(id => { const el = document.getElementById(id); el.value = ""; el.type = "password"; });
       document.getElementById("changePinErrorMsg").classList.add("hidden");
       renderMeter();
@@ -3867,6 +3872,11 @@
     document.getElementById("pinUnlockForm").addEventListener("submit", async e => {
       e.preventDefault();
       const err = document.getElementById("pinErrorMsg");
+      if (!hasStrongPw() && !appPin) {
+        document.getElementById("pinInput").value = "";
+        openPwModal("migrate");
+        return;
+      }
       if (lockLeft() > 0) { refreshLockUI(); return; }
       const entered = document.getElementById("pinInput").value;
       let ok;
