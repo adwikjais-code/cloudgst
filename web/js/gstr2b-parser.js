@@ -427,7 +427,9 @@
       let json;
       try { json = JSON.parse(decodeBase64Utf8(raw.slice(raw.indexOf(",") + 1)).replace(/^\uFEFF/, "")); }
       catch (_) { throw new Error("GSTR-2B JSON adhoori ya invalid hai. Save roka gaya."); }
-      check(json?.data || json);
+      const doc = json?.data || json;
+      check(doc);
+      if (!doc.docdata && !doc.itcsumm) throw new Error("GSTR-2B JSON incomplete. Save roka gaya.");
     }
     if (g2b.summary?.gstin || g2b.summary?.rtnprd) check(g2b.summary);
   }
