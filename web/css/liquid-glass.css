@@ -534,3 +534,78 @@ details[open] > summary { border-bottom: 1px solid rgba(148, 163, 184, 0.18); }
     }
   }
 }
+
+/* v6.4.x FIX: iPadOS/iOS 26 Liquid Glass — <body class="bg-slate-50"> ko .bg-slate-50 rule se backdrop-filter mil raha tha.
+   backdrop-filter wala element apne andar ke position:fixed elements ka containing block ban jata hai, isliye
+   Files / WhatsApp / Contact popup scroll offset jitna upar (screen ke top par) khul rahe the.
+   html/body par kabhi filter/transform nahi hona chahiye. */
+html, body, body.bg-slate-50, body.bg-slate-100, body.bg-white {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  filter: none !important;
+  transform: none !important;
+  perspective: none !important;
+  contain: none !important;
+}
+
+/* FIX: Liquid Glass me .bg-white card par backdrop-filter lagne se wo apna alag stacking context ban jata hai,
+   isliye card ke andar ka dropdown (Apply Default Rate etc.) neeche wale cards ke PICHHE chala jata tha.
+   Jis card me dropdown khula ho, use upar (z-index) utha do. */
+.bg-white:has([id$="DropdownPanel"]:not(.hidden)),
+.bg-slate-50:has([id$="DropdownPanel"]:not(.hidden)),
+.bg-slate-100:has([id$="DropdownPanel"]:not(.hidden)),
+div:has(> #feeRatesDropdownWrap > #feeRatesDropdownPanel:not(.hidden)) {
+  position: relative;
+  z-index: 60 !important;
+}
+
+/* ==========================================================================
+   GLOBAL FIX (iPad Liquid Glass): popup / dropdown / menu "peeche" ya "upar" khulne ki problem
+   --------------------------------------------------------------------------
+   Kaaran: backdrop-filter (aur animation ka bacha hua transform) wale element apna alag
+   stacking context + position:fixed ka containing block ban jate hain. Cards (.bg-white etc.)
+   par blur tha, isliye unke andar ke dropdown neeche ke cards ke peeche chhup jate the.
+   Fix: generic card/container classes se blur hata diya (tint wahi rahta hai), popups ko solid
+   background diya taaki piche ka content na dikhe, aur modal animation ke baad transform nahi rakhta.
+   Blur sirf nav, modal dialog, toast, FAB, inputs jaise "leaf" elements par rehta hai.
+   ========================================================================== */
+.bg-white, .bg-slate-50, .bg-slate-100, details {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.bg-white { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.bg-slate-50, .bg-slate-100 { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* Popups / dropdowns / menus: solid (blur ke bina translucent glass me piche ka text dikhta hai) */
+.absolute.bg-white, .absolute.bg-slate-50,
+.fixed.bg-white:not(.inset-0),
+.bg-white[class*="z-"]:not(.inset-0),
+[id$="Dropdown"], [id$="DropdownPanel"], [id$="Menu"], [id$="Panel"].absolute,
+#addClientMenu, #upiSettingsPanel, #jsonClientSearchDropdown, #masterClientSearchDropdown {
+  background: #ffffff !important;
+  color: #0f172a;
+  box-shadow: var(--lg-shadow-3), var(--lg-inset) !important;
+}
+@media (prefers-color-scheme: dark) {
+  .absolute.bg-white, .absolute.bg-slate-50,
+  .fixed.bg-white:not(.inset-0),
+  .bg-white[class*="z-"]:not(.inset-0),
+  [id$="Dropdown"], [id$="DropdownPanel"], [id$="Menu"], [id$="Panel"].absolute,
+  #addClientMenu, #upiSettingsPanel, #jsonClientSearchDropdown, #masterClientSearchDropdown {
+    background: #1c2030 !important;
+    color: #eef1f8;
+  }
+}
+
+/* Dropdown ke upar ke cards me wahi popup aane par card ko upar rakho (pehle wala rule + sab dropdown) */
+.bg-white:has([id$="Dropdown"]:not(.hidden)),
+.bg-white:has([id$="Panel"].absolute:not(.hidden)),
+.bg-white:has(#addClientMenu:not(.hidden)) {
+  position: relative;
+  z-index: 60 !important;
+}
+
+/* Modal animation ke baad transform chhodna band (warna dialog ke andar ke fixed elements bhatakte hain) */
+[id$="ModalOverlay"] > div, [id$="Overlay"].fixed > div, .fixed.inset-0 > div {
+  animation-fill-mode: backwards !important;
+}

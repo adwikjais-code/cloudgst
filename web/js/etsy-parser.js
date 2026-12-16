@@ -470,6 +470,21 @@
       return await r.json();
     }
 
+    // Fixed-position coordinates can be shifted by iOS WebKit containing blocks.
+    // Measure after placement and correct the rendered viewport delta, matching CloudGST_27.ipa.
+    function fixMenuToViewport(menu, wantLeft, wantTop) {
+      try {
+        menu.style.left = wantLeft + "px";
+        menu.style.top = wantTop + "px";
+        const r = menu.getBoundingClientRect();
+        const dx = wantLeft - r.left, dy = wantTop - r.top;
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+          menu.style.left = (wantLeft + dx) + "px";
+          menu.style.top = (wantTop + dy) + "px";
+        }
+      } catch (_) {}
+    }
+
     function openFilesMenu(sr, anchorBtn) {
       if (filesMenuEl && filesMenuSr === sr) { closeFilesMenu(); return; }
       closeFilesMenu();
@@ -501,8 +516,7 @@
       let left = Math.min(Math.max(8, rect.right - mw), window.innerWidth - mw - 8);
       let top = rect.bottom + 6;
       if (top + mh > window.innerHeight - 8) top = Math.max(8, rect.top - mh - 6);
-      menu.style.left = left + "px";
-      menu.style.top = top + "px";
+      fixMenuToViewport(menu, left, top);
 
       menu.querySelectorAll("[data-files-action]").forEach(b => {
         b.addEventListener("click", () => {
@@ -613,8 +627,11 @@
         '<button type="button" class="contact-wa-action w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-emerald-50 text-slate-800 transition text-left"><span class="text-emerald-600">' + WA_ICON_SVG + '</span><span class="text-xs font-bold">WhatsApp message</span></button>';
       document.body.appendChild(menu);
       const rect=anchorBtn.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight;
-      menu.style.left=Math.min(Math.max(8,rect.left),window.innerWidth-mw-8)+"px";
-      menu.style.top=(rect.bottom+mh+8<window.innerHeight?rect.bottom+5:Math.max(8,rect.top-mh-5))+"px";
+      fixMenuToViewport(
+        menu,
+        Math.min(Math.max(8, rect.left), window.innerWidth - mw - 8),
+        rect.bottom + mh + 8 < window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - mh - 5),
+      );
       menu.querySelector(".contact-wa-action").addEventListener("click",()=>{
         closeFilesMenu(); if(!raw || raw.length<10){showToast("Client ka mobile number valid nahi hai!");return;}
         const ph=raw.length===10?"91"+raw:raw;
@@ -663,8 +680,7 @@
       let left = Math.min(Math.max(8, rect.right - mw), window.innerWidth - mw - 8);
       let top = rect.bottom + 6;
       if (top + mh > window.innerHeight - 8) top = Math.max(8, rect.top - mh - 6);
-      menu.style.left = left + "px";
-      menu.style.top = top + "px";
+      fixMenuToViewport(menu, left, top);
 
       menu.querySelectorAll("[data-wa-action]").forEach(b => {
         b.addEventListener("click", () => {

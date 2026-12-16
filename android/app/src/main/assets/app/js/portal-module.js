@@ -828,7 +828,7 @@
           const sub = !!st._submittingCap;
           return `<div class="inline-flex flex-wrap items-center gap-1.5 justify-end">
             <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${isUp ? "bg-purple-100 text-purple-800" : "bg-slate-200 text-slate-700"}">${isUp ? "GSTR-1" : "Fetch"}</span>
-            <img src="${st.captchaBase64}" alt="Captcha" class="h-9 rounded-lg border border-slate-300 bg-white px-1 object-contain" />
+            <img src="${st.captchaBase64}" alt="Captcha" style="height:64px;min-width:180px" class="rounded-lg border border-slate-300 bg-white px-1 object-contain" />
             <input type="text" autocomplete="off" inputmode="${window.__cgExtKb ? "none" : "text"}" placeholder="Code" value="${gpEsc(st._capDraft || "")}" ${sub ? "disabled" : ""} class="gp-cap-inp w-20 px-2 py-1.5 rounded-lg border ${isUp ? "border-purple-400" : "border-indigo-400"} text-xs font-mono bg-white outline-none" data-k="${gpEsc(c.clientKey)}" />
             <button type="button" ${sub ? "disabled" : ""} class="gp-cap-submit-btn px-2.5 py-1.5 rounded-lg ${isUp ? "bg-purple-600 hover:bg-purple-700" : "bg-emerald-600 hover:bg-emerald-700"} text-white text-[11px] font-semibold" data-k="${gpEsc(c.clientKey)}">${sub ? "⏳" : (isUp ? "Upload" : "Go")}</button>
             <button type="button" class="gp-cap-reload-btn px-1.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px]" data-k="${gpEsc(c.clientKey)}" title="Refresh Captcha">🔄</button>
@@ -1132,6 +1132,12 @@
           inp.addEventListener("input", () => {
             gpGetState(inp.getAttribute("data-k"))._capDraft = inp.value;
             gpMarkDirectCapKey(inp.value.slice(-1));
+            // 6 ank poore hote hi auto submit
+            const st = gpGetState(inp.getAttribute("data-k"));
+            if (/^\d{6}$/.test(inp.value.trim()) && !st._submittingCap) {
+              gpHoldKbFocus();
+              gpSubmitCaptchaForClient(inp.getAttribute("data-k"));
+            }
           });
           inp.addEventListener("keydown", (ev) => {
             gpMarkDirectCapKey(ev.key || "");
@@ -2871,7 +2877,7 @@
               gpRenderSerialList();
             }
           };
-          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 200000, is2b ? progress : null, signal).then((r) => {
+          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 330000, is2b ? progress : null, signal).then((r) => {
             const result = !is2b ? 'ok' : r.notGenerated2b ? '2B unavailable' : r.gstr2b?.zipBase64 ? '2B ZIP received' : r.gstr2b?.jsonBase64 ? '2B JSON received' : '2B no file';
             gpPhoneDbg("T" + (s + 1) + " " + result); resolve(r); },
             (e) => { gpPhoneDbg("T" + (s + 1) + " fail code=" + gpPhoneDebugErrorCode(e)); reject(e); });

@@ -11,6 +11,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     // v6.3.38: NO fake desktop UA — WebView uses its natural Safari-matching UA (portal WAF accepts it).
     private static let tickDelay: TimeInterval = 2.4
     private static let hardTimeoutSec: TimeInterval = 165
+    private static let twoBTimeoutSec: TimeInterval = 300
 
     private let slot: Int
     private let dataStore: WKWebsiteDataStore
@@ -198,6 +199,12 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if urlStr.isEmpty || urlStr == "about:blank" { return }
         injectBlobShim(webView)
         scheduleTick(delay: 0.9)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard !finished else { return }
+        let currentStep = lastStep.isEmpty ? stage : lastStep
+        deliver(reqId, err(code: "web_content_terminated", message: "GST portal ka hidden WebView band ho gaya (step: \(currentStep)). App dobara khol kar fetch karein."))
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -412,7 +419,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             }
         }
         timeoutWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hardTimeoutSec, execute: work)
+        let timeout = fetching2b ? Self.twoBTimeoutSec : Self.hardTimeoutSec
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: work)
     }
 
     private func cancelTimers() {
@@ -498,7 +506,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 if self.fetching2b, let id = self.reqId { self.reportStep?(id, "retry_returns") }
                 wv.load(URLRequest(url: Self.authDashboard))
             }
-            if self.ticks >= 60 {
+            if self.ticks >= (self.fetching2b ? 120 : 60) {
                 if self.fetching2b { self.fail2bTimeout(); return }
                 self.deliver(self.reqId, self.err(code: "timeout", message: "Phone mode: portal ne jawab nahi diya (aakhri: \(self.lastToken))\(self.diagText())"))
                 return
@@ -509,7 +517,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private func handleBytes(_ data: Data) {
         guard !finished else { return }
-        if !fyLabel.hasPrefix("TCS|"), data.starts(with: [0x50, 0x4b]) {
+        if !fyLabel.hasPrefix("TCS|"), data.starts(with: [0x50, 0x4b]), Self.jsonEntryCount(data) > 1 {
             let archive: [String: Any] = ["zipBase64": data.base64EncodedString(), "bytes": data.count]
             deliver(reqId, Self.jsonString(["ok": true, "source": "phone", "warnings": [String](), "gstr2b": archive]))
             return
@@ -790,6 +798,21 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if n.isEmpty { n = "GSTR1.json" }
         if !n.lowercased().hasSuffix(".json") { n += ".json" }
         if n.count > 80 { n = String(n.suffix(80)) }
+        return n
+    }
+
+    /// ZIP central directory me ".json" entries gin-ta hai.
+    private static func jsonEntryCount(_ data: Data) -> Int {
+        let b = [UInt8](data)
+        var i = 0, n = 0
+        while i + 46 <= b.count {
+            if b[i] == 0x50, b[i+1] == 0x4b, b[i+2] == 1, b[i+3] == 2 {
+                let len = Int(b[i+28]) | (Int(b[i+29]) << 8)
+                if i + 46 + len <= b.count,
+                   String(decoding: b[(i+46)..<(i+46+len)], as: UTF8.self).lowercased().hasSuffix(".json") { n += 1 }
+                i += 46 + len
+            } else { i += 1 }
+        }
         return n
     }
 
