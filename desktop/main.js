@@ -14,6 +14,8 @@ const registrationApp = require('./package.json').name === 'gst-registration';
 const PREFERRED_PORT = registrationApp ? 18473 : 18472;
 
 let mainWin = null;
+let mainWinCreation = null;
+let appIsQuitting = false;
 let regWinRef = null;
 let assetServer = null;
 let serverPort = PREFERRED_PORT;
@@ -706,7 +708,22 @@ function registerIpc() {
 }
 
 async function createMainWindow() {
-  const indexUrl = await startAssetServer(resolveAppDir());
+  if (appIsQuitting) return null;
+  if (mainWin && !mainWin.isDestroyed()) return mainWin;
+  if (mainWinCreation) return mainWinCreation;
+  mainWinCreation = createMainWindowInstance();
+  try {
+    return await mainWinCreation;
+  } finally {
+    mainWinCreation = null;
+  }
+}
+
+async function createMainWindowInstance() {
+  const indexUrl = (assetServer && assetServer.listening)
+    ? `http://127.0.0.1:${serverPort}/index.html`
+    : await startAssetServer(resolveAppDir());
+  if (appIsQuitting) return null;
   const win = new BrowserWindow({
     width: 1360,
     height: 860,
@@ -779,6 +796,9 @@ async function createMainWindow() {
 
   win.loadURL(indexUrl).catch(() => {});
   mainWin = win;
+  win.once("closed", () => {
+    if (mainWin === win) mainWin = null;
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -786,18 +806,29 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (mainWin) {
-      if (mainWin.isMinimized()) mainWin.restore();
-      mainWin.focus();
+    if (appIsQuitting) return;
+    try {
+      if (mainWin && !mainWin.isDestroyed()) {
+        if (mainWin.isMinimized()) mainWin.restore();
+        mainWin.show();
+        mainWin.focus();
+        return;
+      }
+    } catch (_) {
+      mainWin = null;
+    }
+    if (app.isReady()) {
+      createMainWindow().catch(err => console.error("CloudGST window reopen failed:", err));
     }
   });
 
   app.whenReady().then(() => {
     registerIpc();
-    createMainWindow();
-  });
+    return createMainWindow();
+  }).catch(err => console.error("CloudGST startup failed:", err));
 
   app.on("before-quit", () => {
+    appIsQuitting = true;
     for (let i = 0; i < MAX_SLOTS; i++) {
       try {
         if (phoneLogins[i]) phoneLogins[i].destroy();

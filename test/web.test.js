@@ -24,6 +24,16 @@ test("web/js/*.js: every modular client script has valid JavaScript syntax", () 
   }
 });
 
+test("Windows relaunch safely handles destroyed main windows", () => {
+  const main = fs.readFileSync(path.join(ROOT, "desktop", "main.js"), "utf8");
+  const secondInstance = main.match(/app\.on\("second-instance", \(\) => \{([\s\S]*?)\n  \}\);/);
+  assert.ok(secondInstance, "desktop must register its single-instance handler");
+  assert.match(secondInstance[1], /mainWin && !mainWin\.isDestroyed\(\)/);
+  assert.match(secondInstance[1], /appIsQuitting/);
+  assert.match(main, /win\.once\("closed", \(\) => \{[\s\S]*?mainWin = null/);
+  assert.match(main, /mainWinCreation/);
+});
+
 test("portal serial-list TCS skipped status is declared in the row scope", () => {
   const portalSrc = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
   const rowScope = portalSrc.match(/tbody\.innerHTML = list\.length \? list\.map\(c => \{([\s\S]*?)\n\s*const _errLog = gpErrLogGet/);

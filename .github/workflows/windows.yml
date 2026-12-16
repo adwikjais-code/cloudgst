@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.6
+  RELEASE_TAG: windows-v6.6.7
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,9 +105,9 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.6 — TCS sync-render error fix)
+          ## CloudGST Windows PC App (v6.6.7 — safe window shutdown and relaunch)
 
-          Fixes the TCS status row rendering error that could be caught as a Sheet sync failure across desktop and mobile clients.
+          Prevents the Windows main process from calling methods on a destroyed window during close/relaunch; safely recreates the main window on a second-instance event.
           EOF
           {
             echo '```'
@@ -121,5 +121,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.6 (TCS sync-render error fix)" \
+            --title "CloudGST Windows PC v6.6.7 (safe window shutdown and relaunch)" \
             --notes-file notes_win.md
