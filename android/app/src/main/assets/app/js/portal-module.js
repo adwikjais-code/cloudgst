@@ -976,6 +976,7 @@
               const st = gpGetState(c.clientKey);
               const pd = gpGetActivePortalData(c);
               const ready = !!(c.portalId && c.rawPassword);
+              const isTcsSkipped = !!pd && String(pd.gstr2bStatus || st.gstr2bStatus || "").includes("TCS_SKIPPED");
               const isExp = !!pd && gpExpanded.has(c.clientKey);
               const itcSum = pd ? (Number(pd.igst || 0) + Number(pd.cgst || 0) + Number(pd.sgst || 0) + Number(pd.cess || 0)) : 0;
               const hasEcom = !!(pd && !(pd.missing && pd.missing.tcs) && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));

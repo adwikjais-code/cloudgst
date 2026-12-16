@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.5
+  RELEASE_TAG: windows-v6.6.6
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,9 +105,9 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.5 — first-run password setup overlay hotfix)
+          ## CloudGST Windows PC App (v6.6.6 — TCS sync-render error fix)
 
-          Hotfix for first-run password setup: hide the unlock overlay before opening the new-password form so it cannot cover the form in Electron/Windows.
+          Fixes the TCS status row rendering error that could be caught as a Sheet sync failure across desktop and mobile clients.
           EOF
           {
             echo '```'
@@ -121,5 +121,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.5 (first-run password setup overlay hotfix)" \
+            --title "CloudGST Windows PC v6.6.6 (TCS sync-render error fix)" \
             --notes-file notes_win.md

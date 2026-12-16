@@ -24,6 +24,14 @@ test("web/js/*.js: every modular client script has valid JavaScript syntax", () 
   }
 });
 
+test("portal serial-list TCS skipped status is declared in the row scope", () => {
+  const portalSrc = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
+  const rowScope = portalSrc.match(/tbody\.innerHTML = list\.length \? list\.map\(c => \{([\s\S]*?)\n\s*const _errLog = gpErrLogGet/);
+  assert.ok(rowScope, "portal serial-list row renderer should be present");
+  assert.match(rowScope[1], /const isTcsSkipped = .*pd\.gstr2bStatus \|\| st\.gstr2bStatus/);
+  assert.match(rowScope[1], /isTcsSkipped \? "E-Com \/ TCS is fetch me select nahi tha"/);
+});
+
 test("gstr2b-parser: extracts GST Portal iamt/camt/samt/csamt (fixes Phone-mode ₹0 tax bug)", () => {
   const portal2b = {
     data: {
