@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.5.6
+  RELEASE_TAG: windows-v6.5.7
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,10 +105,10 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.5.6 — Separate GST Registration app)
+          ## CloudGST Windows PC App (v6.5.7 — Separate GST Registration app)
 
           **GST Registration** now installs separately. Use its Share target for new registration documents.
-          CloudGST retains client documents, Etsy, fees, filing and portal tools. v6.5.6 fixes displaced Client Files, Contact, and WhatsApp menus on iOS by preventing the Liquid Glass backdrop filter on the page body from shifting fixed-position menus away from the tapped row; it preserves the known-working CloudGST_30.ipa placement behavior. Updating does not migrate or erase previous registration records.
+          CloudGST retains client documents, Etsy, fees, filing and portal tools. v6.5.7 hardens iPad Liquid Glass surfaces: dropdowns and action menus use opaque theme-aware backgrounds, glass blur is removed from card surfaces that can interfere with overlays, and client-action menus correct their rendered viewport position using the CloudGST_27.ipa behavior. Device-level visual verification is still recommended. Updating does not migrate or erase previous registration records.
           Install over your existing CloudGST installation, do not uninstall. See [setup](https://github.com/adwikjais-code/cloudgst/blob/main/docs/REGISTRATION_BASKETS.md).
           EOF
           {
@@ -123,5 +123,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.5.6" \
+            --title "CloudGST Windows PC v6.5.7" \
             --notes-file notes_win.md
