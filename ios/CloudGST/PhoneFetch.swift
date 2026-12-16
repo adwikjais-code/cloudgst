@@ -339,7 +339,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           }
           if(!W.__cgBlobShim){
             W.__cgBlobShim=1;
-            if(typeof W.__cgBlobB64!=='string')W.__cgBlobB64='';
+            if(typeof window.__cgBlobB64!=='string')window.__cgBlobB64='';
             var map={};var origCreate=URL.createObjectURL;
             URL.createObjectURL=function(b){
               var u=origCreate.call(URL,b);
@@ -779,7 +779,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if((iF&&ot.includes(FY))||(iQ&&qn&&(ot.includes('QUARTER '+qn)||qR[qn].test(ot)))||(!iF&&!iQ&&(ot.includes(MONF)||(mR&&mR.test(ot))))){
         if(sl.selectedIndex-o)sl.selectedIndex=o,sl.dispatchEvent(new Event('change',{bubbles:1})),ch=1;break;}}});
         return ch?O('SETTING'):checkOnly?'':(sv=fv(bs,/^SEARCH$/i))?(sv.click(),O('SEARCHED')):O('DASH');};
-        if(FY.startsWith('TCS|')){FY=FY.slice(4);W.__cg2bCaptureOff=true;
+        W.__cg2bCaptureOff=FY.startsWith('TCS|');
+        if(FY.startsWith('TCS|')){FY=FY.slice(4);
         var si=B.search(/TCS Credit Received - Summary/i),sb2=si<0?'':B.slice(si,si+1500),
         hG=/\\d{2}[A-Z]{5}\\d{4}[A-Z]\\w{3}/i.test(sb2);
         if(si>=0){
@@ -793,7 +794,6 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return cl(m==1?sv:m==2?cr:Q('*',cr).find(x=>/records/i.test(F(x))&&!x.children.length)||cr);}
         if(/tdstcs|TDS and TCS/i.test(href+B)){if(sv=fv(bs,/PREPARE ONLINE|^VIEW\\b/i))return cl(sv);if(sv=P(Q('select')))return sv;}
         return (sv=Q('a').find(a=>/TDS and TCS|tdstcs/i.test(F(a)+a.href))||fv(al,/^(RETURNS|SERVICES)$/i))?cl(sv):O('NONE');}
-        W.__cg2bCaptureOff=false;
         var norm2b=s=>s.replace(/GSTR[\\s‐‑–-]*(\\d)/gi,'GSTR-$1'),body2b=norm2b(B);
         var offline2b=/^https:\\/\\/gstr2b\\.gst\\.gov\\.in\\//i.test(href)||/offline download for GSTR-2B/i.test(body2b);
         var dashboard=href.includes('/returns')&&fv(bs,/^SEARCH$/i),sels=Q('select');
