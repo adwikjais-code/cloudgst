@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.6.0
+  RELEASE_TAG: ios-v6.6.1
 
 jobs:
   build:
@@ -133,11 +133,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.6.0 — Separate GST Registration app)
+          ## CloudGST iPad / iPhone IPA (v6.6.1 — Phone GSTR-2B fetch reliability)
 
-          **GST Registration** now installs separately. Use its Share target for new registration documents.
-          CloudGST retains client documents, Etsy, fees, filing and portal tools. v6.6.0 hardens iPad Liquid Glass surfaces: dropdowns and action menus use opaque theme-aware backgrounds, glass blur is removed from card surfaces that can interfere with overlays, and client-action menus correct their rendered viewport position using the CloudGST_27.ipa behavior. Device-level visual verification is still recommended. Updating does not migrate or erase previous registration records.
-          Install over your existing CloudGST installation, do not uninstall. See [setup](https://github.com/adwikjais-code/cloudgst/blob/main/docs/REGISTRATION_BASKETS.md).
+          Fixes the phone-mode GSTR-2B JSON handoff by capturing the portal's own JSON/ZIP response when WebKit does not expose a download, extending the fetch window, and reporting hidden WebView termination with the current stage. The phone fetch now keeps polling long enough for native completion and offers clearer failures instead of silently stalling.
+          Install over your existing CloudGST installation. Existing registration records are not migrated or erased by this update.
           EOF
           cat verify_ios.md >> notes_ios.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
@@ -145,7 +144,7 @@ jobs:
           set -o pipefail
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.6.0 (Separate GST Registration app)" \
+            --title "CloudGST iPad / iPhone v6.6.1 (Phone GSTR-2B fetch reliability)" \
             --notes-file notes_ios.md 2>&1 | tee publish.log || {
             echo "::error title=Release publish::$(tail -1 publish.log | cut -c1-220)"
             exit 1

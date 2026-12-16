@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.6.0
+  RELEASE_TAG: android-v6.6.1
 
 jobs:
   build:
@@ -120,19 +120,18 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.6.0 — Separate GST Registration app)
+          ## CloudGST Android APK (v6.6.1 — Phone GSTR-2B fetch reliability)
 
-          **GST Registration** now installs separately. Use its Share target for new registration documents.
-          CloudGST retains client documents, Etsy, fees, filing and portal tools. v6.6.0 hardens iPad Liquid Glass surfaces: dropdowns and action menus use opaque theme-aware backgrounds, glass blur is removed from card surfaces that can interfere with overlays, and client-action menus correct their rendered viewport position using the CloudGST_27.ipa behavior. Device-level visual verification is still recommended. Updating does not migrate or erase previous registration records.
-          Install over your existing CloudGST installation, do not uninstall. See [setup](https://github.com/adwikjais-code/cloudgst/blob/main/docs/REGISTRATION_BASKETS.md).
+          Fixes the phone-mode GSTR-2B JSON handoff by capturing the portal's own JSON/ZIP response when WebKit does not expose a download, extending the fetch window, and reporting hidden WebView termination with the current stage. Includes the iOS phone-fetch recovery and updated shared portal assets.
+          Install over your existing CloudGST installation; do not uninstall. Existing registration records are not migrated or erased by this update.
           EOF
-          cp CloudGST.apk CloudGST-v6.6.0.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_6_0.zip" app)
-          ls -lh "CloudGST-v6.6.0.apk" "CloudGST_web_v6_6_0.zip"
+          cp CloudGST.apk CloudGST-v6.6.1.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_6_1.zip" app)
+          ls -lh "CloudGST-v6.6.1.apk" "CloudGST_web_v6_6_1.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.6.0.apk" "CloudGST.apk" "CloudGST_web_v6_6_0.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.6.1.apk" "CloudGST.apk" "CloudGST_web_v6_6_1.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.6.0 (Separate GST Registration app)" \
+            --title "CloudGST Android v6.6.1 (Phone GSTR-2B fetch reliability)" \
             --notes-file notes.md

@@ -2877,7 +2877,7 @@
               gpRenderSerialList();
             }
           };
-          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 200000, is2b ? progress : null, signal).then((r) => {
+          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 330000, is2b ? progress : null, signal).then((r) => {
             const result = !is2b ? 'ok' : r.notGenerated2b ? '2B unavailable' : r.gstr2b?.zipBase64 ? '2B ZIP received' : r.gstr2b?.jsonBase64 ? '2B JSON received' : '2B no file';
             gpPhoneDbg("T" + (s + 1) + " " + result); resolve(r); },
             (e) => { gpPhoneDbg("T" + (s + 1) + " fail code=" + gpPhoneDebugErrorCode(e)); reject(e); });
