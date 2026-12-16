@@ -509,7 +509,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private func handleBytes(_ data: Data) {
         guard !finished else { return }
-        if !fyLabel.hasPrefix("TCS|"), data.starts(with: [0x50, 0x4b]) {
+        if !fyLabel.hasPrefix("TCS|"), data.starts(with: [0x50, 0x4b]), Self.jsonEntryCount(data) > 1 {
             let archive: [String: Any] = ["zipBase64": data.base64EncodedString(), "bytes": data.count]
             deliver(reqId, Self.jsonString(["ok": true, "source": "phone", "warnings": [String](), "gstr2b": archive]))
             return
@@ -629,7 +629,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if(href.includes('/login')||D.querySelector('[type=password]'))return O('LOGIN');
         var B=F(D.body);
         if(/access.?denied/i.test(href+B))return !W.__cA?(W.__cA=1,location.href='https://services.gst.gov.in/services/auth/dashboard',O('OPENING')):O('LOGIN');
-        if(FY.startsWith('TCS|')||(!W.__cG&&!href.includes('gstr2b.gst.gov.in')))Q('.modal button').forEach(b=>V(b)&&/REMIND|SKIP|CLOSE/i.test(F(b))&&b.click());
+        Q('.modal button').forEach(b=>V(b)&&/REMIND|SKIP|CLOSE/i.test(F(b))&&b.click());
         var bs=Q('button,a'),al=Q('a,button,span,li');
         var P=(ss,checkOnly)=>{if(!ss.length)return '';var ch=0,qn=('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9|0)+1,
         qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>2?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):0;
@@ -652,97 +652,25 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return cl(m==1?sv:m==2?cr:Q('*',cr).find(x=>/records/i.test(F(x))&&!x.children.length)||cr);}
         if(/tdstcs|TDS and TCS/i.test(href+B)){if(sv=fv(bs,/PREPARE ONLINE|^VIEW\\b/i))return cl(sv);if(sv=P(Q('select')))return sv;}
         return (sv=Q('a').find(a=>/TDS and TCS|tdstcs/i.test(F(a)+a.href))||fv(al,/^(RETURNS|SERVICES)$/i))?cl(sv):O('NONE');}
-        var norm2b=s=>s.replace(/GSTR[\\s‐‑–-]*(\\d)/gi,'GSTR-$1'),body2b=norm2b(B);
-        var offline2b=/^https:\\/\\/gstr2b\\.gst\\.gov\\.in\\//i.test(href)||/offline download for GSTR-2B/i.test(body2b);
-        var dashboard=href.includes('/returns')&&fv(bs,/^SEARCH$/i),sels=Q('select');
-        var usable=e=>V(e)&&!e.disabled&&!(e.getAttribute&&e.getAttribute('aria-disabled')==='true');
-        // Only arm on a 2B action. Observe the portal's own binary response when
-        // WebKit never sees a navigation or an object URL. Never replay the request.
-        function arm2b(){
-          if(W.__cg2bArmed)return;
-          W.__cg2bArmed=true;
-          function capture(blob){
-            if(!blob||blob.size<40||blob.size>25*1024*1024)return;
-            blob.slice(0,4096).arrayBuffer().then(buf=>{
-              var bytes=new Uint8Array(buf),head=new TextDecoder().decode(bytes);
-              var zip=bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;
-              if(!zip&&!(/^\\s*\\{/.test(head)&&/"gstin"\\s*:/i.test(head)&&/"(?:rtnprd|fp)"\\s*:/i.test(head)))return;
-              var reader=new FileReader();
-              reader.onload=()=>{W.__cgBlobB64=String(reader.result||'').split(',')[1]||'';};
-              reader.readAsDataURL(blob);
-            }).catch(()=>{});
-          }
-          if(W.XMLHttpRequest){
-            var proto=W.XMLHttpRequest.prototype,send=proto.send;
-            proto.send=function(){
-              this.addEventListener('load',function(){try{
-                if(this.status!==200)return;
-                if(this.responseType==='blob')capture(this.response);
-                if(this.responseType==='arraybuffer')capture(new Blob([this.response]));
-              }catch(e){}},{once:true});
-              return send.apply(this,arguments);
-            };
-          }
-          if(W.fetch){
-            var orig=W.fetch;
-            W.fetch=function(){
-              var result=orig.apply(this,arguments);
-              result.then(r=>{
-                if(r.status===200&&/zip|octet-stream|attachment|application\\/json/i.test([r.headers.get('content-type'),r.headers.get('content-disposition')].join(' ')))return r.clone().blob().then(capture);
-              }).catch(()=>{});
-              return result;
-            };
-          }
+        var offline2b=false,dashboard=href.includes('/returns')&&fv(bs,/^SEARCH$/i);
+        // GSTR-2B: CloudGST 30.ipa (6.3.72) wala flow
+        P=(ss,only)=>{if(!ss.length)return '';var ch=0,qn=('APRMAYJUNJULAUGSEPOCTNOVDECJANFEBMAR'.indexOf(MONS)/9|0)+1,
+        qR=[0,/APR/,/JUL/,/OCT/,/JAN/],mR=MONS.length>2?new RegExp('(^|[^A-Z])'+MONS+'([^A-Z]|$)'):0;
+        ss.forEach(sl=>{var ops=sl.options,at=F(sl).toUpperCase(),iF=/20\\d{2}/.test(at),iQ=/QUARTER|PR - JUN/.test(at);
+        for(var o=0;o<ops.length;o++){var ot=ops[o].text.toUpperCase().trim();if(/^$|SELECT/.test(ot))continue;
+        if((iF&&ot.includes(FY))||(iQ&&qn&&(ot.includes('QUARTER '+qn)||qR[qn].test(ot)))||(!iF&&!iQ&&(ot.includes(MONF)||(mR&&mR.test(ot))))){
+        if(sl.selectedIndex-o)sl.selectedIndex=o,sl.dispatchEvent(new Event('change',{bubbles:1})),ch=1;break;}}});
+        return ch?O('SETTING'):only?'':(sv=fv(bs,/^SEARCH$/i))?(sv.click(),O('SEARCHED')):O('DASH');};
+        // Chuna hua month select + Search hone ke baad hi Download
+        if(dashboard&&!W.__cG&&Q('select').length){
+          if(sv=P(Q('select'),true)){W.__cgS=0;return sv;}
+          if(!W.__cgS){W.__cgS=Date.now();dashboard.click();return O('SEARCHED');}
+          if(Date.now()-W.__cgS<3000&&fv(bs,/DOWNLOAD/i))return O('DASH');
         }
-        function click2b(e){arm2b();e.click();return O('CLICKED');}
-        if(W.__cG||offline2b){
-          if(W.__cgFile1)return O('DASH');
-          if(W.__cgBlobB64&&W.__cgBlobB64.length>=60){
-            try{if(/^(?:PK|(?:\\xEF\\xBB\\xBF)?\\s*[\\[{])/.test(atob(W.__cgBlobB64.slice(0,60))))return O('CLICKED');}catch(e){}
-          }
-          var file=bs.concat(Q('[role=button],input[type=button],span[ng-click]')).find(e=>{
-            if(!usable(e)||/\\bdisabled\\b/i.test(e.className||''))return false;
-            var label=[F(e),e.value,e.title,e.getAttribute&&e.getAttribute('aria-label'),e.download].filter(Boolean).join(' ');
-            if(/excel|xlsx?|pdf|generate|gstr[ -]?(?:2a|3b)|\\bfile\\s*[-:#]?\\s*(?!0*1\\b)\\d+/i.test(label))return false;
-            return /\\b(?:file\\s*[-:#]?\\s*0*1\\b|click here to download\\b|download json\\b|download file\\s*$)/i.test(label)||/\\.(?:zip|json)$/i.test(e.download||'');
-          });
-          if(file){W.__cgFile1=1;return click2b(file);}
-        }
-        if(W.__cgCard&&!offline2b&&Date.now()-W.__cgCard<12000&&!fv(bs,/GENERATE JSON/i))return O('DASH');
-        var gen=false,generateButton=null;
+        if(/no record for gstr.?2b|gstr.?2b.*not .*generated/i.test(B)||(/(not\\s+generated|could\\s+not\\s+be\\s+generated)/i.test(B)&&/2B/i.test(B)))return O('NOTGEN');
         for(var b of bs){if(!V(b))continue;var t=F(b);
-          if(/GENERATE JSON FILE TO DOWNLOAD|^GENERATE JSON(?: FILE)?(?: TO DOWNLOAD)?$/i.test(t)){
-            gen=true;
-            if(!W.__cG&&usable(b)){W.__cG=Date.now();return click2b(b);}
-            if(usable(b))generateButton=b;
-            continue;
-          }
-          if(!usable(b)||!/DOWNLOAD/i.test(t)||/EXCEL|PDF|GENERATE/i.test(t))continue;
-          for(var p=b.parentNode,h=0;p&&h<5;p=p.parentNode,h++){
-            var pt=norm2b(F(p)),first=pt.match(/GSTR-\\d+[A-Z]*/i);
-            if(!first)continue;
-            if(!/^GSTR-2B$/i.test(first[0])||/GSTR-(?:2A|3B)\\b/i.test(pt))break;
-            if(dashboard&&sels.length){
-              if(sv=P(sels,true)){W.__cgPeriodChanged=1;return sv;}
-              if(W.__cgPeriodChanged){W.__cgPeriodChanged=0;return P(sels);}
-            }
-            if(offline2b)W.__cgFile1=1;
-            else W.__cgCard=Date.now();
-            return offline2b?click2b(b):(b.click(),O('CLICKED'));
-          }
-        }
-        if(offline2b||W.__cG){
-          var unavailable=/no records? (?:for|to generate) GSTR-2B\\b|GSTR-2B (?:could not be|has not been) generated\\b|GSTR-2B (?:for (?:the )?current return period )?is not generated by (?:the )?system/i;
-          var banner=Q('.alert-danger,.alert-error,[role=alert],.error-message').some(e=>V(e)&&unavailable.test(norm2b(F(e))));
-          var direct=/^Error\\s*[!:.-]?\\s*(?:Either there (?:is|are) |There (?:is|are) )?(?:GSTR-2B|no records? (?:for|to generate) GSTR-2B)/i.test(body2b)&&unavailable.test(body2b.slice(0,240));
-          W.__cgNo2b=(banner||direct)?(W.__cgNo2b||0)+1:0;
-          if(W.__cgNo2b>=3)return O('NOTGEN');
-          if(W.__cG&&!W.__cgRetryJson&&!W.__cgNo2b&&Date.now()-W.__cG>=45000&&generateButton&&
-             !/in progress|under process|being generated|please wait|try after|processing|pending/i.test(body2b)){
-            W.__cgRetryJson=1;return click2b(generateButton);
-          }
-          if(gen||W.__cG||W.__cgNo2b||/offline download for GSTR-2B/i.test(body2b))return O('DASH');
-        }
+        if(/GENERATE JSON FILE TO DOWNLOAD/i.test(t))return !W.__cG?(W.__cG=1,b.click(),O('CLICKED')):O('DASH');
+        if(/DOWNLOAD/i.test(t)&&!/EXCEL|PDF/i.test(t))for(var p=b.parentNode,h=0;p&&h<5;p=p.parentNode,h++){var g=F(p).match(/GSTR-?\\d[A-Z]?/i);if(g){if(/2B$/i.test(g[0]))return b.click(),O('CLICKED');break;}}}
         if(href.includes('/returns')&&(sv=P(Q('select'))))return sv;
         if(sv=D.querySelector('a[href*="/returns/auth/dash"]'))return cl(sv);
         return (sv=fv(al,/^RETURNS? DASHBOARD$/i)||fv(al,/^(RETURNS|SERVICES)$/i))?cl(sv):O('NONE');
@@ -790,6 +718,21 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if n.isEmpty { n = "GSTR1.json" }
         if !n.lowercased().hasSuffix(".json") { n += ".json" }
         if n.count > 80 { n = String(n.suffix(80)) }
+        return n
+    }
+
+    /// ZIP central directory me ".json" entries gin-ta hai.
+    private static func jsonEntryCount(_ data: Data) -> Int {
+        let b = [UInt8](data)
+        var i = 0, n = 0
+        while i + 46 <= b.count {
+            if b[i] == 0x50, b[i+1] == 0x4b, b[i+2] == 1, b[i+3] == 2 {
+                let len = Int(b[i+28]) | (Int(b[i+29]) << 8)
+                if i + 46 + len <= b.count,
+                   String(decoding: b[(i+46)..<(i+46+len)], as: UTF8.self).lowercased().hasSuffix(".json") { n += 1 }
+                i += 46 + len
+            } else { i += 1 }
+        }
         return n
     }
 

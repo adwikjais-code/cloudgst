@@ -676,7 +676,42 @@ final class PortalLoginViewController: UIViewController, WKNavigationDelegate, W
           set(u,\(jsQuote(username)));
           set(p,\(jsQuote(password)));
           var cap=document.getElementById('captcha')||document.querySelector('input[name*=captcha i],input[id*=captcha i]');
-          if(cap){try{cap.focus();}catch(_){}}
+          // Captcha: zoom, auto-focus, 6 ank par auto Login, refresh button
+          if(!document.getElementById('cg-cap-style')){
+            var st=document.createElement('style');st.id='cg-cap-style';
+            st.textContent='#imgCaptcha,img[src*="captcha" i]{height:80px!important;width:auto!important;max-width:100%!important}';
+            document.head.appendChild(st);
+          }
+          if(!window.__cgCapAuto){
+            window.__cgCapAuto=1;
+            var lastSent='';
+            document.addEventListener('input',function(ev){
+              var el=ev.target,m=((el&&el.id)||'')+' '+((el&&el.name)||'');
+              if(!/captcha/i.test(m))return;
+              var v=String(el.value||'').trim();
+              if(v.length<6){lastSent='';return;}
+              if(!/^[0-9]{6}$/.test(v)||v===lastSent)return;
+              lastSent=v;
+              setTimeout(function(){
+                var f=el.form||document,b=f.querySelector('button[type=submit],input[type=submit]');
+                if(b&&!b.disabled&&el.value.trim()===v)b.click();
+              },250);
+            },true);
+            var rb=document.createElement('button');
+            rb.type='button';rb.textContent='🔄 Naya Captcha';
+            rb.style.cssText='position:fixed;right:16px;bottom:24px;z-index:99999;padding:12px 18px;border-radius:24px;border:0;background:#12265c;color:#fff;font-size:16px';
+            rb.onclick=function(){
+              var img=document.querySelector('#imgCaptcha,img[src*="captcha" i]');
+              var c=document.getElementById('captcha')||document.querySelector('input[name*=captcha i],input[id*=captcha i]');
+              if(!img)return;
+              img.src=img.src.split('?')[0]+'?rnd='+Math.random();
+              if(c){set(c,' ');c.value='';c.dispatchEvent(new Event('input',{bubbles:true}));c.focus();}
+              lastSent='';
+            };
+            document.body.appendChild(rb);
+            setInterval(function(){rb.style.display=document.querySelector('input[type=password]')?'':'none';},1000);
+          }
+          if(cap){try{cap.setAttribute('inputmode','numeric');cap.scrollIntoView({block:'center'});cap.focus();}catch(_){}}
           return 'OK';
         }catch(e){return 'ERR';}})()
         """
