@@ -5,14 +5,46 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const phoneFetch = fs.readFileSync(path.join(root, 'ios/CloudGST/PhoneFetch.swift'), 'utf8');
+const portal = fs.readFileSync(path.join(root, 'web/js/portal-module.js'), 'utf8');
 
-test('iOS GSTR-2B inspects successful fetches even when GST Portal MIME headers are nonstandard', () => {
+test('iOS GSTR-2B arms response capture before clicking the Generate JSON control', () => {
   const driver = phoneFetch.slice(
     phoneFetch.indexOf('private func buildTickScript() -> String {'),
     phoneFetch.indexOf('    // MARK: - Helpers'),
   );
   assert.match(driver, /function arm2b\(\)/);
-  assert.match(driver, /if\(r\.status===200\)return r\.clone\(\)\.blob\(\)\.then\(capture\)/);
-  assert.match(driver, /function capture\(blob\)/);
+  assert.match(driver, /responseType==='blob'/);
+  assert.match(driver, /responseType==='arraybuffer'/);
+  assert.match(driver, /W\.fetch/);
+  assert.match(driver, /if\(!W\.__cg2bCaptureOff&&r\.status===200\)return r\.clone\(\)\.blob\(\)\.then\(capture\)/);
   assert.match(driver, /function click2b\(e\)\{arm2b\(\);e\.click\(\)/);
+  assert.match(driver, /return click2b\(b\)/, 'the Generate JSON action must arm capture before it is clicked');
+});
+
+test('iOS GSTR-2B installs early document-start hooks and avoids File 1 lockout or stalled tick loops', () => {
+  assert.match(phoneFetch, /WKUserScript\(source:\s*Self\.earlyCaptureShimScript\(\),\s*injectionTime:\s*\.atDocumentStart,\s*forMainFrameOnly:\s*false\)/);
+  assert.match(phoneFetch, /extractDataUrlBytes/);
+  assert.match(phoneFetch, /if fetching2b && \(readingBlob \|\| \(downloadDestURL != nil && Date\(\)\.timeIntervalSince/);
+  assert.match(phoneFetch, /scheduleTick\(delay:\s*Self\.tickDelay\)\s+return/);
+
+  const driver = phoneFetch.slice(
+    phoneFetch.indexOf('private func buildTickScript() -> String {'),
+    phoneFetch.indexOf('    // MARK: - Helpers'),
+  );
+  // Captured inline blob must be checked before file-link heuristics, and W.__cgFile1 must never permanently return DASH.
+  assert.doesNotMatch(driver, /if\(W\.__cgFile1\)return O\('DASH'\)/);
+  assert.ok(
+    driver.indexOf("W.__cgBlobB64&&W.__cgBlobB64.length>=60") < driver.indexOf("var hasGenBtn="),
+    "captured inline blob must take priority before clicking file/generate controls"
+  );
+  assert.match(driver, /if\(!W\.__cG&&hasGenBtn&&!isStrongFile\)return false/);
+});
+
+test('iOS phone fetch returns a stage-specific failure before the JS bridge poll expires', () => {
+  assert.match(phoneFetch, /hardTimeoutSec: TimeInterval = 165/);
+  assert.match(phoneFetch, /twoBTimeoutSec: TimeInterval = 300/);
+  assert.match(phoneFetch, /fetching2b \? Self\.twoBTimeoutSec : Self\.hardTimeoutSec/);
+  assert.match(phoneFetch, /if self\.ticks >= \(self\.fetching2b \? 120 : 60\)/);
+  assert.match(phoneFetch, /webViewWebContentProcessDidTerminate/);
+  assert.match(portal, /330000, is2b \? progress : null/);
 });

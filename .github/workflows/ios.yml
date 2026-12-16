@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.6.5
+  RELEASE_TAG: ios-v6.6.6
 
 jobs:
   build:
@@ -133,9 +133,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.6.5 — TCS sync-render error fix)
+          ## CloudGST iPad / iPhone IPA (v6.6.6 — GSTR-2B capture & File 1 lockout fix)
 
-          Fixes the TCS status row rendering error that was incorrectly reported as a Sheet sync failure.
+          Installs document-start XHR/fetch/blob/data capture hooks, fixes File 1 lockout and stalled download tick loops, and adds raw JSON & ZIP fallback handling for GSTR-2B fetch on iPad/iPhone.
           Install over your existing CloudGST installation. Existing registration records are not migrated or erased by this update.
           EOF
           cat verify_ios.md >> notes_ios.md
@@ -144,7 +144,7 @@ jobs:
           set -o pipefail
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.6.5 (TCS sync-render error fix)" \
+            --title "CloudGST iPad / iPhone v6.6.6 (GSTR-2B capture & File 1 lockout fix)" \
             --notes-file notes_ios.md 2>&1 | tee publish.log || {
             echo "::error title=Release publish::$(tail -1 publish.log | cut -c1-220)"
             exit 1

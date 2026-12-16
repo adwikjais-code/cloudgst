@@ -37,6 +37,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var uploadFileName: String = "GSTR1.json"
     private var uploadJsonB64: String = ""
     private var downloadDestURL: URL?
+    private var downloadStartedAt: Date?
     private var readingBlob: Bool = false
     private var runSeq: Int = 0
     private var clearingDom: Bool = false
@@ -60,6 +61,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         finished = true
         clearingDom = false
         readingBlob = false
+        downloadDestURL = nil
+        downloadStartedAt = nil
         uploadJsonB64 = ""
         stage = "idle"
         cancelTimers()
@@ -154,6 +157,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         uploadJsonB64 = ""
         readingBlob = false
         downloadDestURL = nil
+        downloadStartedAt = nil
         lastToken = ""
         lastDiag = nil
         cancelTimers()
@@ -168,6 +172,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = dataStore
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
+        cfg.userContentController.addUserScript(
+            WKUserScript(source: Self.earlyCaptureShimScript(), injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768), configuration: cfg)
         // default UA (Safari-matching) — v6.3.38
         wv.navigationDelegate = self
@@ -184,6 +191,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if !finished, navigationAction.targetFrame == nil, let url = navigationAction.request.url {
             if url.scheme == "blob" {
                 startBlobCapture()
+            } else if !uploadMode, url.scheme == "data", let data = Self.extractDataUrlBytes(url) {
+                handleBytes(data)
             } else if url.scheme == "http" || url.scheme == "https" {
                 webView.load(navigationAction.request)
             }
@@ -230,6 +239,11 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 startBlobCapture()
                 return
             }
+            if url.scheme == "data", let data = Self.extractDataUrlBytes(url) {
+                decisionHandler(.cancel)
+                handleBytes(data)
+                return
+            }
             if navigationAction.shouldPerformDownload {
                 decisionHandler(.download)
                 return
@@ -247,7 +261,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             let isAttachment = disp.lowercased().contains("attachment")
                 || mime.contains("zip")
                 || mime.contains("octet-stream")
-                || mime.contains("application/json")
+                || mime.contains("json")
                 || !navigationResponse.canShowMIMEType
             if isAttachment {
                 decisionHandler(.download)
@@ -277,11 +291,14 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             .appendingPathComponent("cg_dl_s\(slot)_\(Int(Date().timeIntervalSince1970))_\(clean)")
         try? FileManager.default.removeItem(at: dest)
         downloadDestURL = dest
+        downloadStartedAt = Date()
         completionHandler(dest)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
         guard !finished, let dest = downloadDestURL else { return }
+        downloadDestURL = nil
+        downloadStartedAt = nil
         defer { try? FileManager.default.removeItem(at: dest) }
         guard let data = try? Data(contentsOf: dest) else {
             deliver(reqId, err(code: "download_failed", message: "Phone mode: downloaded file read nahi ho payi."))
@@ -291,65 +308,138 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloadDestURL = nil
+        downloadStartedAt = nil
         guard !finished else { return }
         deliver(reqId, err(code: "download_failed", message: "Phone mode: download fail (\(error.localizedDescription)). Dobara try karein."))
     }
 
     // MARK: - Blob Capture (TCS + client-side GSTR-2B blob downloads)
 
-    private func injectBlobShim(_ view: WKWebView) {
-        let shim = #"""
+    private static func earlyCaptureShimScript() -> String {
+        return #"""
         (function(){try{
-          if(window.__cgBlobShim)return;window.__cgBlobShim=1;
-          if(typeof window.__cgBlobB64!=='string')window.__cgBlobB64='';
-          var map={};var origCreate=URL.createObjectURL;
-          URL.createObjectURL=function(b){var u=origCreate.call(URL,b);
-          try{if(b&&b.size){map[u]=b;var fr=new FileReader();
-          fr.onload=function(){window.__cgBlobB64=String(fr.result||'').split(',')[1]||'';};
-          fr.readAsDataURL(b);}}catch(e){}return u;};
-          var origClick=HTMLAnchorElement.prototype.click;
-          HTMLAnchorElement.prototype.click=function(){try{
-          var h=this.getAttribute('href')||'';
-          if(h.indexOf('blob:')===0){
-            if(map[h]){var fr=new FileReader();fr.onload=function(){window.__cgBlobB64=String(fr.result||'').split(',')[1]||'';};fr.readAsDataURL(map[h]);}
-            else if(window.fetch){fetch(h).then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();fr.onload=function(){window.__cgBlobB64=String(fr.result||'').split(',')[1]||'';};fr.readAsDataURL(b);}).catch(function(){});}
-          }else if(h.indexOf('data:')===0){
+          var W=window;
+          function readBlob(b){
+            if(!b||!b.size)return;
+            try{
+              var fr=new FileReader();
+              fr.onload=function(){W.__cgBlobB64=String(fr.result||'').split(',')[1]||'';};
+              fr.readAsDataURL(b);
+            }catch(e){}
+          }
+          function readDataUrl(h){
             try{
               var comma=h.indexOf(',');
               if(comma>0){
                 var meta=h.slice(0,comma),body=h.slice(comma+1);
-                window.__cgBlobB64=/;base64/i.test(meta)?body:btoa(unescape(encodeURIComponent(decodeURIComponent(body))));
+                W.__cgBlobB64=/;base64/i.test(meta)?body:btoa(unescape(encodeURIComponent(decodeURIComponent(body))));
               }
             }catch(e){}
-          }}catch(e){}return origClick.call(this);};
-          document.addEventListener('click',function(ev){try{
-            var a=ev.target&&ev.target.closest?ev.target.closest('a[href^="blob:"],a[href^="data:"]'):null;
-            if(!a)return;
-            var h=a.getAttribute('href')||'';
-            if(h.indexOf('blob:')===0&&map[h]){
-              var fr=new FileReader();fr.onload=function(){window.__cgBlobB64=String(fr.result||'').split(',')[1]||'';};fr.readAsDataURL(map[h]);
-            }else if(h.indexOf('data:')===0){
-              var comma=h.indexOf(',');
-              if(comma>0){
-                var meta=h.slice(0,comma),body=h.slice(comma+1);
-                window.__cgBlobB64=/;base64/i.test(meta)?body:btoa(unescape(encodeURIComponent(decodeURIComponent(body))));
-              }
-            }
-          }catch(e){}},true);
-          var origOpen=window.open;
-          if(typeof origOpen==='function'){
-            window.open=function(u){
-              if(!u||u==='about:blank'){
-                var fakeLoc={_h:''};
-                Object.defineProperty(fakeLoc,'href',{get:function(){return fakeLoc._h;},set:function(v){fakeLoc._h=v;if(v)location.href=v;}});
-                return {location:fakeLoc,document:{write:function(){},close:function(){}},close:function(){},focus:function(){}};
-              }
-              return origOpen.apply(window,arguments);
+          }
+          if(!W.__cgBlobShim){
+            W.__cgBlobShim=1;
+            if(typeof W.__cgBlobB64!=='string')W.__cgBlobB64='';
+            var map={};var origCreate=URL.createObjectURL;
+            URL.createObjectURL=function(b){
+              var u=origCreate.call(URL,b);
+              try{if(b&&b.size){map[u]=b;readBlob(b);}}catch(e){}
+              return u;
             };
+            var origClick=HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click=function(){try{
+              var h=this.getAttribute('href')||'';
+              if(h.indexOf('blob:')===0){
+                if(map[h])readBlob(map[h]);
+                else if(W.fetch){fetch(h).then(function(r){return r.blob();}).then(readBlob).catch(function(){});}
+              }else if(h.indexOf('data:')===0){
+                readDataUrl(h);
+              }
+            }catch(e){}return origClick.call(this);};
+            document.addEventListener('click',function(ev){try{
+              var a=ev.target&&ev.target.closest?ev.target.closest('a[href^="blob:"],a[href^="data:"]'):null;
+              if(!a)return;
+              var h=a.getAttribute('href')||'';
+              if(h.indexOf('blob:')===0){
+                if(map[h])readBlob(map[h]);
+                else if(W.fetch){fetch(h).then(function(r){return r.blob();}).then(readBlob).catch(function(){});}
+              }else if(h.indexOf('data:')===0){
+                readDataUrl(h);
+              }
+            }catch(e){}},true);
+            var origOpen=W.open;
+            if(typeof origOpen==='function'){
+              W.open=function(u){
+                var s=String(u||'');
+                if(s.indexOf('blob:')===0){
+                  if(map[s])readBlob(map[s]);
+                  else if(W.fetch){fetch(s).then(function(r){return r.blob();}).then(readBlob).catch(function(){});}
+                  return {close:function(){},focus:function(){}};
+                }
+                if(s.indexOf('data:')===0){
+                  readDataUrl(s);
+                  return {close:function(){},focus:function(){}};
+                }
+                if(!u||u==='about:blank'){
+                  var fakeLoc={_h:''};
+                  Object.defineProperty(fakeLoc,'href',{get:function(){return fakeLoc._h;},set:function(v){fakeLoc._h=v;if(v)location.href=v;}});
+                  return {location:fakeLoc,document:{write:function(){},close:function(){}},close:function(){},focus:function(){}};
+                }
+                return origOpen.apply(W,arguments);
+              };
+            }
+          }
+          if(!W.__cg2bArmed){
+            W.__cg2bArmed=true;
+            function capture2b(blob){
+              if(W.__cg2bCaptureOff)return;
+              if(!blob||blob.size<40||blob.size>25*1024*1024)return;
+              blob.slice(0,65536).arrayBuffer().then(function(buf){
+                var bytes=new Uint8Array(buf),head=new TextDecoder().decode(bytes).replace(/^\uFEFF/,'');
+                var zip=bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;
+                var is2bJson=/^\s*\{/.test(head)&&((/"gstin"\s*:/i.test(head)&&/"(?:rtnprd|fp)"\s*:/i.test(head))||/"(?:docdata|itcsumm)"\s*:/i.test(head));
+                if(!zip&&!is2bJson)return;
+                readBlob(blob);
+              }).catch(function(){});
+            }
+            if(W.XMLHttpRequest){
+              var proto=W.XMLHttpRequest.prototype,send=proto.send;
+              proto.send=function(){
+                this.addEventListener('load',function(){try{
+                  if(W.__cg2bCaptureOff||this.status!==200)return;
+                  if(this.responseType==='blob')capture2b(this.response);
+                  if(this.responseType==='arraybuffer')capture2b(new Blob([this.response]));
+                  if(this.responseType===''||this.responseType==='text'){
+                    var rt=String(this.responseText||'').replace(/^\uFEFF/,'');
+                    if(rt.length>=40&&/^\s*\{/.test(rt)&&(/"(?:docdata|itcsumm)"\s*:/i.test(rt)||(/"gstin"\s*:/i.test(rt)&&/"(?:rtnprd|fp)"\s*:/i.test(rt))))
+                      capture2b(new Blob([rt],{type:'application/json'}));
+                  }
+                  if(this.responseType==='json'&&this.response&&typeof this.response==='object'){
+                    var ro=this.response,rd=(ro.data&&typeof ro.data==='object')?ro.data:null;
+                    if(ro.docdata||ro.itcsumm||(ro.gstin&&(ro.rtnprd||ro.fp))||(rd&&(rd.docdata||rd.itcsumm||(rd.gstin&&(rd.rtnprd||rd.fp)))))
+                      capture2b(new Blob([JSON.stringify(ro)],{type:'application/json'}));
+                  }
+                }catch(e){}},{once:true});
+                return send.apply(this,arguments);
+              };
+            }
+            if(W.fetch){
+              var origFetch=W.fetch;
+              W.fetch=function(){
+                var result=origFetch.apply(this,arguments);
+                result.then(function(r){
+                  if(!W.__cg2bCaptureOff&&r.status===200)return r.clone().blob().then(capture2b);
+                }).catch(function(){});
+                return result;
+              };
+            }
           }
         }catch(e){}})()
         """#
-        view.evaluateJavaScript(shim, completionHandler: nil)
+    }
+
+    private func injectBlobShim(_ view: WKWebView) {
+        view.evaluateJavaScript(Self.earlyCaptureShimScript(), completionHandler: nil)
     }
 
     private func startBlobCapture() {
@@ -463,7 +553,10 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private func runTick() {
         guard !finished, let wv = webView else { return }
-        if fetching2b && (readingBlob || downloadDestURL != nil) { return }
+        if fetching2b && (readingBlob || (downloadDestURL != nil && Date().timeIntervalSince(downloadStartedAt ?? .distantPast) < 25)) {
+            scheduleTick(delay: Self.tickDelay)
+            return
+        }
         let seq = runSeq
         ticks += 1
         let script = uploadMode ? buildUploadTickScript() : buildTickScript()
@@ -550,12 +643,18 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private func handleBytes(_ data: Data) {
         guard !finished else { return }
-        if !fyLabel.hasPrefix("TCS|"), data.starts(with: [0x50, 0x4b]), Self.jsonEntryCount(data) > 1 {
+        let isZip = data.starts(with: [0x50, 0x4b])
+        if !fyLabel.hasPrefix("TCS|"), isZip, Self.jsonEntryCount(data) > 1 {
             let archive: [String: Any] = ["zipBase64": data.base64EncodedString(), "bytes": data.count]
             deliver(reqId, Self.jsonString(["ok": true, "source": "phone", "warnings": [String](), "gstr2b": archive]))
             return
         }
         guard let json = ZipJsonExtractor.extractJson(from: data), json.count >= 40 else {
+            if !fyLabel.hasPrefix("TCS|"), isZip {
+                let archive: [String: Any] = ["zipBase64": data.base64EncodedString(), "bytes": data.count]
+                deliver(reqId, Self.jsonString(["ok": true, "source": "phone", "warnings": [String](), "gstr2b": archive]))
+                return
+            }
             deliver(reqId, err(code: "bad_file", message: "Phone mode: download me valid JSON nahi mila."))
             return
         }
@@ -584,6 +683,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         try{var FY=\(jsQuote(fyLabel)),MONF=\(jsQuote(monFull)),MONS=\(jsQuote(monShort)),FNAME=\(jsQuote(uploadFileName)),B64=\(jsQuote(uploadJsonB64));
         var href=String(location.href||'').toLowerCase(),W=window,D=document,Q=(s,r)=>[...(r||D).querySelectorAll(s)],
         F=flat,V=vis,O=out,cl=e=>(e.click(),O('OPENING')),fv=(a,r)=>a.find(e=>V(e)&&r.test(F(e))),sv;
+        W.__cg2bCaptureOff=true;
         if(href.indexOf('gst.gov.in')<0)return O('WAIT');
         if(href.includes('/login')||D.querySelector('[type=password]'))return O('LOGIN');
         var B=F(D.body);
@@ -679,7 +779,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if((iF&&ot.includes(FY))||(iQ&&qn&&(ot.includes('QUARTER '+qn)||qR[qn].test(ot)))||(!iF&&!iQ&&(ot.includes(MONF)||(mR&&mR.test(ot))))){
         if(sl.selectedIndex-o)sl.selectedIndex=o,sl.dispatchEvent(new Event('change',{bubbles:1})),ch=1;break;}}});
         return ch?O('SETTING'):checkOnly?'':(sv=fv(bs,/^SEARCH$/i))?(sv.click(),O('SEARCHED')):O('DASH');};
-        if(FY.startsWith('TCS|')){FY=FY.slice(4);
+        if(FY.startsWith('TCS|')){FY=FY.slice(4);W.__cg2bCaptureOff=true;
         var si=B.search(/TCS Credit Received - Summary/i),sb2=si<0?'':B.slice(si,si+1500),
         hG=/\\d{2}[A-Z]{5}\\d{4}[A-Z]\\w{3}/i.test(sb2);
         if(si>=0){
@@ -693,10 +793,12 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return cl(m==1?sv:m==2?cr:Q('*',cr).find(x=>/records/i.test(F(x))&&!x.children.length)||cr);}
         if(/tdstcs|TDS and TCS/i.test(href+B)){if(sv=fv(bs,/PREPARE ONLINE|^VIEW\\b/i))return cl(sv);if(sv=P(Q('select')))return sv;}
         return (sv=Q('a').find(a=>/TDS and TCS|tdstcs/i.test(F(a)+a.href))||fv(al,/^(RETURNS|SERVICES)$/i))?cl(sv):O('NONE');}
+        W.__cg2bCaptureOff=false;
         var norm2b=s=>s.replace(/GSTR[\\s‐‑–-]*(\\d)/gi,'GSTR-$1'),body2b=norm2b(B);
         var offline2b=/^https:\\/\\/gstr2b\\.gst\\.gov\\.in\\//i.test(href)||/offline download for GSTR-2B/i.test(body2b);
         var dashboard=href.includes('/returns')&&fv(bs,/^SEARCH$/i),sels=Q('select');
         var usable=e=>V(e)&&!e.disabled&&!(e.getAttribute&&e.getAttribute('aria-disabled')==='true');
+        var allBtns=bs.concat(Q('[role=button],input[type=button]'));
         // Only arm on a 2B action. Observe the portal's own binary response when
         // WebKit never sees a navigation or an object URL. Never replay the request.
         function arm2b(){
@@ -705,7 +807,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           function capture(blob){
             if(!blob||blob.size<40||blob.size>25*1024*1024)return;
             blob.slice(0,65536).arrayBuffer().then(buf=>{
-              var bytes=new Uint8Array(buf),head=new TextDecoder().decode(bytes);
+              var bytes=new Uint8Array(buf),head=new TextDecoder().decode(bytes).replace(/^\\uFEFF/,'');
               var zip=bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;
               var is2bJson=/^\\s*\\{/.test(head)&&((/"gstin"\\s*:/i.test(head)&&/"(?:rtnprd|fp)"\\s*:/i.test(head))||/"(?:docdata|itcsumm)"\\s*:/i.test(head));
               if(!zip&&!is2bJson)return;
@@ -718,11 +820,19 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             var proto=W.XMLHttpRequest.prototype,send=proto.send;
             proto.send=function(){
               this.addEventListener('load',function(){try{
-                if(this.status!==200)return;
+                if(W.__cg2bCaptureOff||this.status!==200)return;
                 if(this.responseType==='blob')capture(this.response);
                 if(this.responseType==='arraybuffer')capture(new Blob([this.response]));
-                if((this.responseType===''||this.responseType==='text')&&this.responseText&&this.responseText.length>=40&&/^\\s*\\{/.test(this.responseText)&&/"(?:docdata|itcsumm)"\\s*:/i.test(this.responseText))capture(new Blob([this.responseText],{type:'application/json'}));
-                if(this.responseType==='json'&&this.response&&typeof this.response==='object'&&(this.response.docdata||this.response.itcsumm||(this.response.data&&(this.response.data.docdata||this.response.data.itcsumm))))capture(new Blob([JSON.stringify(this.response)],{type:'application/json'}));
+                if(this.responseType===''||this.responseType==='text'){
+                  var rt=String(this.responseText||'').replace(/^\\uFEFF/,'');
+                  if(rt.length>=40&&/^\\s*\\{/.test(rt)&&(/"(?:docdata|itcsumm)"\\s*:/i.test(rt)||(/"gstin"\\s*:/i.test(rt)&&/"(?:rtnprd|fp)"\\s*:/i.test(rt))))
+                    capture(new Blob([rt],{type:'application/json'}));
+                }
+                if(this.responseType==='json'&&this.response&&typeof this.response==='object'){
+                  var ro=this.response,rd=(ro.data&&typeof ro.data==='object')?ro.data:null;
+                  if(ro.docdata||ro.itcsumm||(ro.gstin&&(ro.rtnprd||ro.fp))||(rd&&(rd.docdata||rd.itcsumm||(rd.gstin&&(rd.rtnprd||rd.fp)))))
+                    capture(new Blob([JSON.stringify(ro)],{type:'application/json'}));
+                }
               }catch(e){}},{once:true});
               return send.apply(this,arguments);
             };
@@ -734,34 +844,50 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
               result.then(r=>{
                 // GST 2B responses may omit or mislabel MIME/disposition headers.
                 // capture() validates the payload signature and ignores unrelated bodies.
-                if(r.status===200)return r.clone().blob().then(capture);
+                if(!W.__cg2bCaptureOff&&r.status===200)return r.clone().blob().then(capture);
               }).catch(()=>{});
               return result;
             };
           }
         }
         function click2b(e){arm2b();e.click();return O('CLICKED');}
-        if(W.__cG||offline2b){
-          if(W.__cgFile1)return O('DASH');
-          if(W.__cgBlobB64&&W.__cgBlobB64.length>=60){
-            try{if(/^(?:PK|(?:\\xEF\\xBB\\xBF)?\\s*[\\[{])/.test(atob(W.__cgBlobB64.slice(0,60))))return O('CLICKED');}catch(e){}
+        if(!W.__cgBlobB64){
+          var rawDoc=String((D.body&&(D.body.textContent||D.body.innerText))||'').replace(/^\\uFEFF/,'');
+          if(rawDoc.length>=40&&rawDoc.length<=25*1024*1024&&/^\\s*\\{/.test(rawDoc)&&(/"(?:docdata|itcsumm)"\\s*:/i.test(rawDoc)||(/"gstin"\\s*:/i.test(rawDoc)&&/"(?:rtnprd|fp)"\\s*:/i.test(rawDoc)))){
+            var docFr=new FileReader();
+            docFr.onload=()=>{W.__cgBlobB64=String(docFr.result||'').split(',')[1]||'';};
+            docFr.readAsDataURL(new Blob([rawDoc],{type:'application/json'}));
+            return O('CLICKED');
           }
+        }
+        if(W.__cgBlobB64&&W.__cgBlobB64.length>=60){
+          try{if(/^(?:PK|(?:\\xEF\\xBB\\xBF)?\\s*[\\[{])/.test(atob(W.__cgBlobB64.slice(0,60))))return O('CLICKED');}catch(e){}
+        }
+        if(W.__cG||offline2b){
+          var hasGenBtn=!!allBtns.find(e=>usable(e)&&/GENERATE JSON FILE TO DOWNLOAD|^GENERATE JSON(?: FILE)?(?: TO DOWNLOAD)?$/i.test(F(e)||String(e.value||'').trim()));
           var file=bs.concat(Q('[role=button],input[type=button],span[ng-click],div[ng-click],li[ng-click]')).find(e=>{
             if(!usable(e)||/\\bdisabled\\b/i.test(e.className||''))return false;
+            if(/^(?:SPAN|DIV|LI)$/i.test(e.tagName||'')&&F(e).length>=80)return false;
             var label=[F(e),e.value,e.title,e.getAttribute&&e.getAttribute('aria-label'),e.download].filter(Boolean).join(' ');
             if(/excel|xlsx?|pdf|\\bgenerate\\b|gstr[ -]?(?:2a|3b)|\\bfile\\s*[-:#]?\\s*(?!0*1\\b)\\d+/i.test(label))return false;
-            if(/\\b(?:file\\s*[-:#]?\\s*0*1\\b|click here to download\\b|download json\\b|download file\\s*$)/i.test(label)||/\\.(?:zip|json)$/i.test(e.download||''))return true;
+            var isStrongFile=/\\b(?:file\\s*[-:#]?\\s*0*1\\b|click here to download\\b)/i.test(label)||/\\.(?:zip|json)$/i.test(e.download||'');
+            if(!W.__cG&&hasGenBtn&&!isStrongFile)return false;
+            if(isStrongFile||/\\b(?:download json\\b|download file\\s*$)/i.test(label))return true;
             if(/^(?:click here|download)$/i.test(F(e))&&e.parentNode){
               var pt=F(e.parentNode);
               if(pt.length<220&&!/excel|xlsx?|pdf|\\bgenerate\\b|gstr[ -]?(?:2a|3b)/i.test(pt)&&/\\b(?:file\\s*[-:#]?\\s*0*1\\b|click here to download\\b|download json\\b)/i.test(pt))return true;
             }
             return false;
           });
-          if(file){W.__cgFile1=1;return click2b(file);}
+          if(file&&(!W.__cgFile1||(!W.__cgRetryFile1&&Date.now()-W.__cgFile1>=20000&&!/in progress|under process|being generated|please wait|try after|processing|pending/i.test(body2b)))){
+            if(W.__cgFile1)W.__cgRetryFile1=1;
+            W.__cgFile1=Date.now();
+            return click2b(file);
+          }
         }
-        if(W.__cgCard&&!offline2b&&Date.now()-W.__cgCard<12000&&!fv(bs,/GENERATE JSON/i))return O('DASH');
+        if(W.__cgCard&&!offline2b&&Date.now()-W.__cgCard<12000&&!fv(allBtns,/GENERATE JSON/i))return O('DASH');
         var gen=false,generateButton=null;
-        for(var b of bs){if(!V(b))continue;var t=F(b);
+        for(var b of allBtns){if(!V(b))continue;var t=F(b)||String(b.value||'').trim();
           if(/GENERATE JSON FILE TO DOWNLOAD|^GENERATE JSON(?: FILE)?(?: TO DOWNLOAD)?$/i.test(t)){
             gen=true;
             if(!W.__cG&&usable(b)){W.__cG=Date.now();return click2b(b);}
@@ -777,9 +903,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
               if(sv=P(sels,true)){W.__cgPeriodChanged=1;return sv;}
               if(W.__cgPeriodChanged){W.__cgPeriodChanged=0;return P(sels);}
             }
-            if(offline2b)W.__cgFile1=1;
+            if(offline2b)W.__cgFile1=Date.now();
             else W.__cgCard=Date.now();
-            return offline2b?click2b(b):(b.click(),O('CLICKED'));
+            return offline2b?click2b(b):(arm2b(),b.click(),O('CLICKED'));
           }
         }
         if(offline2b||W.__cG){
@@ -857,6 +983,18 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             } else { i += 1 }
         }
         return n
+    }
+
+    private static func extractDataUrlBytes(_ url: URL) -> Data? {
+        let raw = url.absoluteString
+        guard raw.lowercased().hasPrefix("data:"), let comma = raw.firstIndex(of: ",") else { return nil }
+        let meta = raw[..<comma].lowercased()
+        let body = String(raw[raw.index(after: comma)...])
+        if meta.contains(";base64") {
+            return Data(base64Encoded: body, options: .ignoreUnknownCharacters)
+        }
+        let decoded = body.removingPercentEncoding ?? body
+        return decoded.data(using: .utf8)
     }
 
     private static func jsonString(_ obj: [String: Any]) -> String {
