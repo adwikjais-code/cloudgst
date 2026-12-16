@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.6.2
+  RELEASE_TAG: ios-v6.6.4
 
 jobs:
   build:
@@ -133,9 +133,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.6.2 — GSTR-2B and E-Com flow alignment)
+          ## CloudGST iPad / iPhone IPA (v6.6.4 — iOS GSTR-2B response capture compatibility)
 
-          Aligns phone-mode GSTR-2B and E-Com/TCS navigation with the Drive reference APK, while retaining safe period selection, JSON/ZIP capture, and stage-specific timeout handling. No parser behavior was changed.
+          Improves iOS/iPad GSTR-2B JSON/ZIP capture when GST Portal responses use missing or nonstandard MIME headers. Keeps the existing response-signature checks and portal flow.
           Install over your existing CloudGST installation. Existing registration records are not migrated or erased by this update.
           EOF
           cat verify_ios.md >> notes_ios.md
@@ -144,7 +144,7 @@ jobs:
           set -o pipefail
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.6.2 (GSTR-2B and E-Com flow alignment)" \
+            --title "CloudGST iPad / iPhone v6.6.4 (iOS GSTR-2B response capture fix)" \
             --notes-file notes_ios.md 2>&1 | tee publish.log || {
             echo "::error title=Release publish::$(tail -1 publish.log | cut -c1-220)"
             exit 1

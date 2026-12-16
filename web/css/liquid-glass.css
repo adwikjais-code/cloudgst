@@ -198,6 +198,15 @@ nav.sticky::after {
 .bg-slate-50 { background: var(--lg-glass-tint) !important; -webkit-backdrop-filter: var(--lg-blur-thin) !important; backdrop-filter: var(--lg-blur-thin) !important; }
 .bg-slate-100 { background: var(--lg-glass-thin) !important; -webkit-backdrop-filter: var(--lg-blur-thin) !important; backdrop-filter: var(--lg-blur-thin) !important; }
 
+/* The page body is the containing block for fixed client-action menus. A
+   backdrop filter on body makes iOS WebKit position those fixed descendants
+   relative to the body box instead of the viewport, shifting menus away from
+   the tapped row. Keep the glass treatment on cards, not on the root canvas. */
+body.bg-slate-50 {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 /* Card containers ko layered glass depth */
 .shadow-sm, .shadow-md, .shadow-lg, .shadow-xl {
   border: 1px solid var(--lg-edge) !important;

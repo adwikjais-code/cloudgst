@@ -313,7 +313,40 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           if(h.indexOf('blob:')===0){
             if(map[h]){var fr=new FileReader();fr.onload=function(){window.__cgBlobB64=String(fr.result||'').split(',')[1]||'';};fr.readAsDataURL(map[h]);}
             else if(window.fetch){fetch(h).then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();fr.onload=function(){window.__cgBlobB64=String(fr.result||'').split(',')[1]||'';};fr.readAsDataURL(b);}).catch(function(){});}
+          }else if(h.indexOf('data:')===0){
+            try{
+              var comma=h.indexOf(',');
+              if(comma>0){
+                var meta=h.slice(0,comma),body=h.slice(comma+1);
+                window.__cgBlobB64=/;base64/i.test(meta)?body:btoa(unescape(encodeURIComponent(decodeURIComponent(body))));
+              }
+            }catch(e){}
           }}catch(e){}return origClick.call(this);};
+          document.addEventListener('click',function(ev){try{
+            var a=ev.target&&ev.target.closest?ev.target.closest('a[href^="blob:"],a[href^="data:"]'):null;
+            if(!a)return;
+            var h=a.getAttribute('href')||'';
+            if(h.indexOf('blob:')===0&&map[h]){
+              var fr=new FileReader();fr.onload=function(){window.__cgBlobB64=String(fr.result||'').split(',')[1]||'';};fr.readAsDataURL(map[h]);
+            }else if(h.indexOf('data:')===0){
+              var comma=h.indexOf(',');
+              if(comma>0){
+                var meta=h.slice(0,comma),body=h.slice(comma+1);
+                window.__cgBlobB64=/;base64/i.test(meta)?body:btoa(unescape(encodeURIComponent(decodeURIComponent(body))));
+              }
+            }
+          }catch(e){}},true);
+          var origOpen=window.open;
+          if(typeof origOpen==='function'){
+            window.open=function(u){
+              if(!u||u==='about:blank'){
+                var fakeLoc={_h:''};
+                Object.defineProperty(fakeLoc,'href',{get:function(){return fakeLoc._h;},set:function(v){fakeLoc._h=v;if(v)location.href=v;}});
+                return {location:fakeLoc,document:{write:function(){},close:function(){}},close:function(){},focus:function(){}};
+              }
+              return origOpen.apply(window,arguments);
+            };
+          }
         }catch(e){}})()
         """#
         view.evaluateJavaScript(shim, completionHandler: nil)
@@ -396,7 +429,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private func fail2bTimeout() {
         let step = lastStep.isEmpty ? "dashboard" : lastStep
-        deliver(reqId, err(code: "timeout_" + step, message: "GSTR-2B timeout (step: \(step)). Re-Fetch karein."))
+        deliver(reqId, err(code: "timeout_" + step, message: "GSTR-2B timeout (step: \(step))\(diagText()). Re-Fetch karein."))
     }
 
     private func scheduleTimeout() {
@@ -671,10 +704,11 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           W.__cg2bArmed=true;
           function capture(blob){
             if(!blob||blob.size<40||blob.size>25*1024*1024)return;
-            blob.slice(0,4096).arrayBuffer().then(buf=>{
+            blob.slice(0,65536).arrayBuffer().then(buf=>{
               var bytes=new Uint8Array(buf),head=new TextDecoder().decode(bytes);
               var zip=bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;
-              if(!zip&&!(/^\\s*\\{/.test(head)&&/"gstin"\\s*:/i.test(head)&&/"(?:rtnprd|fp)"\\s*:/i.test(head)))return;
+              var is2bJson=/^\\s*\\{/.test(head)&&((/"gstin"\\s*:/i.test(head)&&/"(?:rtnprd|fp)"\\s*:/i.test(head))||/"(?:docdata|itcsumm)"\\s*:/i.test(head));
+              if(!zip&&!is2bJson)return;
               var reader=new FileReader();
               reader.onload=()=>{W.__cgBlobB64=String(reader.result||'').split(',')[1]||'';};
               reader.readAsDataURL(blob);
@@ -687,6 +721,8 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 if(this.status!==200)return;
                 if(this.responseType==='blob')capture(this.response);
                 if(this.responseType==='arraybuffer')capture(new Blob([this.response]));
+                if((this.responseType===''||this.responseType==='text')&&this.responseText&&this.responseText.length>=40&&/^\\s*\\{/.test(this.responseText)&&/"(?:docdata|itcsumm)"\\s*:/i.test(this.responseText))capture(new Blob([this.responseText],{type:'application/json'}));
+                if(this.responseType==='json'&&this.response&&typeof this.response==='object'&&(this.response.docdata||this.response.itcsumm||(this.response.data&&(this.response.data.docdata||this.response.data.itcsumm))))capture(new Blob([JSON.stringify(this.response)],{type:'application/json'}));
               }catch(e){}},{once:true});
               return send.apply(this,arguments);
             };
@@ -696,7 +732,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             W.fetch=function(){
               var result=orig.apply(this,arguments);
               result.then(r=>{
-                if(r.status===200&&/zip|octet-stream|attachment|application\\/json/i.test([r.headers.get('content-type'),r.headers.get('content-disposition')].join(' ')))return r.clone().blob().then(capture);
+                // GST 2B responses may omit or mislabel MIME/disposition headers.
+                // capture() validates the payload signature and ignores unrelated bodies.
+                if(r.status===200)return r.clone().blob().then(capture);
               }).catch(()=>{});
               return result;
             };
@@ -708,11 +746,16 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           if(W.__cgBlobB64&&W.__cgBlobB64.length>=60){
             try{if(/^(?:PK|(?:\\xEF\\xBB\\xBF)?\\s*[\\[{])/.test(atob(W.__cgBlobB64.slice(0,60))))return O('CLICKED');}catch(e){}
           }
-          var file=bs.concat(Q('[role=button],input[type=button],span[ng-click]')).find(e=>{
+          var file=bs.concat(Q('[role=button],input[type=button],span[ng-click],div[ng-click],li[ng-click]')).find(e=>{
             if(!usable(e)||/\\bdisabled\\b/i.test(e.className||''))return false;
             var label=[F(e),e.value,e.title,e.getAttribute&&e.getAttribute('aria-label'),e.download].filter(Boolean).join(' ');
-            if(/excel|xlsx?|pdf|generate|gstr[ -]?(?:2a|3b)|\\bfile\\s*[-:#]?\\s*(?!0*1\\b)\\d+/i.test(label))return false;
-            return /\\b(?:file\\s*[-:#]?\\s*0*1\\b|click here to download\\b|download json\\b|download file\\s*$)/i.test(label)||/\\.(?:zip|json)$/i.test(e.download||'');
+            if(/excel|xlsx?|pdf|\\bgenerate\\b|gstr[ -]?(?:2a|3b)|\\bfile\\s*[-:#]?\\s*(?!0*1\\b)\\d+/i.test(label))return false;
+            if(/\\b(?:file\\s*[-:#]?\\s*0*1\\b|click here to download\\b|download json\\b|download file\\s*$)/i.test(label)||/\\.(?:zip|json)$/i.test(e.download||''))return true;
+            if(/^(?:click here|download)$/i.test(F(e))&&e.parentNode){
+              var pt=F(e.parentNode);
+              if(pt.length<220&&!/excel|xlsx?|pdf|\\bgenerate\\b|gstr[ -]?(?:2a|3b)/i.test(pt)&&/\\b(?:file\\s*[-:#]?\\s*0*1\\b|click here to download\\b|download json\\b)/i.test(pt))return true;
+            }
+            return false;
           });
           if(file){W.__cgFile1=1;return click2b(file);}
         }

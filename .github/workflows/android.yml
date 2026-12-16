@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.6.2
+  RELEASE_TAG: android-v6.6.3
 
 jobs:
   build:
@@ -120,18 +120,18 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.6.2 — GSTR-2B and E-Com flow alignment)
+          ## CloudGST Android APK (v6.6.3 — GSTR-2B ZIP BOM fix)
 
-          Aligns phone-mode GSTR-2B and E-Com/TCS portal navigation with the Drive reference APK, while retaining safe period selection, JSON/ZIP capture, and stage-specific timeout handling. No parser behavior was changed.
+          Adds UTF-8 BOM safety in GSTR-2B ZIP parsing and syncs web bundle v6.6.3.
           Install over your existing CloudGST installation; do not uninstall. Existing registration records are not migrated or erased by this update.
           EOF
-          cp CloudGST.apk CloudGST-v6.6.2.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_6_2.zip" app)
-          ls -lh "CloudGST-v6.6.2.apk" "CloudGST_web_v6_6_2.zip"
+          cp CloudGST.apk CloudGST-v6.6.3.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_6_3.zip" app)
+          ls -lh "CloudGST-v6.6.3.apk" "CloudGST_web_v6_6_3.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.6.2.apk" "CloudGST.apk" "CloudGST_web_v6_6_2.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.6.3.apk" "CloudGST.apk" "CloudGST_web_v6_6_3.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.6.2 (GSTR-2B and E-Com flow alignment)" \
+            --title "CloudGST Android v6.6.3 (GSTR-2B ZIP BOM fix)" \
             --notes-file notes.md

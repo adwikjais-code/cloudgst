@@ -352,7 +352,7 @@
       // IPA 30 returns JSON even when the archive also has a folder or README.
       // Retain the first member only until we know this is a multi-JSON archive.
       if (files.length === 1) files[0].bytes = null;
-      files.push({doc: JSON.parse(decode.decode(content)), bytes: files.length === 0 ? content : null});
+      files.push({doc: JSON.parse(decode.decode(content).replace(/^\uFEFF/, '')), bytes: files.length === 0 ? content : null});
     }
     if (!files.length || pos!==end) invalid();
     return files;

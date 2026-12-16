@@ -44,6 +44,16 @@ test('Liquid Glass styles do not make the body a containing block for fixed menu
   }
 });
 
+test('Liquid Glass styles do not make the body a containing block for fixed menus', () => {
+  for (const relativePath of stylesheets) {
+    const css = fs.readFileSync(path.join(root, relativePath), 'utf8');
+    const bodyOverride = css.match(/body\.bg-slate-50\s*\{([^}]*)\}/);
+    assert.ok(bodyOverride, `${relativePath}: missing root body override`);
+    assert.match(bodyOverride[1], /-webkit-backdrop-filter\s*:\s*none\s*!important/i);
+    assert.match(bodyOverride[1], /backdrop-filter\s*:\s*none\s*!important/i);
+  }
+});
+
 test('Liquid Glass rounded utilities never override fixed menu positioning', () => {
   for (const relativePath of stylesheets) {
     const css = fs.readFileSync(path.join(root, relativePath), 'utf8');
