@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.1
+  RELEASE_TAG: windows-v6.6.2
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,9 +105,9 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.1 — Phone GSTR-2B fetch reliability)
+          ## CloudGST Windows PC App (v6.6.2 — GSTR-2B and E-Com flow alignment)
 
-          Updates the shared portal flow and native phone-fetch assets for the GSTR-2B JSON response handoff, with safer response capture and improved timeout diagnostics. The longer timeout and WebView termination handling apply to iOS phone mode.
+          Updates the shared portal flow to align GSTR-2B and E-Com/TCS navigation with the Drive reference APK. Phone-fetch safety checks and JSON/ZIP handling are retained; platform-specific timeout diagnostics are unchanged.
           EOF
           {
             echo '```'
@@ -121,5 +121,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.1 (Phone GSTR-2B fetch reliability)" \
+            --title "CloudGST Windows PC v6.6.2 (GSTR-2B and E-Com flow alignment)" \
             --notes-file notes_win.md
