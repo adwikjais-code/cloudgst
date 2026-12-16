@@ -14,15 +14,18 @@ assert.ok(earlyShim && earlyShim.includes('capture2b'), 'earlyCaptureShimScript 
 const DASHBOARD = 'https://return.gst.gov.in/returns/auth/dashboard';
 const OFFLINE = 'https://gstr2b.gst.gov.in/offline';
 
-// Returns dashboard/search API ka asli shape: gstin + fp dono top-level JSON keys.
-// capture2b ise "2B JSON" samajh kar __cgBlobB64 me bhar deta hai.
+// Returns dashboard/search/status API ka asli shape: gstin + fp dono top-level JSON keys,
+// lekin docdata/itcsumm nahi hai. capture2b ise "2B JSON" samajh kar capture NAHI karega.
 const API_JSON = '{"gstin":"27ABCDE1234F1Z5","fp":"112026","status":"P","recordCount":0}';
+const REAL_2B_JSON = '{"data":{"gstin":"27ABCDE1234F1Z5","rtnprd":"112026","docdata":{"b2b":[]}}}';
+const REAL_2B_ITC_JSON = '{"data":{"gstin":"27ABCDE1234F1Z5","rtnprd":"112026","itcsumm":{"itcavl":{}}}}';
+const REAL_2B_ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(60, 0x41)]);
 
 async function flush(rounds = 4) {
   for (let i = 0; i < rounds; i++) await new Promise((r) => setImmediate(r));
 }
 
-// early shim ko ek portal-jaisi duniya me chalao, phir usi window par XHR response do.
+// early shim ko ek portal-jaisi duniya me chalao, phir usi window par XHR/fetch/blob response do.
 function shimWorld(href) {
   const window = {};
   class FakeXHR {
@@ -31,6 +34,7 @@ function shimWorld(href) {
       this.status = 0;
       this.responseType = '';
       this.response = null;
+      this.responseText = '';
     }
     addEventListener(type, fn) {
       (this._l[type] = this._l[type] || []).push(fn);
@@ -40,6 +44,22 @@ function shimWorld(href) {
     }
   }
   window.XMLHttpRequest = FakeXHR;
+  const fetchCalls = [];
+  window.fetch = (url, opts) => {
+    const entry = opts || {};
+    fetchCalls.push({ url, cloned: false });
+    const res = {
+      status: entry.status || 200,
+      headers: { get: (k) => (k.toLowerCase() === 'content-type' ? (entry.contentType || '') : null) },
+      clone() {
+        fetchCalls[fetchCalls.length - 1].cloned = true;
+        return {
+          blob: async () => new Blob([entry.body || ''], { type: entry.contentType || 'application/json' })
+        };
+      }
+    };
+    return Promise.resolve(res);
+  };
   class FakeFileReader {
     readAsDataURL(blob) {
       blob.arrayBuffer().then((ab) => {
@@ -48,29 +68,43 @@ function shimWorld(href) {
       });
     }
   }
+  const URLObj = { createObjectURL: () => 'blob:fixture' };
   const ctx = {
     window,
     location: { href },
     document: { addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] },
-    URL: { createObjectURL: () => 'blob:fixture' },
+    URL: URLObj,
     HTMLAnchorElement: { prototype: { click() {} } },
     FileReader: FakeFileReader,
     TextDecoder,
     Blob,
     btoa,
+    atob,
     console
   };
   vm.runInNewContext(earlyShim, ctx);
   return {
     window,
-    async xhr(payload) {
+    URL: URLObj,
+    fetchCalls,
+    async xhr(payload, type = 'blob') {
       const x = new window.XMLHttpRequest();
       x.send(); // shim ke wrapper ke andar load-listener register hota hai
       x.status = 200;
-      x.responseType = 'blob';
-      x.response = new Blob([payload], { type: 'application/json' });
+      x.responseType = type;
+      if (type === 'blob') x.response = new Blob([payload], { type: 'application/json' });
+      else if (type === 'text' || type === '') x.responseText = String(payload);
+      else if (type === 'json') x.response = typeof payload === 'string' ? JSON.parse(payload) : payload;
       // Browser event listener me `this` = XHR target hota hai — waisa hi call karo.
       (x._l.load || []).forEach((fn) => fn.call(x));
+      await flush();
+    },
+    async fetchResp(body, contentType = 'application/json') {
+      await window.fetch('/api/test', { body, contentType });
+      await flush();
+    },
+    async createObjectURL(payload, type = 'application/json') {
+      URLObj.createObjectURL(new Blob([payload], { type }));
       await flush();
     }
   };
@@ -115,27 +149,75 @@ function select(labels) {
   };
 }
 
-test('iOS early shim: returns dashboard/search API ka JSON 2B file capture me nahi aata', async () => {
-  const w = shimWorld(DASHBOARD);
-  await w.xhr(API_JSON);
-  // Agar dashboard API ka JSON yahan aa gaya, to tick script use hi "file" maan lega.
-  assert.equal(w.window.__cgBlobB64 || '', '',
-    'dashboard document me XHR JSON capture hua — yahi premature 2B delivery ka source hai');
+test('iOS early shim: status API JSON (gstin+fp bina docdata/itcsumm) kahin bhi capture nahi hota', async () => {
+  const pre = shimWorld(DASHBOARD);
+  await pre.xhr(API_JSON, 'blob');
+  await pre.xhr(API_JSON, 'text');
+  await pre.xhr(API_JSON, 'json');
+  assert.equal(pre.window.__cgBlobB64 || '', '', 'dashboard pre-click API JSON capture nahi hona chahiye');
+
+  const clicked = shimWorld(DASHBOARD);
+  clicked.window.__cg2bClick = 1;
+  await clicked.xhr(API_JSON, 'blob');
+  await clicked.xhr(API_JSON, 'text');
+  await clicked.xhr(API_JSON, 'json');
+  await clicked.fetchResp(API_JSON);
+  assert.equal(clicked.window.__cgBlobB64 || '', '', '2B click ke baad bhi status API JSON capture nahi hona chahiye');
+
+  const offline = shimWorld(OFFLINE);
+  await offline.xhr(API_JSON, 'blob');
+  await offline.xhr(API_JSON, 'text');
+  await offline.xhr(API_JSON, 'json');
+  await offline.fetchResp(API_JSON);
+  assert.equal(offline.window.__cgBlobB64 || '', '', 'gstr2b offline page par bhi status API JSON capture nahi hona chahiye');
 });
 
-test('iOS early shim: gstr2b offline page par file response ab bhi capture hoti hai (regression)', async () => {
+test('iOS early shim: asli GSTR-2B JSON (docdata/itcsumm) aur ZIP capture hote hain', async () => {
+  const pre = shimWorld(DASHBOARD);
+  await pre.xhr(REAL_2B_JSON);
+  assert.equal(pre.window.__cgBlobB64 || '', '', 'pre-click dashboard document par capture gate band rehna chahiye');
+
+  const offlineDoc = shimWorld(OFFLINE);
+  await offlineDoc.xhr(REAL_2B_JSON, 'blob');
+  assert.equal(Buffer.from(offlineDoc.window.__cgBlobB64, 'base64').toString('utf8'), REAL_2B_JSON);
+
+  const offlineItc = shimWorld(OFFLINE);
+  await offlineItc.xhr(REAL_2B_ITC_JSON, 'text');
+  assert.equal(Buffer.from(offlineItc.window.__cgBlobB64, 'base64').toString('utf8'), REAL_2B_ITC_JSON);
+
+  const offlineJsonObj = shimWorld(OFFLINE);
+  await offlineJsonObj.xhr(REAL_2B_JSON, 'json');
+  assert.equal(Buffer.from(offlineJsonObj.window.__cgBlobB64, 'base64').toString('utf8'), REAL_2B_JSON);
+
+  const clickedZip = shimWorld(DASHBOARD);
+  clickedZip.window.__cg2bClick = 1;
+  await clickedZip.xhr(REAL_2B_ZIP, 'blob');
+  assert.deepEqual(Buffer.from(clickedZip.window.__cgBlobB64, 'base64'), REAL_2B_ZIP);
+});
+
+test('iOS early shim: URL.createObjectURL aur fetch static assets 2B blob ko poison/overwrite nahi karte', async () => {
   const w = shimWorld(OFFLINE);
-  await w.xhr(API_JSON);
-  assert.ok(w.window.__cgBlobB64 && w.window.__cgBlobB64.length > 0,
-    'gstr2b.gst.gov.in page ka response capture hona chahiye');
-});
+  await w.createObjectURL(API_JSON, 'application/json');
+  await w.createObjectURL('not-a-2b-pdf-content-at-all-1234567890-padding', 'application/pdf');
+  assert.equal(w.window.__cgBlobB64 || '', '', 'non-2B createObjectURL blob ignore hona chahiye');
 
-test('iOS early shim: 2B action (arm2b) ke baad dashboard document me bhi capture allowed hai', async () => {
-  const w = shimWorld(DASHBOARD);
-  w.window.__cg2bClick = 1; // arm2b() 2B click par set karta hai
-  await w.xhr(API_JSON);
-  assert.ok(w.window.__cgBlobB64 && w.window.__cgBlobB64.length > 0,
-    '2B click ke baad ka capture block nahi hona chahiye');
+  await w.fetchResp('console.log(1)', 'application/javascript');
+  await w.fetchResp('body{}', 'text/css');
+  assert.equal(w.fetchCalls[0].cloned, false, 'JS fetch clone nahi hona chahiye');
+  assert.equal(w.fetchCalls[1].cloned, false, 'CSS fetch clone nahi hona chahiye');
+
+  await w.fetchResp(REAL_2B_JSON, 'application/json');
+  const expected = Buffer.from(REAL_2B_JSON).toString('base64');
+  assert.equal(w.window.__cgBlobB64, expected, 'asli 2B fetch response capture hona chahiye');
+
+  // Lock lagne ke baad unrelated blob/itcsumm overwrite nahi kar sakta
+  await w.createObjectURL(REAL_2B_ITC_JSON, 'application/json');
+  await w.xhr(REAL_2B_ITC_JSON, 'text');
+  assert.equal(w.window.__cgBlobB64, expected, 'captured 2B blob baad wale response se overwrite nahi hona chahiye');
+
+  const preDash = shimWorld(DASHBOARD);
+  await preDash.fetchResp(REAL_2B_JSON, 'application/json');
+  assert.equal(preDash.fetchCalls[0].cloned, false, 'pre-click dashboard fetch clone nahi hona chahiye');
 });
 
 test('iOS integration: dashboard API pollution tick ko CLICKED nahi bana sakti', async () => {
@@ -195,11 +277,30 @@ test('iOS tick: GSTR-2B card click par capture gate arm hota hai (__cg2bClick)',
     'card click par capture gate arm honi chahiye taaki us document ka aage ka capture ho sake');
 });
 
-test('iOS source: navigationResponse sirf main-frame JSON ko download kare', () => {
+test('iOS source: navigationResponse sirf main-frame JSON ko download kare, case-insensitive header & 2xx check ho', () => {
   const block = swift.slice(
     swift.indexOf('decidePolicyFor navigationResponse'),
     swift.indexOf('func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download')
   );
   assert.match(block, /navigationResponse\.isForMainFrame/,
     'subframe (iframe) JSON response ko file mat samjho — warna wahi premature 2B delivery ban jayegi');
+  assert.match(block, /value\(forHTTPHeaderField:\s*"Content-Disposition"\)/,
+    'Content-Disposition lookup case-insensitive hona chahiye');
+  assert.match(block, /\(200\.\.\.299\)\.contains/,
+    'non-2xx error responses ko WKDownload me mat badlo');
+  assert.match(swift, /downloadDestURLs:\s*\[ObjectIdentifier:\s*URL\]/,
+    'concurrent WKDownload destinations ObjectIdentifier se keyed hone chahiye');
+  assert.match(swift, /looksLike2bJson/,
+    'handleBytes ko 2B mode me docdata/itcsumm verify karna chahiye');
+  assert.match(swift, /resetInlineBlobCapture\(\)/,
+    'invalid inline blob capture par lock aur buffer reset hona chahiye');
+});
+
+test('gstr2b-parser: plain JSON status payload (bina docdata/itcsumm) save nahi hota', () => {
+  const { gpMergePortalSaveData } = require(path.join(root, 'web/js/gstr2b-parser.js'));
+  const statusJson = JSON.stringify({ gstin: '27ABCDE1234F1Z5', rtnprd: '112026', status: 'P' });
+  assert.throws(
+    () => gpMergePortalSaveData(null, { gstr2b: { jsonBase64: Buffer.from(statusJson).toString('base64') } }, '2026-27 / 11', '27ABCDE1234F1Z5'),
+    /incomplete/i
+  );
 });
