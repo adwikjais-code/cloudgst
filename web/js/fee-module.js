@@ -1972,6 +1972,56 @@
       paint();
     })();
 
+    // ===== 🎛️ Fee view swipe switch: 👥 Clients (fee list) ↔ 🧾 Receipts (month-wise ledger) =====
+    (function setupFeeViewSwitch() {
+      const filters = document.getElementById("feeFiltersCard");
+      const list = document.getElementById("feeClientListCard");
+      const ledger = document.getElementById("feeLedgerSection");
+      const thumb = document.getElementById("feeViewSwitchThumb");
+      const btnC = document.getElementById("feeViewClientsBtn");
+      const btnR = document.getElementById("feeViewReceiptsBtn");
+      const track = document.getElementById("feeViewSwitch");
+      if (!filters || !list || !ledger || !btnC || !btnR) return;
+      const K = "fee_view_mode_v1";
+      let mode = "clients";
+      try { if (localStorage.getItem(K) === "receipts") mode = "receipts"; } catch (_) {}
+      const paint = () => {
+        const isR = mode === "receipts";
+        filters.classList.toggle("hidden", isR);
+        list.classList.toggle("hidden", isR);
+        ledger.classList.toggle("hidden", !isR);
+        if (thumb) thumb.style.transform = isR ? "translateX(100%)" : "translateX(0)";
+        btnC.setAttribute("aria-selected", isR ? "false" : "true");
+        btnR.setAttribute("aria-selected", isR ? "true" : "false");
+        btnC.style.color = isR ? "#64748b" : "#1e293b";
+        btnR.style.color = isR ? "#1e293b" : "#64748b";
+      };
+      const setMode = (m) => { if (m === mode) return; mode = m; try { localStorage.setItem(K, mode); } catch (_) {} paint(); };
+      btnC.addEventListener("click", () => setMode("clients"));
+      btnR.addEventListener("click", () => setMode("receipts"));
+      // Track par horizontal swipe bhi chale (phone touch)
+      if (track) {
+        let sx = null;
+        track.addEventListener("touchstart", (e) => { sx = e.touches[0].clientX; }, { passive: true });
+        track.addEventListener("touchend", (e) => {
+          if (sx === null) return;
+          const dx = e.changedTouches[0].clientX - sx; sx = null;
+          if (Math.abs(dx) > 24) setMode(dx < 0 ? "receipts" : "clients");
+        }, { passive: true });
+      }
+      // KPI cards click par view auto-switch: Net Collection → Receipts, baaki sab → Clients
+      ["feeCardAllBtn", "feeCardPendingBtn", "feeCardRedBtn", "feeCardClearBtn"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener("click", () => setMode("clients"));
+      });
+      const col = document.getElementById("feeCardCollectedBtn");
+      if (col) col.addEventListener("click", () => {
+        setMode("receipts");
+        requestAnimationFrame(() => ledger.scrollIntoView({ behavior: "smooth", block: "start" }));
+      });
+      paint();
+    })();
+
     document.getElementById("autoSyncDueFromPtDateBtn").addEventListener("click", async () => {
       const nowRefD = new Date();
       let updatedCount = 0;

@@ -334,6 +334,12 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
+          <!-- 🎛️ Fee view swipe switch: left = 👥 Clients list, right = 🧾 Receipts ledger -->
+          <span id="feeViewSwitch" class="inline-flex shrink-0 mr-1 select-none" role="tablist" aria-label="Fee view switch" title="Left: Clients list — Right: Receipts ledger" style="position:relative;display:inline-flex;width:200px;background:#e2e8f0;border-radius:9999px;padding:3px;overflow:hidden;">
+            <span id="feeViewSwitchThumb" style="position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);background:#ffffff;border-radius:9999px;box-shadow:0 1px 3px rgba(15,23,42,.25);transition:transform .22s cubic-bezier(.4,0,.2,1);"></span>
+            <button id="feeViewClientsBtn" type="button" role="tab" aria-selected="true" style="position:relative;z-index:1;flex:1 1 0;border:0;background:transparent;padding:6px 8px;font-size:11px;font-weight:800;border-radius:9999px;cursor:pointer;color:#1e293b;white-space:nowrap;transition:color .2s;">👥 Clients</button>
+            <button id="feeViewReceiptsBtn" type="button" role="tab" aria-selected="false" style="position:relative;z-index:1;flex:1 1 0;border:0;background:transparent;padding:6px 8px;font-size:11px;font-weight:800;border-radius:9999px;cursor:pointer;color:#64748b;white-space:nowrap;transition:color .2s;">🧾 Receipts</button>
+          </span>
           <!-- 📊 Summary swipe toggle — 5 KPI boxes show/hide (default hidden) -->
           <span class="inline-flex items-center gap-2 mr-1 shrink-0">
             <span class="text-[11px] font-semibold text-slate-600 whitespace-nowrap">📊 Summary</span>
@@ -473,7 +479,7 @@
     </div>
 
     <!-- Fee Filters & Search Bar -->
-    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
+    <div id="feeFiltersCard" class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
       <div class="flex flex-col gap-3">
         <div class="relative">
           <input id="feeSearchInput" type="text" placeholder="Client Name, Firm, GSTIN, Reference, Mobile ya PT Date search karein..." class="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
@@ -562,7 +568,7 @@
       <span id="feeDirFormulaLegend"></span>
       <button id="openNewFeePaymentBtn" type="button"></button>
     </div>
-    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+    <div id="feeClientListCard" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
       <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
         <span class="font-bold text-slate-700">💰 Client Fee &amp; PT Date Directory (<span id="feeVisibleClientCount">77</span> clients, Filtered Pending Fee: <b id="feeVisibleDueSum" class="text-rose-600 font-mono">₹0</b>)</span>
       </div>
@@ -588,7 +594,7 @@
     </div>
 
     <!-- Month-Wise Net Collection Summary & Payment Collection History Ledger -->
-    <div id="feeLedgerSection" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+    <div id="feeLedgerSection" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
       <div class="px-4 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-sm font-bold flex items-center gap-2">
