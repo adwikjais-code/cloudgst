@@ -243,3 +243,228 @@
     .bg-slate-900\/50 {
       background-color: rgba(18, 38, 92, 0.50) !important;
     }
+
+    /* ===== Client Directory Responsive Fit (PC, iPad Landscape/Portrait & Mobile) ===== */
+    #pageTrackerMain {
+      box-sizing: border-box;
+      width: 100%;
+    }
+    @media (max-width: 1440px) {
+      #pageTrackerMain {
+        padding-left: 16px;
+        padding-right: 16px;
+      }
+    }
+    @media (max-width: 1120px) {
+      #pageTrackerMain {
+        padding-left: 10px;
+        padding-right: 10px;
+      }
+    }
+
+    #clientDirectoryTable {
+      table-layout: fixed;
+      width: 100%;
+    }
+    #clientDirectoryTable th,
+    #clientDirectoryTable td {
+      box-sizing: border-box;
+      min-width: 0;
+      padding: 10px 7px;
+      overflow-wrap: break-word;
+    }
+    #clientDirectoryTable thead th {
+      font-size: 10.5px !important;
+      line-height: 1.25;
+      padding: 10px 7px !important;
+      letter-spacing: 0.025em !important;
+    }
+    #clientDirectoryTable .col-sr { width: 5.5%; }
+    #clientDirectoryTable .col-client { width: 20.5%; }
+    #clientDirectoryTable .col-gstin { width: 15%; }
+    #clientDirectoryTable .col-ref { width: 12.5%; }
+    #clientDirectoryTable .col-due { width: 10%; }
+    #clientDirectoryTable .col-rov { width: 8.5%; white-space: nowrap; }
+    #clientDirectoryTable .col-status { width: 9%; }
+    #clientDirectoryTable .col-actions { width: 19%; }
+
+    #clientDirectoryTable .col-sr > span {
+      max-width: 100%;
+      white-space: normal;
+      text-align: center;
+      line-height: 1.2;
+      padding: 2px 5px;
+    }
+    #clientDirectoryTable .client-dir-addr {
+      display: block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #clientDirectoryTable .edit-client-btn {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11px;
+      padding: 2px 5px;
+    }
+    #clientDirectoryTable .client-contact-trigger {
+      white-space: nowrap;
+      font-size: 10.5px;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: inline-block;
+    }
+    #clientDirectoryTable .col-due > span,
+    #clientDirectoryTable .notice-badge-btn {
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 10.5px;
+      padding: 2px 6px;
+    }
+    #clientDirectoryTable .client-dir-pt {
+      font-size: 10.5px;
+      line-height: 1.25;
+    }
+    #clientDirectoryTable .toggle-status-btn {
+      white-space: nowrap;
+      padding: 5px 8px !important;
+      font-size: 11px !important;
+      line-height: 1.2;
+    }
+    #clientDirectoryTable .client-dir-actions {
+      gap: 4px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    #clientDirectoryTable .client-files-btn,
+    #clientDirectoryTable .gst-login-btn,
+    #clientDirectoryTable .client-wa-btn {
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-size: 11px !important;
+      line-height: 1.2;
+      padding: 5px 7px !important;
+    }
+    #clientDirectoryTable .client-wa-btn {
+      padding: 5px 6px !important;
+    }
+
+    @media (min-width: 1024px) and (max-width: 1239px) {
+      #clientDirectoryTable th,
+      #clientDirectoryTable td {
+        padding: 9px 5px !important;
+      }
+      #clientDirectoryTable thead th {
+        font-size: 10px !important;
+      }
+      #clientDirectoryTable .edit-client-btn {
+        font-size: 10.5px;
+      }
+      #clientDirectoryTable .col-rov {
+        font-size: 11px;
+      }
+      #clientDirectoryTable .client-dir-pt {
+        font-size: 10px;
+      }
+      #clientDirectoryTable .toggle-status-btn,
+      #clientDirectoryTable .client-files-btn,
+      #clientDirectoryTable .gst-login-btn,
+      #clientDirectoryTable .client-wa-btn {
+        font-size: 10.5px !important;
+        padding: 4px 6px !important;
+      }
+    }
+
+    @media (max-width: 1023px) {
+      .client-dir-wrap {
+        overflow-x: hidden;
+      }
+      #clientDirectoryTable,
+      #clientDirectoryTable tbody {
+        display: block;
+        width: 100%;
+      }
+      #clientDirectoryTable thead {
+        display: none;
+      }
+      #clientDirectoryTable tbody tr:not(.client-dir-row),
+      #clientDirectoryTable tbody tr:not(.client-dir-row) > td {
+        display: block;
+        width: 100%;
+        border: 0 !important;
+      }
+      #clientDirectoryTable tbody tr.client-dir-row {
+        display: grid;
+        grid-template-columns: 52px minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 0.9fr);
+        grid-template-areas:
+          "sr  client  gstin    status"
+          "sr  client  ref      due"
+          ".   rov     actions  actions";
+        column-gap: 10px;
+        row-gap: 6px;
+        align-items: center;
+        padding: 11px 12px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      #clientDirectoryTable tbody tr.client-dir-row > td {
+        display: block;
+        width: auto !important;
+        padding: 0 !important;
+        border: 0 !important;
+        text-align: left !important;
+        min-width: 0;
+      }
+      #clientDirectoryTable td.col-sr { grid-area: sr; align-self: start; }
+      #clientDirectoryTable td.col-client { grid-area: client; align-self: start; }
+      #clientDirectoryTable td.col-gstin { grid-area: gstin; align-self: start; }
+      #clientDirectoryTable td.col-ref { grid-area: ref; align-self: start; }
+      #clientDirectoryTable td.col-status { grid-area: status; text-align: right !important; justify-self: end; align-self: start; }
+      #clientDirectoryTable td.col-due { grid-area: due; text-align: right !important; justify-self: end; align-self: start; }
+      #clientDirectoryTable td.col-rov { grid-area: rov; font-size: 11.5px; }
+      #clientDirectoryTable td.col-rov::before {
+        content: "ROV: ";
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-weight: 600;
+        color: #64748b;
+      }
+      #clientDirectoryTable td.col-actions { grid-area: actions; justify-self: end; }
+      #clientDirectoryTable .client-dir-actions {
+        flex-wrap: nowrap;
+        gap: 6px;
+      }
+    }
+
+    @media (max-width: 639px) {
+      #clientDirectoryTable tbody tr.client-dir-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+          "sr      status"
+          "client  client"
+          "gstin   ref"
+          "due     rov"
+          "actions actions";
+        row-gap: 7px;
+      }
+      #clientDirectoryTable td.col-due {
+        text-align: left !important;
+        justify-self: start;
+      }
+      #clientDirectoryTable td.col-rov {
+        text-align: right !important;
+        justify-self: end;
+      }
+      #clientDirectoryTable td.col-actions {
+        width: 100% !important;
+        justify-self: stretch;
+      }
+      #clientDirectoryTable .client-dir-actions {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+      }
+    }

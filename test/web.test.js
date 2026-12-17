@@ -885,9 +885,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.6\.8"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"217"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.6\.8/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.6\.9"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"218"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.6\.9/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -1380,4 +1380,31 @@ test("iOS share patch leaves non-iOS upload and fetch methods untouched", () => 
   loadShareBridge(window);
   assert.deepEqual(window.CloudGSTNative, original);
   assert.equal(window.__iosPushShareMeta, undefined);
+});
+
+test("Client Directory table stays inside PC and iPad viewport without horizontal overflow", () => {
+  const indexHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const builtHtml = fs.readFileSync(path.join(ASSETS_APP_DIR, "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(WEB_DIR, "css", "design-system.css"), "utf8");
+  const tracker = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+
+  for (const html of [indexHtml, builtHtml]) {
+    assert.match(html, /id="clientDirectoryTable"/);
+    assert.doesNotMatch(html, /min-w-\[290px\]/, "Quick Actions hardcoded 290px min-width pushes table off-screen");
+    for (const cls of ["col-sr", "col-client", "col-gstin", "col-ref", "col-due", "col-rov", "col-status", "col-actions"]) {
+      assert.match(html, new RegExp(`th class="${cls}\\b`));
+    }
+  }
+  assert.match(tracker, /tr class="client-dir-row\b/);
+  for (const cls of ["col-sr", "col-client", "col-gstin", "col-ref", "col-due", "col-rov", "col-status", "col-actions"]) {
+    assert.match(tracker, new RegExp(`td class="${cls}\\b`));
+  }
+  assert.match(css, /#clientDirectoryTable\s*\{\s*table-layout:\s*fixed;/);
+  assert.match(css, /@media\s*\(max-width:\s*1023px\)/, "iPad portrait grid layout required");
+  assert.match(css, /@media\s*\(max-width:\s*639px\)/, "Phone stacked card layout required");
+
+  // Desktop column percentages must add up to exactly 100%
+  const widths = [...css.matchAll(/#clientDirectoryTable \.col-\w+\s*\{\s*width:\s*([\d.]+)%/g)].map(m => Number(m[1]));
+  assert.equal(widths.length, 8);
+  assert.equal(Math.round(widths.reduce((a, b) => a + b, 0) * 100) / 100, 100);
 });

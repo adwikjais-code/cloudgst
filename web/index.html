@@ -291,18 +291,18 @@
         </div>
       </div>
 
-      <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
+      <div class="client-dir-wrap overflow-x-auto">
+        <table id="clientDirectoryTable" class="client-dir-table w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase bg-slate-50/90">
-              <th class="py-3.5 px-4 w-16">#</th>
-              <th class="py-3.5 px-4">Client &amp; Firm</th>
-              <th class="py-3.5 px-4">GSTIN &amp; Portal ID</th>
-              <th class="py-3.5 px-4">Reference &amp; Contact</th>
-              <th class="py-3.5 px-4 text-center">Due &amp; PT Date</th>
-              <th class="py-3.5 px-4 text-right">ROV Balance (₹)</th>
-              <th class="py-3.5 px-4 text-center">Return Status</th>
-              <th class="py-3.5 px-4 text-right min-w-[290px]">Quick Actions</th>
+              <th class="col-sr py-3 px-2">#</th>
+              <th class="col-client py-3 px-2">Client &amp; Firm</th>
+              <th class="col-gstin py-3 px-2">GSTIN &amp; Portal ID</th>
+              <th class="col-ref py-3 px-2">Reference &amp; Contact</th>
+              <th class="col-due py-3 px-2 text-center">Due &amp; PT Date</th>
+              <th class="col-rov py-3 px-2 text-right">ROV Balance (₹)</th>
+              <th class="col-status py-3 px-2 text-center">Return Status</th>
+              <th class="col-actions py-3 px-2 text-right">Quick Actions</th>
             </tr>
           </thead>
           <tbody id="clientTableBody" class="divide-y divide-slate-100 text-xs">
