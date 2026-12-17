@@ -9,6 +9,7 @@ const { DesktopFetch } = require("./phone-fetch");
 const { openPortalWindow } = require("./portal-window");
 const { GstOtpStore, GstOtpImapMonitor } = require("./otp-engine");
 const { openOtpSettingsWindow } = require("./otp-settings-window");
+const { toWhatsAppDesktopUrl, buildWhatsAppProtocolUrl } = require("./whatsapp-link");
 
 const APP_VERSION = "win-" + (require("./package.json").version || "6.3.4");
 const MAX_SLOTS = 5;
@@ -179,6 +180,28 @@ function saveToDownloads(name, b64) {
 function notifyUiToast(msg) {
   if (mainWin && !mainWin.isDestroyed()) {
     mainWin.webContents.send("cg:toast-ui", String(msg || ""));
+  }
+}
+
+function openExternalSmart(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return;
+  const waUrl = toWhatsAppDesktopUrl(url);
+  if (waUrl) {
+    shell.openExternal(waUrl).catch(() => {
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        shell.openExternal(url).catch(() => {});
+      }
+    });
+    return;
+  }
+  if (
+    url.startsWith("http://") ||
+    url.startsWith("https://") ||
+    url.startsWith("mailto:") ||
+    url.startsWith("tel:")
+  ) {
+    shell.openExternal(url).catch(() => {});
   }
 }
 
@@ -874,13 +897,16 @@ function registerIpc() {
   ipcMain.on("cg:shareBase64", (_ev, arg) => {
     try {
       const saved = saveToDownloads(arg && arg.name, arg && arg.b64);
-      if (arg && arg.text) {
+      const msgText = arg && arg.text ? String(arg.text) : "";
+      if (msgText) {
         try {
-          clipboard.writeText(String(arg.text));
+          clipboard.writeText(msgText);
         } catch (_) {}
       }
       shell.showItemInFolder(saved);
-      notifyUiToast(`✅ Downloads me save hua aur folder khol diya: ${path.basename(saved)}`);
+      const waUrl = buildWhatsAppProtocolUrl("", msgText);
+      shell.openExternal(waUrl).catch(() => {});
+      notifyUiToast(`✅ PDF Downloads me save hua aur WhatsApp Desktop khol diya — bas file drag-drop karke bhej dein: ${path.basename(saved)}`);
     } catch (e) {
       notifyUiToast(`❌ Share/Save fail: ${e && e.message ? e.message : e}`);
     }
@@ -981,17 +1007,15 @@ async function createMainWindowInstance() {
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url && (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:") || url.startsWith("tel:"))) {
-      shell.openExternal(url).catch(() => {});
-    }
+    openExternalSmart(url);
     return { action: "deny" };
   });
 
   win.webContents.on("will-navigate", (ev, url) => {
     if (!url.startsWith(`http://127.0.0.1:${serverPort}/`)) {
       ev.preventDefault();
-      if (url.startsWith("http://") || url.startsWith("https://")) {
-        shell.openExternal(url).catch(() => {});
+      if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("whatsapp://")) {
+        openExternalSmart(url);
       }
     }
   });
