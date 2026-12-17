@@ -328,13 +328,20 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
   assert.match(gradle, /versionName\s+'6\.6\.4'/);
 
-  // Portal checkboxes default OFF (GSTR-2B, E-Com, Auto-Next, Drive) & no auto-expand dropdown on fetch completion
+  // Portal checkboxes default OFF (GSTR-2B, E-Com) & no auto-expand dropdown on fetch completion.
+  // Auto-Next Serial Captcha & Drive-save options are REMOVED from the UI; Fetched Progress
+  // (GSTR-2B / E-Com ticks samet) ab filter bar ke end me hai (upar se hataya gaya).
   const webHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
-  for (const id of ["gpOpt2b", "gpOptTcs", "gpAutoNextChk", "gpAutoDriveChk"]) {
+  for (const id of ["gpOpt2b", "gpOptTcs"]) {
     const tagMatch = webHtml.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`));
     assert.ok(tagMatch, `expected checkbox #${id} in web/index.html`);
     assert.equal(/\bchecked\b/i.test(tagMatch[0]), false, `#${id} must NOT be pre-checked by default`);
   }
+  for (const id of ["gpAutoNextChk", "gpAutoDriveChk"]) {
+    assert.ok(!webHtml.includes(`id="${id}"`), `checkbox #${id} must be removed from web/index.html`);
+  }
+  assert.ok(webHtml.indexOf('id="gpKpiFetchedCount"') > webHtml.indexOf('id="gpSearchInp"'), "Fetched Progress must sit inside the filter bar (not at the top)");
+  assert.ok(webHtml.indexOf('id="gpOpt2b"') > webHtml.indexOf('id="gpSearchInp"'), "GSTR-2B tick must stay with Fetched Progress in the filter bar");
   assert.doesNotMatch(portalJs, /nextChk\.checked\s*=\s*true/, "Auto-Next must not auto-check itself");
   assert.doesNotMatch(portalJs, /gpExpanded\.add\(c\.clientKey\)/, "Fetched client details must not auto-expand");
 
