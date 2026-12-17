@@ -112,8 +112,10 @@ test('November: recheck 2B once on the same slot; clear stale status and preserv
   data.status.tcs={state:'skipped'};
   const prev={gstr2bNotGenerated:true,ecomGross:10000,ecomTcs:50,docCollected:true};
   const result=merge(prev,data,'2026-27 / 11',gstin).localPortalObj;
-  assert.equal(result.igst,180);assert.equal(result.gstr2bNotGenerated,false);assert.equal(result.gstr2bStatus,'TCS_SKIPPED');
+  assert.equal(result.igst,180);assert.equal(result.gstr2bNotGenerated,false);assert.equal(result.gstr2bStatus,'');
   assert.equal(result.ecomGross,10000);assert.equal(result.ecomTcs,50);assert.equal(result.docCollected,true);
+  assert.deepEqual(result.missing,{gstr2b:false,tcs:false});
+  assert.equal(result.partialNote,'');
   const next=merge(result,{notGenerated2b:true,ecommerceTcs:{totalGrossTaxable:12000}},'2026-27 / 11',gstin).localPortalObj;
   assert.equal(next.igst,180);assert.equal(next.ecomGross,12000);assert.match(next.partialNote,/refresh/);
 });
@@ -140,7 +142,7 @@ test('iPad 2B-only: no TCS request, per-request progress and named timeout, no p
   assert.equal(calls.length,3);
 });
 
-test('skipped portal sections are marked unavailable and preserve existing same-period values', () => {
+test('skipped portal sections stay untouched when valid data exists, and mark missing only when absent or previously failed', () => {
   const skipped = merge(null, {
     status: { gstr2b: { state: 'skipped' }, tcs: { state: 'skipped' } },
     ecommerceTcs: { totalGrossTaxable: 999, totalTcs: 9 }
@@ -153,12 +155,72 @@ test('skipped portal sections are marked unavailable and preserve existing same-
   const prior = { period, igst: 1200, cgst: 600, sgst: 600, cess: 0, ineligible: 12, suppliers: 4,
     b2bSellers: [{ gstin, invoices: [{ num: 'A1' }] }], b2bJsonNote: '',
     ecomGross: 3000, ecomNet: 2900, ecomTcs: 30, ecomPlatforms: 'ETSY', ecoList: [{ name: 'ETSY' }],
-    missing: { gstr2b: false, tcs: false } };
+    driveLink: 'https://drive.example/2b', docCollected: true,
+    missing: { gstr2b: false, tcs: false }, gstr2bStatus: '' };
   const kept = merge(prior, { status: { gstr2b: { state: 'skipped' }, tcs: { state: 'skipped' } } }, period, gstin).localPortalObj;
   assert.equal(kept.igst, 1200);
+  assert.equal(kept.ecomGross, 3000);
   assert.equal(kept.ecomTcs, 30);
-  assert.equal(kept.missing.gstr2b, true);
-  assert.equal(kept.missing.tcs, true);
+  assert.equal(kept.driveLink, 'https://drive.example/2b');
+  assert.equal(kept.docCollected, true);
+  assert.deepEqual(kept.missing, { gstr2b: false, tcs: false });
+  assert.equal(kept.gstr2bStatus, '');
+  assert.equal(kept.partialNote, '');
+
+  // E-Com-only fetch preserves previously fetched GSTR-2B (including valid and NOT_GENERATED states).
+  const ecomOnly = merge(prior, {
+    status: { gstr2b: { state: 'skipped' }, tcs: { state: 'ok' } },
+    ecommerceTcs: { totalGrossTaxable: 5500, totalNetValue: 5000, totalTcs: 55, rows: [{ ecoGstin: gstin, ecoName: 'ETSY', grossTaxableAmount: 5500 }] }
+  }, period, gstin).localPortalObj;
+  assert.equal(ecomOnly.igst, 1200);
+  assert.equal(ecomOnly.suppliers, 4);
+  assert.equal(ecomOnly.ecomGross, 5500);
+  assert.equal(ecomOnly.ecomTcs, 55);
+  assert.deepEqual(ecomOnly.missing, { gstr2b: false, tcs: false });
+  assert.equal(ecomOnly.gstr2bStatus, '');
+  assert.equal(ecomOnly.partialNote, '');
+
+  const notGenPrior = { ...prior, igst: 0, cgst: 0, sgst: 0, suppliers: 0, b2bSellers: [], gstr2bNotGenerated: true, gstr2bStatus: 'NOT_GENERATED' };
+  const ecomAfterNotGen = merge(notGenPrior, {
+    status: { gstr2b: { state: 'skipped' }, tcs: { state: 'ok' } },
+    ecommerceTcs: { totalGrossTaxable: 4200, totalNetValue: 4000, totalTcs: 42, rows: [] }
+  }, period, gstin).localPortalObj;
+  assert.equal(ecomAfterNotGen.gstr2bNotGenerated, true);
+  assert.equal(ecomAfterNotGen.gstr2bStatus, 'NOT_GENERATED');
+  assert.deepEqual(ecomAfterNotGen.missing, { gstr2b: false, tcs: false });
+  assert.equal(ecomAfterNotGen.partialNote, '');
+
+  // GSTR-2B-only fetch keeps prior valid E-Com intact, and preserves prior TCS_FAILED without downgrading to TCS_SKIPPED.
+  const failedTcsPrior = { ...prior, missing: { gstr2b: false, tcs: true }, gstr2bStatus: 'TCS_FAILED' };
+  const g2bAfterTcsFail = merge(failedTcsPrior, {
+    ...fetch2b({ gstin, rtnprd: '052026' }),
+    status: { gstr2b: { state: 'ok' }, tcs: { state: 'skipped' } }
+  }, period, gstin).localPortalObj;
+  assert.equal(g2bAfterTcsFail.igst, 180);
+  assert.equal(g2bAfterTcsFail.ecomGross, 3000);
+  assert.deepEqual(g2bAfterTcsFail.missing, { gstr2b: false, tcs: true });
+  assert.equal(g2bAfterTcsFail.gstr2bStatus, 'TCS_FAILED');
+
+  // E-Com-only fetch preserves prior 2B_FAILED without downgrading to 2B_SKIPPED.
+  const failed2bPrior = { ...prior, missing: { gstr2b: true, tcs: false }, gstr2bStatus: '2B_FAILED' };
+  const ecomAfter2bFail = merge(failed2bPrior, {
+    status: { gstr2b: { state: 'skipped' }, tcs: { state: 'ok' } },
+    ecommerceTcs: { totalGrossTaxable: 6000, totalNetValue: 5900, totalTcs: 60, rows: [] }
+  }, period, gstin).localPortalObj;
+  assert.equal(ecomAfter2bFail.igst, 1200);
+  assert.equal(ecomAfter2bFail.ecomGross, 6000);
+  assert.deepEqual(ecomAfter2bFail.missing, { gstr2b: true, tcs: false });
+  assert.equal(ecomAfter2bFail.gstr2bStatus, '2B_FAILED');
+});
+
+test('portal UI uses English "Not Generated this month" instead of Hindi 2B missing copy', () => {
+  assert.doesNotMatch(portal, /2B नहीं मिली/);
+  assert.doesNotMatch(portal, /इस Fetch में 2B फ़ाइल नहीं मिली/);
+  assert.doesNotMatch(portal, /GSTR-2B फ़ाइल नहीं मिली/);
+  assert.match(portal, />Not Generated this month</);
+  assert.match(portal, /Not Generated this month\. If available on the portal, click Re-Fetch\./);
+  assert.match(portal, /2B skip hua/);
+  assert.match(portal, /TCS Skipped/);
 });
 
 test('explicit zero E-Com net total is not replaced by gross-minus-returns', () => {
@@ -242,6 +304,24 @@ test('Apps Script Portal_History preserves only the explicitly skipped same-peri
     console
   };
   vm.runInNewContext(`${source.slice(start, end)}; upsertPortalHistory_`, context);
+  const mergeStart = source.indexOf('function mergePortalStatusToken_(');
+  assert.notEqual(mergeStart, -1);
+  const mergeOpen = source.indexOf('{', mergeStart); let mergeDepth = 0, mergeEnd = -1;
+  for (let i = mergeOpen; i < source.length; i++) {
+    if (source[i] === '{') mergeDepth++;
+    else if (source[i] === '}' && --mergeDepth === 0) { mergeEnd = i + 1; break; }
+  }
+  vm.runInNewContext(`${source.slice(mergeStart, mergeEnd)}; mergePortalStatusToken_`, context);
+  const mergeStatus = context.mergePortalStatusToken_;
+  assert.equal(mergeStatus('', '2B_SKIPPED', true, false, true), '');
+  assert.equal(mergeStatus('NOT_GENERATED', '2B_SKIPPED', true, false, true), 'NOT_GENERATED');
+  assert.equal(mergeStatus('2B_FAILED', '2B_SKIPPED', true, false, true), '2B_FAILED');
+  assert.equal(mergeStatus('TCS_FAILED', 'TCS_SKIPPED', false, true, true), 'TCS_FAILED');
+  assert.equal(mergeStatus('NOT_GENERATED|TCS_FAILED', 'TCS_SKIPPED', false, true, true), 'TCS_FAILED');
+  assert.equal(mergeStatus('2B_SKIPPED', 'TCS_SKIPPED', false, true, true), '');
+  assert.equal(mergeStatus('2B_SKIPPED|TCS_SKIPPED', 'TCS_SKIPPED', false, true, true), 'TCS_SKIPPED');
+  assert.equal(mergeStatus('', '2B_SKIPPED', true, false, false), '2B_SKIPPED');
+
   const upsert = context.upsertPortalHistory_;
   upsert({}, { category: 'PAID CLINTS', client: 'Fixture', gstin, period, igst: 0, cgst: 0, sgst: 0, cess: 0,
     ineligible: 0, suppliers: 0, ecomGross: 500, ecomNet: 450, ecomTcs: 5, ecomPlatforms: 'new',
@@ -254,6 +334,7 @@ test('Apps Script Portal_History preserves only the explicitly skipped same-peri
   assert.equal(rows[1][15], 'new-eco');
   assert.equal(rows[1][16], 'old drive');
   assert.equal(rows[1][18], true);
+  assert.equal(rows[1][19], '');
 
   upsert({}, { category: 'PAID CLINTS', client: 'Fixture', gstin, period, igst: 900, cgst: 0, sgst: 0, cess: 0,
     ineligible: 0, suppliers: 2, ecomGross: 0, ecomNet: 0, ecomTcs: 0, ecomPlatforms: '',
@@ -265,6 +346,15 @@ test('Apps Script Portal_History preserves only the explicitly skipped same-peri
   assert.equal(rows[1][14], 'newer-b2b');
   assert.equal(rows[1][15], 'new-eco');
   assert.equal(rows[1][16], 'newer-drive');
+  assert.equal(rows[1][19], '');
+
+  // Existing NOT_GENERATED and TCS_FAILED survive when their section is skipped on upsert.
+  rows[1][19] = 'NOT_GENERATED';
+  upsert({}, { category: 'PAID CLINTS', client: 'Fixture', gstin, period, igst: 0, cgst: 0, sgst: 0, cess: 0,
+    ineligible: 0, suppliers: 0, ecomGross: 700, ecomNet: 650, ecomTcs: 7, ecomPlatforms: 'new2',
+    b2bSellersJson: '', ecoListJson: 'new-eco2', driveLink: '', updatedAt: 't3',
+    gstr2bStatus: '2B_SKIPPED', gstr2bSkipped: true, tcsSkipped: false });
+  assert.equal(rows[1][19], 'NOT_GENERATED');
 });
 
 

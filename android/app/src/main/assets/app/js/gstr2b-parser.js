@@ -459,7 +459,13 @@
       (d.status && d.status.tcs && d.status.tcs.periodVerificationFailed)
     );
 
+    var prevStatusFlags = gpParseGstr2bStatusFlags(prev && prev.gstr2bStatus ? prev.gstr2bStatus : "");
+    var prevStatusTokens = prevStatusFlags.gstr2bStatus ? prevStatusFlags.gstr2bStatus.split("|").filter(Boolean) : [];
+    var prev2bTokenFailed = prevStatusTokens.indexOf("2B_FAILED") >= 0;
+    var prevTcsTokenFailed = prevStatusTokens.indexOf("TCS_FAILED") >= 0;
     var prevHasValid2b = !!(prev && !(prev.missing && prev.missing.gstr2b));
+    var prev2bMissing = !!(prev && prev.missing && prev.missing.gstr2b);
+    var prev2bNotGen = !!(prev && prev.gstr2bNotGenerated);
     var prevTcsMissing = !!prev?.missing?.tcs;
 
     // A negative response is not a replacement for a downloaded same-period ITC statement.
@@ -469,6 +475,7 @@
     var keepPrev2b = !!(prev && (pt.gstr2b || g2bSkipped || retainStatement));
     // Failed fetch ka pichhla amount data-loss se bachane ke liye preserve hota hai;
     // failed refresh ko missing mark karte hain taaki UI purana amount fresh TCS ke roop me na dikhaye.
+    // Skipped (checkbox OFF) fetch me pichhla section as-is preserve hota hai (valid data valid rehta hai).
     var keepPrevTcs = !!(prev && (pt.tcs || tcsFailed || tcsSkipped || tcsPeriodVerificationFailed));
 
     var gstr2bNotGenerated;
@@ -506,17 +513,26 @@
     }
 
     var b2bPack = gpPackB2bJson(b2bSellers);
-    var missingGstr2b = !!(g2bSkipped || (pt.gstr2b && (!prev || !!prev.missing?.gstr2b)));
-    var missingTcs = !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs || tcsSkipped);
+    var missingGstr2b = g2bSkipped
+      ? (!prev || prev2bMissing)
+      : !!(pt.gstr2b && (!prev || prev2bMissing));
+    var missingTcs = tcsSkipped
+      ? (!prev || prevTcsMissing)
+      : !!(tcsPeriodVerificationFailed || tcsFailed || pt.tcs);
+    var emit2bSkipped = !!(g2bSkipped && (!prev || (prev2bMissing && !prev2bTokenFailed && !prev2bNotGen)));
+    var emitTcsSkipped = !!(tcsSkipped && (!prev || (prevTcsMissing && !prevTcsTokenFailed)));
     var partialNote = (d.partial && d.partial.text) ? String(d.partial.text) : "";
-    if (!partialNote && (g2bSkipped || tcsSkipped)) {
-      partialNote = [g2bSkipped ? "GSTR-2B इस fetch में select नहीं था" : "", tcsSkipped ? "E-Com / TCS इस fetch में select नहीं था" : ""].filter(Boolean).join(" • ");
+    if (!partialNote && ((g2bSkipped && missingGstr2b) || (tcsSkipped && missingTcs))) {
+      partialNote = [
+        (g2bSkipped && missingGstr2b) ? (emit2bSkipped ? "GSTR-2B इस fetch में select नहीं था" : "GSTR-2B portal se fetch nahi hua") : "",
+        (tcsSkipped && missingTcs) ? (emitTcsSkipped ? "E-Com / TCS इस fetch में select नहीं था" : "E-Com / TCS portal se fetch nahi hua") : ""
+      ].filter(Boolean).join(" • ");
     }
     if (retainStatement) partialNote = '2B refresh नहीं हुआ — पिछला डेटा दिखाया गया है। ' + partialNote;
     var gstr2bStatusToken = gpBuildGstr2bStatusToken({
       gstr2bNotGenerated: gstr2bNotGenerated,
       missing: { gstr2b: missingGstr2b, tcs: missingTcs },
-      skipped: { gstr2b: g2bSkipped, tcs: tcsSkipped }
+      skipped: { gstr2b: emit2bSkipped, tcs: emitTcsSkipped }
     });
 
     return {

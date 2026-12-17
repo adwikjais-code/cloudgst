@@ -2207,6 +2207,65 @@ function writePortalClientDataValue_(targetSheet, targetRow, col, value, skipped
   targetSheet.getRange(targetRow, col).setValue(skipped ? '' : value);
 }
 
+function mergePortalStatusToken_(existingStatus, incomingStatus, skip2b, skipTcs, hasExisting) {
+  var parseToks = function(raw) {
+    return String(raw || '').trim().toUpperCase().split('|').map(function(x) { return x.trim(); }).filter(Boolean);
+  };
+  if (!hasExisting) return parseToks(incomingStatus).join('|');
+  var oldToks = parseToks(existingStatus);
+  var newToks = parseToks(incomingStatus);
+  var is2bTok = function(t) { return t === 'NOT_GENERATED' || t.indexOf('NOT') === 0 || t === '2B_FAILED' || t === '2B_SKIPPED'; };
+  var isTcsTok = function(t) { return t === 'TCS_FAILED' || t === 'TCS_SKIPPED'; };
+  var out = [];
+  var pushUniq = function(t) { if (t && out.indexOf(t) < 0) out.push(t); };
+  (skip2b ? oldToks.filter(is2bTok) : newToks.filter(is2bTok)).forEach(pushUniq);
+  (skipTcs ? oldToks.filter(isTcsTok) : newToks.filter(isTcsTok)).forEach(pushUniq);
+  return out.join('|');
+}
+
+function findPortalHistoryRow_(ss, category, client, gstin, period) {
+  try {
+    var perKey = normPortalPeriod_(period);
+    if (!perKey) return null;
+    var sh = ss.getSheetByName('Portal_History');
+    if (!sh || sh.getLastRow() < 2) return null;
+    var wantGst = String(gstin || '').trim().toUpperCase();
+    var wantClean = cleanClientName(client);
+    var wantCat = String(category || '').trim().toUpperCase();
+    var lastR = sh.getLastRow();
+    var ids = sh.getRange(2, 1, lastR - 1, 4).getDisplayValues();
+    for (var i = 0; i < ids.length; i++) {
+      var rCat = String(ids[i][0] || '').trim().toUpperCase();
+      var rClean = cleanClientName(ids[i][1]);
+      var rGst = String(ids[i][2] || '').trim().toUpperCase();
+      var rPer = normPortalPeriod_(ids[i][3]);
+      if (rPer !== perKey) continue;
+      if ((wantGst && rGst === wantGst) || (!wantGst && !rGst && wantClean && rClean && rClean === wantClean && (!wantCat || !rCat || rCat === wantCat))) {
+        var rVals = sh.getRange(i + 2, 1, 1, 20).getValues()[0];
+        var dVals = sh.getRange(i + 2, 1, 1, 20).getDisplayValues()[0];
+        return {
+          igst: Number(String(rVals[4] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          cgst: Number(String(rVals[5] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          sgst: Number(String(rVals[6] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          cess: Number(String(rVals[7] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          ineligible: Number(String(rVals[8] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          suppliers: Number(String(rVals[9] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          ecomGross: Number(String(rVals[10] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          ecomNet: Number(String(rVals[11] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          ecomTcs: Number(String(rVals[12] || '0').replace(/[^0-9.\-]/g, '')) || 0,
+          ecomPlatforms: String(rVals[13] || ''),
+          b2bSellersJson: String(rVals[14] || ''),
+          ecoListJson: String(rVals[15] || ''),
+          driveLink: String(dVals[16] || '').trim(),
+          docCollected: rVals[18] === true || String(dVals[18] || '').toUpperCase() === 'TRUE',
+          gstr2bStatus: String(dVals[19] || '').trim().toUpperCase()
+        };
+      }
+    }
+  } catch (fhErr) {}
+  return null;
+}
+
 function upsertPortalHistory_(ss, rec) {
   try {
     var perKey = normPortalPeriod_(rec.period);
@@ -2263,6 +2322,11 @@ function upsertPortalHistory_(ss, rec) {
         var oldTcs = sh.getRange(matchRow, 11, 1, 4).getValues()[0];
         for (var itcs = 0; itcs < 4; itcs++) rowArr[10 + itcs] = oldTcs[itcs];
         rowArr[15] = sh.getRange(matchRow, 16).getValue();
+      }
+      if (typeof mergePortalStatusToken_ === 'function') {
+        var oldStatusVal = '';
+        try { oldStatusVal = String(sh.getRange(matchRow, 20).getValue() || ''); } catch (stErr) {}
+        rowArr[19] = mergePortalStatusToken_(oldStatusVal, rec.gstr2bStatus, !!rec.gstr2bSkipped, !!rec.tcsSkipped, true);
       }
       if (!docKnown) {
         // Caller ne Doc Collected bheja hi nahi — existing checkbox preserve karo, false se overwrite mat karo
@@ -2743,20 +2807,12 @@ function handleSyncAction(ss, data) {
       var existingPeriod = targetCols.portalPeriod > 0 ? String(targetSheet.getRange(targetRow, targetCols.portalPeriod).getDisplayValue() || '') : '';
       var samePeriodRow = !!(normPortalPeriod_(requestedPeriod) && normPortalPeriod_(requestedPeriod) === normPortalPeriod_(existingPeriod));
       var existingDrive = targetCols.gstr2bDriveLink > 0 ? String(targetSheet.getRange(targetRow, targetCols.gstr2bDriveLink).getDisplayValue() || '').trim() : '';
+      var existingStatus = targetCols.gstr2bStatus > 0 ? String(targetSheet.getRange(targetRow, targetCols.gstr2bStatus).getDisplayValue() || '').trim().toUpperCase() : '';
+      var historyRowObj = null;
       var historyDrive = '';
-      if (!samePeriodRow && wantGstin) {
-        try {
-          var historySheet = ss.getSheetByName('Portal_History');
-          if (historySheet && historySheet.getLastRow() >= 2) {
-            var historyIds = historySheet.getRange(2, 3, historySheet.getLastRow() - 1, 2).getDisplayValues();
-            for (var hdi = 0; hdi < historyIds.length; hdi++) {
-              if (String(historyIds[hdi][0] || '').trim().toUpperCase() === wantGstin && normPortalPeriod_(historyIds[hdi][1]) === normPortalPeriod_(requestedPeriod)) {
-                historyDrive = String(historySheet.getRange(hdi + 2, 17).getDisplayValue() || '').trim();
-                break;
-              }
-            }
-          }
-        } catch (historyDriveError) {}
+      if (!samePeriodRow) {
+        historyRowObj = findPortalHistoryRow_(ss, targetTab, data.client, wantGstin, requestedPeriod);
+        historyDrive = historyRowObj ? historyRowObj.driveLink : '';
       }
       if (data.saveDrive && data.gstr2bJsonBase64) {
         try {
@@ -2786,25 +2842,37 @@ function handleSyncAction(ss, data) {
       targetSheet.getRange(targetRow, targetCols.portalNotices).setValue(String(data.noticesSummary || ''));
       var skip2b = data.gstr2bSkipped === true;
       var skipTcs = data.tcsSkipped === true;
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bIgst, Number(data.igst || 0), skip2b, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bCgst, Number(data.cgst || 0), skip2b, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bSgst, Number(data.sgst || 0), skip2b, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bCess, Number(data.cess || 0), skip2b, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bIneligible, Number(data.ineligible || 0), skip2b, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bSuppliers, Number(data.suppliers || 0), skip2b, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomGross, Number(data.ecomGross || 0), skipTcs, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomNet, Number(data.ecomNet || 0), skipTcs, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomTcs, Number(data.ecomTcs || 0), skipTcs, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomPlatforms, String(data.ecomPlatforms || ''), skipTcs, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.b2bSellersJson, String(data.b2bSellersJson || ''), skip2b, samePeriodRow);
-      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecoListJson, String(data.ecoListJson || ''), skipTcs, samePeriodRow);
+      var hasHist2b = !!(skip2b && !samePeriodRow && historyRowObj);
+      var hasHistTcs = !!(skipTcs && !samePeriodRow && historyRowObj);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bIgst, hasHist2b ? historyRowObj.igst : Number(data.igst || 0), skip2b && !hasHist2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bCgst, hasHist2b ? historyRowObj.cgst : Number(data.cgst || 0), skip2b && !hasHist2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bSgst, hasHist2b ? historyRowObj.sgst : Number(data.sgst || 0), skip2b && !hasHist2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bCess, hasHist2b ? historyRowObj.cess : Number(data.cess || 0), skip2b && !hasHist2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bIneligible, hasHist2b ? historyRowObj.ineligible : Number(data.ineligible || 0), skip2b && !hasHist2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.gstr2bSuppliers, hasHist2b ? historyRowObj.suppliers : Number(data.suppliers || 0), skip2b && !hasHist2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomGross, hasHistTcs ? historyRowObj.ecomGross : Number(data.ecomGross || 0), skipTcs && !hasHistTcs, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomNet, hasHistTcs ? historyRowObj.ecomNet : Number(data.ecomNet || 0), skipTcs && !hasHistTcs, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomTcs, hasHistTcs ? historyRowObj.ecomTcs : Number(data.ecomTcs || 0), skipTcs && !hasHistTcs, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecomPlatforms, hasHistTcs ? historyRowObj.ecomPlatforms : String(data.ecomPlatforms || ''), skipTcs && !hasHistTcs, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.b2bSellersJson, hasHist2b ? historyRowObj.b2bSellersJson : String(data.b2bSellersJson || ''), skip2b && !hasHist2b, samePeriodRow);
+      writePortalClientDataValue_(targetSheet, targetRow, targetCols.ecoListJson, hasHistTcs ? historyRowObj.ecoListJson : String(data.ecoListJson || ''), skipTcs && !hasHistTcs, samePeriodRow);
       targetSheet.getRange(targetRow, targetCols.gstr2bDriveLink).setValue(driveLink);
       targetSheet.getRange(targetRow, targetCols.portalUpdatedAt).setValue(nowStr);
-      if (targetCols.gstr2bStatus > 0) targetSheet.getRange(targetRow, targetCols.gstr2bStatus).setValue(String(data.gstr2bStatus || ''));
-      if (targetCols.docCollected > 0 && data.docCollected !== undefined) {
+      var finalGstr2bStatus = mergePortalStatusToken_(
+        samePeriodRow ? existingStatus : (historyRowObj ? historyRowObj.gstr2bStatus : ''),
+        data.gstr2bStatus,
+        skip2b,
+        skipTcs,
+        samePeriodRow || !!historyRowObj
+      );
+      if (targetCols.gstr2bStatus > 0) targetSheet.getRange(targetRow, targetCols.gstr2bStatus).setValue(finalGstr2bStatus);
+      var finalDocCollected = data.docCollected !== undefined
+        ? Boolean(data.docCollected)
+        : ((!samePeriodRow && historyRowObj) ? Boolean(historyRowObj.docCollected) : undefined);
+      if (targetCols.docCollected > 0 && finalDocCollected !== undefined) {
         var pDocCell = targetSheet.getRange(targetRow, targetCols.docCollected);
         pDocCell.insertCheckboxes();
-        pDocCell.setValue(Boolean(data.docCollected));
+        pDocCell.setValue(finalDocCollected);
       }
       upsertPortalHistory_(ss, {
         category: targetTab,
@@ -2818,7 +2886,7 @@ function handleSyncAction(ss, data) {
         b2bSellersJson: data.b2bSellersJson, ecoListJson: data.ecoListJson,
         driveLink: driveLink, updatedAt: nowStr,
         docCollected: (typeof data.docCollected === 'boolean') ? data.docCollected : undefined,
-        gstr2bStatus: data.gstr2bStatus,
+        gstr2bStatus: finalGstr2bStatus,
         gstr2bSkipped: skip2b,
         tcsSkipped: skipTcs
       });
