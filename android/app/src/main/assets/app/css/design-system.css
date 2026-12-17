@@ -381,7 +381,7 @@
       }
     }
 
-    @media (max-width: 1023px) {
+    @media (min-width: 640px) and (max-width: 1023px) {
       .client-dir-wrap {
         overflow-x: hidden;
       }
@@ -440,31 +440,15 @@
       }
     }
 
+    /* Phone (≤639px, APK): asli table hi rakho aur sideways scroll karo — pehle jaisa.
+       Har row ko ek fixed frame me squeeze karne se text hoch-poch ho jata tha. */
     @media (max-width: 639px) {
-      #clientDirectoryTable tbody tr.client-dir-row {
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas:
-          "sr      status"
-          "client  client"
-          "gstin   ref"
-          "due     rov"
-          "actions actions";
-        row-gap: 7px;
+      .client-dir-wrap {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: thin;
       }
-      #clientDirectoryTable td.col-due {
-        text-align: left !important;
-        justify-self: start;
-      }
-      #clientDirectoryTable td.col-rov {
-        text-align: right !important;
-        justify-self: end;
-      }
-      #clientDirectoryTable td.col-actions {
-        width: 100% !important;
-        justify-self: stretch;
-      }
-      #clientDirectoryTable .client-dir-actions {
-        flex-wrap: wrap;
-        justify-content: flex-start;
+      #clientDirectoryTable {
+        min-width: 940px;
       }
     }

@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.14
+      RELEASE_TAG: windows-v6.6.15
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,13 +105,13 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.14 — Preserve Unselected Fetch Section + English 2B Status)
+          ## CloudGST Windows PC App (v6.6.15 — Client Page Side-Scroll Restored on Phone)
 
-          - **GSTR-2B / E-Com independent fetch preservation**: Fetching with only **GSTR-2B** selected keeps previously saved **E-Com / TCS** data (values, ECO list, doc status, and `Synced` status) completely untouched — and fetching with only **E-Com** selected keeps previously saved **GSTR-2B** data (ITC, B2B sellers, Drive link, and `Not Generated this month` / `Synced` status) completely untouched.
-          - **Apps Script Sheet & History sync**: Unselected sections are preserved across both `Portal_History` and the client summary row (including when switching periods or fetching from a fresh cache), and valid / `NOT_GENERATED` / `FAILED` status tokens are never overwritten with `2B_SKIPPED` or `TCS_SKIPPED`.
-          - **English status wording**: Replaced Hindi `"2B नहीं मिली · Re-Fetch"` / `"इस Fetch में 2B फ़ाइल नहीं मिली..."` with **`Not Generated this month`**.
+          - **Client Directory on phone / APK**: The client page no longer squeezes every row into one fixed stacked frame — the real table is back and scrolls sideways horizontally, exactly like before (client name, GSTIN, due, status and Quick Actions stay readable).
+          - **PC & iPad unchanged**: Desktop keeps the fixed column-width table; iPad portrait keeps its compact grid — no horizontal overflow there.
+          - Previous fixes retained: independent GSTR-2B / E-Com fetch preservation and English **`Not Generated this month`** status wording.
 
-          Includes all features from v6.6.9–v6.6.13 (highlighted search boxes, built-in GST OTP Auto-Fetch, one-click `Fill ID`, direct WhatsApp Desktop redirect, instant Download Preview Window with `Ctrl+V` WhatsApp file share).
+          Includes all features from v6.6.9–v6.6.14 (partial-fetch 2B/E-Com preservation, highlighted search boxes, built-in GST OTP Auto-Fetch, one-click `Fill ID`, direct WhatsApp Desktop redirect, instant Download Preview Window with `Ctrl+V` WhatsApp file share).
           EOF
           {
             echo '```'
@@ -125,5 +125,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.14 (Preserve Unselected Fetch + English 2B Status)" \
+            --title "CloudGST Windows PC v6.6.15 (Client Page Side Scroll on Phone)" \
             --notes-file notes_win.md

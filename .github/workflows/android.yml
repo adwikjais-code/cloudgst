@@ -120,9 +120,10 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK (v6.6.4 — TCS sync-render error fix)
+          ## CloudGST Android APK (Client Page Side-Scroll Restored)
 
-          Fixes the TCS status row rendering error that was incorrectly reported as a Sheet sync failure.
+          - **Client Directory page on phone**: Rows are no longer squeezed into one fixed stacked frame — the real table is back and scrolls sideways horizontally, just like before.
+          - Also includes GSTR-2B / E-Com independent fetch preservation and English **Not Generated this month** status from the latest web bundle.
           Install over your existing CloudGST installation; do not uninstall. Existing registration records are not migrated or erased by this update.
           EOF
           cp CloudGST.apk CloudGST-v6.6.4.apk
@@ -133,5 +134,5 @@ jobs:
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
           gh release create "$RELEASE_TAG" "CloudGST-v6.6.4.apk" "CloudGST.apk" "CloudGST_web_v6_6_4.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.6.4 (TCS sync-render error fix)" \
+            --title "CloudGST Android v6.6.4 (Client Page Side Scroll on Phone)" \
             --notes-file notes.md
