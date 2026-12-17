@@ -698,7 +698,7 @@
         const isTcsSkipped = String(pd.gstr2bStatus || st.gstr2bStatus || "").includes("TCS_SKIPPED");
         const isPartial = !!(pd.gstr2bNotGenerated || is2bMissing || isTcsMissing || st.partialNote || pd.partialNote);
         const gstr2bBodyHtml = pd.gstr2bNotGenerated
-          ? `<div class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-3 text-xs text-slate-600 italic">इस Fetch में 2B फ़ाइल नहीं मिली। पोर्टल पर उपलब्ध है तो Re-Fetch दबाएँ।</div>`
+          ? `<div class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-3 text-xs text-slate-600 italic">Not Generated this month. If available on the portal, click Re-Fetch.</div>`
           : (is2bMissing
             ? `<div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-3 text-xs text-amber-800 font-medium">⚠️ ${is2bSkipped ? "GSTR-2B इस बार fetch options में select नहीं था" : "GSTR-2B portal se fetch nahi ho paya (purana valid data bhi nahi tha) — dobara Fetch karke retry karein."}</div>`
             : `<div class="grid grid-cols-3 gap-2">
@@ -724,7 +724,7 @@
               </div>`);
 
         const tcsBodyHtml = isTcsMissing
-          ? `<div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-3 text-xs text-amber-800 font-medium">⚠️ E-Com / TCS portal se fetch nahi ho paya — dobara Fetch karke retry karein.</div>`
+          ? `<div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-3 text-xs text-amber-800 font-medium">⚠️ ${isTcsSkipped ? "E-Com / TCS is fetch me select nahi tha — fetch karne ke liye E-Com tick karke Fetch karein." : "E-Com / TCS portal se fetch nahi ho paya — dobara Fetch karke retry karein."}</div>`
           : `<div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
                   <div class="sm:col-span-5 bg-emerald-50/60 rounded-lg p-2.5 border border-emerald-100 flex flex-col justify-center">
                     <div class="text-[10px] text-emerald-700 font-semibold">Gross Taxable</div>
@@ -759,7 +759,7 @@
               <div class="space-y-2.5">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">E-Commerce Gross &amp; TCS</span>
-                  <span class="text-[11px] font-semibold ${isTcsMissing ? "text-amber-700 bg-amber-50" : "text-emerald-700 bg-emerald-50"} px-2 py-0.5 rounded-md">${isTcsMissing ? "TCS Fail" : ("TCS " + gpFmtInr(pd.ecomTcs))}</span>
+                  <span class="text-[11px] font-semibold ${isTcsMissing ? "text-amber-700 bg-amber-50" : "text-emerald-700 bg-emerald-50"} px-2 py-0.5 rounded-md">${isTcsMissing ? (isTcsSkipped ? "TCS Skipped" : "TCS Fail") : ("TCS " + gpFmtInr(pd.ecomTcs))}</span>
                 </div>
                 ${tcsBodyHtml}
               </div>
@@ -976,6 +976,7 @@
               const st = gpGetState(c.clientKey);
               const pd = gpGetActivePortalData(c);
               const ready = !!(c.portalId && c.rawPassword);
+              const is2bSkipped = !!pd && String(pd.gstr2bStatus || st.gstr2bStatus || "").includes("2B_SKIPPED");
               const isTcsSkipped = !!pd && String(pd.gstr2bStatus || st.gstr2bStatus || "").includes("TCS_SKIPPED");
               const isExp = !!pd && gpExpanded.has(c.clientKey);
               const itcSum = pd ? (Number(pd.igst || 0) + Number(pd.cgst || 0) + Number(pd.sgst || 0) + Number(pd.cess || 0)) : 0;
@@ -1022,9 +1023,9 @@
                     ${mjBadge}
                   </td>
                   <td class="py-3 px-3 align-middle text-right tabular-nums">${pd ? (pd.gstr2bNotGenerated
-                    ? `<div class="text-[11px] font-semibold text-slate-500 italic leading-tight" title="इस Fetch में 2B फ़ाइल नहीं मिली।">2B नहीं मिली · Re-Fetch</div>`
+                    ? `<div class="text-[11px] font-semibold text-slate-500 italic leading-tight" title="GSTR-2B was not generated for this month. Click Re-Fetch if available on the portal.">Not Generated this month</div>`
                     : (pd.missing && pd.missing.gstr2b
-                      ? `<div class="font-bold text-amber-600 text-[13px]" title="GSTR-2B is baar portal se fetch nahi ho paya (purana data bhi nahi tha)">—</div><div class="text-[10px] text-amber-600 font-semibold">2B fail hua</div>`
+                      ? `<div class="font-bold text-amber-600 text-[13px]" title="${is2bSkipped ? "GSTR-2B is fetch me select nahi tha" : "GSTR-2B is baar portal se fetch nahi ho paya (purana data bhi nahi tha)"}">—</div><div class="text-[10px] text-amber-600 font-semibold">${is2bSkipped ? "2B skip hua" : "2B fail hua"}</div>`
                       : `<div class="font-bold text-slate-900 text-[13px]">${gpFmtInr(itcSum)}</div><div class="text-[10px] text-slate-400">I ${gpFmtInr(pd.igst)} · C ${gpFmtInr(pd.cgst)}</div>`)
                   ) : '<span class="text-slate-300">—</span>'}</td>
                   <td class="py-3 px-3 align-middle text-right tabular-nums">${pd ? (pd.missing && pd.missing.tcs ? `<div class="font-bold text-amber-600 text-[13px]" title="${isTcsSkipped ? "E-Com / TCS is fetch me select nahi tha" : "E-Com / TCS is baar portal se fetch nahi ho paya"}">—</div><div class="text-[10px] text-amber-600 font-semibold">${isTcsSkipped ? "TCS skip hua" : "TCS fail hua"}</div>` : `<div class="font-bold ${hasEcom ? "text-emerald-700" : "text-slate-400"} text-[13px]">${gpFmtInr(pd.ecomGross)}</div><div class="text-[10px] text-slate-400">TCS ${gpFmtInr(pd.ecomTcs)}</div>`) : '<span class="text-slate-300">—</span>'}</td>
@@ -1907,7 +1908,7 @@
             st.phase = "done";
             gpErrLogClear(c.clientKey);
             st.cooldownUntil = 0;
-            st.partialNote = c._ref?.portalData?.partialNote || (data.partial && data.partial.text) || (data.notGenerated2b ? "GSTR-2B फ़ाइल नहीं मिली।" : "");
+            st.partialNote = c._ref?.portalData?.partialNote || (data.partial && data.partial.text) || (data.notGenerated2b ? "Not Generated this month." : "");
             if (st.partialNote) gpToast(`✅ ${c.clientName}: jitna mila save ho gaya — ${st.partialNote}`);
             else gpToast(`✅ ${c.clientName}: data fetch hokar GST Details Sheet me save ho gaya!`);
           })

@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.6.10
+  RELEASE_TAG: ios-v6.6.11
 
 jobs:
   build:
@@ -133,9 +133,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.6.10 — Highlighted Search Boxes)
+          ## CloudGST iPad / iPhone IPA (v6.6.11 — Preserve Unselected Fetch Section + English 2B Status)
 
-          Gives every search box across the app a crisp, unmistakable spotlight look (Light & Dark modes) with subtle indigo tint, 1.5 px border, soft shadow, glowing focus ring, warm amber accent on Etsy search, and clean inline SVG search icons.
+          - Fetching only **GSTR-2B** keeps previously saved **E-Com / TCS** data untouched (and vice versa) across local state, UI, and Google Sheet sync — valid sections are no longer hidden behind `TCS skip hua` / `2B skip hua` or marked `Adhoora`.
+          - Replaced Hindi `"2B नहीं मिली · Re-Fetch"` / `"इस Fetch में 2B फ़ाइल नहीं मिली..."` with **`Not Generated this month`**.
           Install over your existing CloudGST installation. Existing registration records are not migrated or erased by this update.
           EOF
           cat verify_ios.md >> notes_ios.md
@@ -144,7 +145,7 @@ jobs:
           set -o pipefail
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.6.10 (Highlighted Search Boxes)" \
+            --title "CloudGST iPad / iPhone v6.6.11 (Preserve Unselected Fetch + English 2B Status)" \
             --notes-file notes_ios.md 2>&1 | tee publish.log || {
             echo "::error title=Release publish::$(tail -1 publish.log | cut -c1-220)"
             exit 1
