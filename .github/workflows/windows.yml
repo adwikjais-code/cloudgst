@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.9
+  RELEASE_TAG: windows-v6.6.10
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,14 +105,11 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.9 — Built-in Gmail GST OTP Auto-Fetch)
+          ## CloudGST Windows PC App (v6.6.10 — One-click `Fill ID` button in GST Portal)
 
-          Adds the built-in Gmail/IMAP GST OTP system to Windows Desktop with parity to iPad & Android:
-          - **DPAPI-encrypted Gmail App Password** storage (`safeStorage` — zero plaintext on disk)
-          - **Turbo IMAP IDLE listener** (`imap.gmail.com:993`, single-packet 8 KB fetch, 1.5 s Turbo Burst after clicking `FILE WITH EVC` / `GENERATE OTP` / `RESEND OTP`, 10-min freshness guard)
-          - **Windows Desktop Notification + sound + Auto-Copy** (click notification to copy & focus GST Portal)
-          - **GST Portal auto-fill** (supports split 6-box inputs, Angular `$apply`, iframes & popup modals, retry watcher, floating `Fill` / `Copy` banner)
-          - **OTP Settings modal & live `🔑 OTP` status pill** on main window and Portal top bar (`Test OTP` sends notification only without overwriting clipboard or auto-filling)
+          Adds the iPad-style one-click **`Fill ID`** button to the GST Portal top bar so after a wrong captcha or logout, one click immediately re-fills the saved Username & Password and focuses the Captcha box.
+
+          Also includes everything from v6.6.9 (built-in DPAPI-encrypted Gmail/IMAP GST OTP Auto-Fetch, Windows notifications, auto-copy, Portal auto-fill & Turbo Burst).
           EOF
           {
             echo '```'
@@ -126,5 +123,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.9 (Built-in GST OTP Auto-Fetch)" \
+            --title "CloudGST Windows PC v6.6.10 (One-click Fill ID in GST Portal)" \
             --notes-file notes_win.md

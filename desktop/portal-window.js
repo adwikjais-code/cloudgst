@@ -307,6 +307,26 @@ function buildOtpAutoFillJS(otp) {
   })();`;
 }
 
+function buildFillCredentialsJS(username, password) {
+  return `(function(){try{
+    function set(el,v){
+      if(!el||!v)return false;
+      try{var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);}catch(e){el.value=v;}
+      ['input','keyup','change','blur'].forEach(function(n){try{el.dispatchEvent(new Event(n,{bubbles:true}));}catch(_){}});
+      try{if(window.angular&&angular.element(el).scope){var sc=angular.element(el).scope();if(sc&&sc.$apply&&!sc.$$phase&&!(sc.$root&&sc.$root.$$phase))sc.$apply();}}catch(_){}
+      return true;
+    }
+    var u=document.getElementById('username')||document.querySelector('input[name*=user i],input[id*=user i]');
+    var p=document.getElementById('user_pass')||document.querySelector('input[type=password]');
+    if(!u||!p)return 'WAIT';
+    set(u,${JSON.stringify(String(username || ""))});
+    set(p,${JSON.stringify(String(password || ""))});
+    var cap=document.getElementById('captcha')||document.querySelector('input[name*=captcha i],input[id*=captcha i]');
+    if(cap){try{cap.focus();if(cap.select)cap.select();}catch(_){}}
+    return 'OK';
+  }catch(e){return 'ERR';}})()`;
+}
+
 function otpButtonVisual(status) {
   const s = String(status || "");
   if (s.startsWith("Listening")) return { label: "🔑 OTP ●", bg: "#059669" };
@@ -344,11 +364,16 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
   let accessDeniedCount = 0;
   let prepTimer = null;
   let otpWatchTimer = null;
+  let fillStatusTimer = null;
   let latestBannerOtp = null;
   const popupContents = new Set();
 
   const stopOtpWatch = () => {
     if (otpWatchTimer) { clearTimeout(otpWatchTimer); otpWatchTimer = null; }
+  };
+
+  const stopFillStatusTimer = () => {
+    if (fillStatusTimer) { clearTimeout(fillStatusTimer); fillStatusTimer = null; }
   };
 
   const stopPrepare = () => {
@@ -357,6 +382,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     dlOpenedSummary = false;
     accessDeniedCount = 0;
     if (prepTimer) { clearTimeout(prepTimer); prepTimer = null; }
+    stopFillStatusTimer();
   };
 
   const showOtpBanner = (text, bgColor, showFill) => {
@@ -488,6 +514,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
         +'<button id="__cgDlG3" style="display:block;width:100%;text-align:left;background:transparent;color:#fff;border:none;border-radius:6px;padding:8px 10px;font-weight:600;font-size:12px;cursor:pointer;">📄 GSTR-3B PDF (${prevLbl})</button>'
         +'<button id="__cgDlCert" style="display:block;width:100%;text-align:left;background:transparent;color:#fff;border:none;border-radius:6px;padding:8px 10px;font-weight:600;font-size:12px;cursor:pointer;">📜 GST Certificate (PDF)</button>'
         +'</div></div>'
+        +'<button id="__cgBtnFillId" title="One-click re-fill saved GST Username & Password" style="background:#d97706;color:#fff;border:none;border-radius:6px;padding:5px 9px;font-weight:700;cursor:pointer;white-space:nowrap;">Fill ID</button>'
         +'<span id="__cgPrepSt" style="color:#fde047;font-weight:600;margin-left:4px;"></span>';
       document.body.appendChild(bar);
       var menu=document.getElementById('__cgDlMenu');
@@ -498,6 +525,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
       document.getElementById('__cgDlG1').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_GSTR1';};
       document.getElementById('__cgDlG3').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_GSTR3B';};
       document.getElementById('__cgDlCert').onclick=function(){menu.style.display='none';window.__cgPortalCmd='DL_CERT';};
+      document.getElementById('__cgBtnFillId').onclick=function(){menu.style.display='none';window.__cgPortalCmd='FILL_ID';};
       document.getElementById('__cgNavBack').onclick=function(){window.__cgPortalCmd='NAV_BACK';};
       document.getElementById('__cgNavFwd').onclick=function(){window.__cgPortalCmd='NAV_FORWARD';};
       document.addEventListener('click',function(){if(menu)menu.style.display='none';});
@@ -589,6 +617,40 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     prepTimer = setTimeout(step, 350);
   };
 
+  const setTempFillStatus = (txt) => {
+    stopFillStatusTimer();
+    setBarStatus(txt);
+    fillStatusTimer = setTimeout(() => {
+      fillStatusTimer = null;
+      if (!prepTimer && !win.isDestroyed()) setBarStatus("");
+    }, 2200);
+  };
+
+  const fillCredentialsNow = ({ manual = false } = {}) => {
+    if (win.isDestroyed()) return;
+    if (!username && !password) {
+      if (manual) setTempFillStatus("⚠️ Saved ID/Password nahi hai");
+      return;
+    }
+    if (!manual && didFill) return;
+    const js = buildFillCredentialsJS(username, password);
+    win.webContents
+      .executeJavaScript(js, true)
+      .then((res) => {
+        if (win.isDestroyed()) return;
+        if (res === "OK") {
+          didFill = true;
+          if (manual) setTempFillStatus("✅ ID Filled");
+        } else if (manual) {
+          setTempFillStatus("⚠️ Login box nahi mila");
+        } else if (!didFill && fillTries < 20) {
+          fillTries++;
+          setTimeout(() => fillCredentialsNow({ manual: false }), 500);
+        }
+      })
+      .catch(() => {});
+  };
+
   // Reflect main-process history state onto the injected ◀ / ▶ buttons
   const refreshNavLight = () => {
     if (win.isDestroyed()) return;
@@ -611,6 +673,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
         const cmd = res.c;
         if (cmd === "NAV_BACK") { try { win.webContents.goBack(); } catch (_) {} refreshNavLight(); return; }
         if (cmd === "NAV_FORWARD") { try { win.webContents.goForward(); } catch (_) {} refreshNavLight(); return; }
+        if (cmd === "FILL_ID") { fillCredentialsNow({ manual: true }); return; }
         if (cmd === "OPEN_OTP") {
           if (otpBridge && typeof otpBridge.openSettings === "function") otpBridge.openSettings();
           return;
@@ -642,40 +705,11 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     clearInterval(cmdPoller);
     stopPrepare();
     stopOtpWatch();
+    stopFillStatusTimer();
     popupContents.clear();
   });
 
-  const tryFill = () => {
-    if (win.isDestroyed() || didFill || (!username && !password)) return;
-    const js = `(function(){try{
-      function set(el,v){
-        if(!el||!v)return false;
-        try{var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);}catch(e){el.value=v;}
-        ['input','keyup','change','blur'].forEach(function(n){try{el.dispatchEvent(new Event(n,{bubbles:true}));}catch(_){}});
-        try{if(window.angular&&angular.element(el).scope){var sc=angular.element(el).scope();if(sc&&sc.$apply)sc.$apply();}}catch(_){}
-        return true;
-      }
-      var u=document.getElementById('username')||document.querySelector('input[name*=user i],input[id*=user i]');
-      var p=document.getElementById('user_pass')||document.querySelector('input[type=password]');
-      if(!u||!p)return 'WAIT';
-      set(u,${JSON.stringify(String(username || ""))});
-      set(p,${JSON.stringify(String(password || ""))});
-      var cap=document.getElementById('captcha')||document.querySelector('input[name*=captcha i],input[id*=captcha i]');
-      if(cap){try{cap.focus();}catch(_){}}
-      return 'OK';
-    }catch(e){return 'ERR';}})()`;
-    win.webContents
-      .executeJavaScript(js, true)
-      .then((res) => {
-        if (res === "OK") {
-          didFill = true;
-        } else if (!didFill && fillTries < 20 && !win.isDestroyed()) {
-          fillTries++;
-          setTimeout(tryFill, 500);
-        }
-      })
-      .catch(() => {});
-  };
+  const tryFill = () => fillCredentialsNow({ manual: false });
 
   win.webContents.on("did-finish-load", () => {
     if (win.isDestroyed()) return;
@@ -772,4 +806,4 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
   return win;
 }
 
-module.exports = { openPortalWindow, buildOtpAutoFillJS, otpButtonVisual };
+module.exports = { openPortalWindow, buildOtpAutoFillJS, buildFillCredentialsJS, otpButtonVisual };

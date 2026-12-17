@@ -231,6 +231,10 @@ describe("Desktop OTP packaging & IPC wiring", () => {
     assert.ok(portal.includes("__cgBtnOtp"));
     assert.ok(portal.includes("__cgOtpBanner"));
     assert.ok(portal.includes("buildOtpAutoFillJS"));
+    assert.ok(portal.includes("__cgBtnFillId"));
+    assert.ok(portal.includes("FILL_ID"));
+    assert.ok(portal.includes("fillCredentialsNow"));
+    assert.ok(portal.includes("buildFillCredentialsJS"));
     assert.ok(settingsHtml.includes("window.CloudGSTOtp"));
   });
 });
