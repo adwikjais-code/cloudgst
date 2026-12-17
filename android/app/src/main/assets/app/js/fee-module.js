@@ -1949,6 +1949,29 @@
       if (sec) sec.scrollIntoView({ behavior: "smooth" });
     });
 
+    // ===== 📊 Summary swipe toggle — 5 KPI boxes show/hide (default hidden, choice saved) =====
+    (function setupFeeKpiToggle() {
+      const wrap = document.getElementById("feeKpiGridWrap");
+      const btn = document.getElementById("feeKpiToggleBtn");
+      const knob = document.getElementById("feeKpiToggleKnob");
+      if (!wrap || !btn) return;
+      const K = "fee_kpi_vis_v1";
+      let vis = false;
+      try { vis = localStorage.getItem(K) === "1"; } catch (_) {}
+      const paint = () => {
+        wrap.classList.toggle("hidden", !vis);
+        btn.setAttribute("aria-checked", vis ? "true" : "false");
+        btn.style.background = vis ? "#10b981" : "#cbd5e1";
+        if (knob) knob.style.transform = vis ? "translateX(20px)" : "translateX(0)";
+      };
+      btn.addEventListener("click", () => {
+        vis = !vis;
+        try { localStorage.setItem(K, vis ? "1" : "0"); } catch (_) {}
+        paint();
+      });
+      paint();
+    })();
+
     document.getElementById("autoSyncDueFromPtDateBtn").addEventListener("click", async () => {
       const nowRefD = new Date();
       let updatedCount = 0;

@@ -350,6 +350,12 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(portalJs, /function gpIsInactiveClient/, "portal must detect inactive clients like the Clients page");
   assert.match(webHtml, /data-gp-cat="INACTIVE"/, "portal must show a separate 🚫 Inactive option");
 
+  // Fee page: 5 KPI boxes ek swipe toggle se show/hide, default hidden
+  const feeKpiJs = fs.readFileSync(path.join(WEB_DIR, "js", "fee-module.js"), "utf8");
+  assert.match(feeKpiJs, /setupFeeKpiToggle/, "fee module must wire the KPI summary swipe toggle");
+  assert.match(webHtml, /id="feeKpiGridWrap" class="hidden"/, "5 KPI boxes must be hidden by default");
+  assert.match(webHtml, /id="feeKpiToggleBtn"/, "swipe toggle button must exist on Fee page");
+
   // v6.0.2/v6.0.3: External physical keyboard blocks soft IME natively & Spacebar triggers next Fetch/Re-Fetch on Portal
   const manifest = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
   assert.match(manifest, /android:configChanges="[^"]*\bkeyboard\b[^"]*"/, "AndroidManifest must handle keyboard configChanges without recreating Activity");

@@ -334,6 +334,13 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
+          <!-- 📊 Summary swipe toggle — 5 KPI boxes show/hide (default hidden) -->
+          <span class="inline-flex items-center gap-2 mr-1 shrink-0">
+            <span class="text-[11px] font-semibold text-slate-600 whitespace-nowrap">📊 Summary</span>
+            <button id="feeKpiToggleBtn" type="button" role="switch" aria-checked="false" title="5 KPI summary boxes show/hide" style="position:relative;display:inline-block;width:44px;height:24px;border-radius:9999px;background:#cbd5e1;border:0;padding:0;cursor:pointer;transition:background .2s;vertical-align:middle;">
+              <span id="feeKpiToggleKnob" style="position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:9999px;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .2s;"></span>
+            </button>
+          </span>
           <!-- Dynamic UPI QR Settings Dropdown (100% Offline QR, 0% Commission) -->
           <div id="upiSettingsWrap" class="relative">
             <button id="toggleUpiSettingsBtn" type="button" aria-expanded="false" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition">
@@ -415,7 +422,8 @@
       </div>
     </div>
 
-    <!-- 5 KPI Summary Cards (Clickable Filters) -->
+    <!-- 5 KPI Summary Cards (Clickable Filters) — 📊 Summary swipe toggle se show/hide, default hidden -->
+    <div id="feeKpiGridWrap" class="hidden">
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
       <button id="feeCardAllBtn" type="button" class="text-left bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-indigo-500 ring-2 ring-indigo-500/15 cursor-pointer transition hover:border-indigo-600">
         <div class="flex items-center justify-between">
@@ -461,6 +469,7 @@
         <p id="feeKpiCollectedTotal" class="text-2xl font-extrabold text-amber-700 mt-1.5 font-mono">₹0</p>
         <p id="feeKpiCollectedSub" class="text-[11px] text-amber-800 font-medium mt-1">0 Receipts (Click to view) ↓</p>
       </button>
+    </div>
     </div>
 
     <!-- Fee Filters & Search Bar -->
