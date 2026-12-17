@@ -217,7 +217,104 @@ function buildDownloadCertScript(seq) {
   }catch(e){return 'NONE';}})()`;
 }
 
-function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, iconPath }) {
+function buildOtpAutoFillJS(otp) {
+  const qOtp = JSON.stringify(String(otp || ""));
+  return `(function(){
+    var code = ${qOtp};
+    function isVis(el) {
+      if (!el || el.disabled || el.readOnly) return false;
+      var r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return false;
+      var st = window.getComputedStyle(el);
+      return st && st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+    }
+    function isForbidden(el) {
+      var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('ng-model') || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+      var isOtpHint = meta.indexOf('otp') >= 0 || meta.indexOf('evc') >= 0 || meta.indexOf('one time') >= 0;
+      if (meta.indexOf('captcha') >= 0 || meta.indexOf('user_pass') >= 0 || meta.indexOf('username') >= 0 || meta.indexOf('gstin') >= 0 || meta.indexOf('search') >= 0) return true;
+      if (!isOtpHint && (/\\bpan\\b/.test(meta) || meta.indexOf('mobile') >= 0 || meta.indexOf('email') >= 0 || meta.indexOf('password') >= 0)) return true;
+      return false;
+    }
+    function setVal(el, v) {
+      try { el.focus(); } catch (_) {}
+      var proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+      if (proto && proto.set) { proto.set.call(el, v); } else { el.value = v; }
+      ['input', 'change', 'keyup'].forEach(function(evName) {
+        try { el.dispatchEvent(new Event(evName, { bubbles: true, cancelable: true })); } catch (_) {}
+      });
+      try {
+        if (window.angular && window.angular.element) {
+          var aEl = window.angular.element(el);
+          aEl.val(v);
+          aEl.triggerHandler('input');
+          aEl.triggerHandler('change');
+          var sc = aEl.scope && aEl.scope();
+          if (sc && sc.$apply && !sc.$$phase && !(sc.$root && sc.$root.$$phase)) sc.$apply();
+        }
+      } catch (_) {}
+      try {
+        var oldOutline = el.style.outline;
+        el.style.outline = '2.5px solid #16a34a';
+        setTimeout(function(){ try { el.style.outline = oldOutline; } catch (_) {} }, 2200);
+      } catch (_) {}
+    }
+    function collectDocs(rootDoc) {
+      var docs = [rootDoc];
+      try {
+        var frames = rootDoc.querySelectorAll('iframe');
+        for (var i = 0; i < frames.length; i++) {
+          try { if (frames[i].contentDocument) docs.push(frames[i].contentDocument); } catch (_) {}
+        }
+      } catch (_) {}
+      return docs;
+    }
+    function tryDoc(doc) {
+      var inputs = Array.prototype.slice.call(doc.querySelectorAll('input')).filter(function(el) {
+        var t = (el.type || 'text').toLowerCase();
+        if (t !== 'text' && t !== 'tel' && t !== 'number' && t !== 'password' && t !== '') return false;
+        return isVis(el) && !isForbidden(el);
+      });
+      if (!inputs.length) return '';
+      var singleBoxes = inputs.filter(function(el) { return String(el.getAttribute('maxlength') || '') === '1'; });
+      if (singleBoxes.length === 6 && code.length === 6) {
+        for (var k = 0; k < 6; k++) setVal(singleBoxes[k], code.charAt(k));
+        return 'filled_split';
+      }
+      var best = null, bestScore = 0;
+      for (var i = 0; i < inputs.length; i++) {
+        var el = inputs[i], score = 0;
+        var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('ng-model') || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.className || '')).toLowerCase();
+        if (meta.indexOf('otp') >= 0) score += 60;
+        if (meta.indexOf('evc') >= 0) score += 55;
+        if (meta.indexOf('verification') >= 0 || meta.indexOf('one time') >= 0 || meta.indexOf('enter code') >= 0) score += 45;
+        if (String(el.getAttribute('maxlength') || '') === '6') score += 20;
+        var box = el.closest && el.closest('.modal, [role="dialog"], form, .panel, .card, .form-group');
+        var ctxText = box ? String(box.innerText || '').toLowerCase() : '';
+        if (ctxText.indexOf('electronic verification') >= 0 || ctxText.indexOf('enter otp') >= 0 || ctxText.indexOf('validate otp') >= 0 || ctxText.indexOf('one time password') >= 0 || ctxText.indexOf('evc') >= 0) score += 35;
+        if (el.closest && el.closest('.modal.in, .modal.show, [role="dialog"]')) score += 15;
+        if (doc.activeElement === el && score > 0) score += 10;
+        if (score > bestScore) { bestScore = score; best = el; }
+      }
+      if (best && bestScore >= 45) { setVal(best, code); return 'filled'; }
+      return '';
+    }
+    var docs = collectDocs(document);
+    for (var d = 0; d < docs.length; d++) {
+      var res = tryDoc(docs[d]);
+      if (res) return res;
+    }
+    return 'not_found';
+  })();`;
+}
+
+function otpButtonVisual(status) {
+  const s = String(status || "");
+  if (s.startsWith("Listening")) return { label: "🔑 OTP ●", bg: "#059669" };
+  if (s.startsWith("Connecting") || s.startsWith("Reconnecting")) return { label: "🔑 OTP…", bg: "#b45309" };
+  return { label: "🔑 OTP", bg: "#334155" };
+}
+
+function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, iconPath, otpBridge }) {
   const period = resolveTargetPeriod(fp, periodLabel);
   const prevMonth = getPreviousCalendarMonth();
   const titleParts = [gstin, period.displayLabel].filter(Boolean);
@@ -246,6 +343,13 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
   let dlOpenedSummary = false;
   let accessDeniedCount = 0;
   let prepTimer = null;
+  let otpWatchTimer = null;
+  let latestBannerOtp = null;
+  const popupContents = new Set();
+
+  const stopOtpWatch = () => {
+    if (otpWatchTimer) { clearTimeout(otpWatchTimer); otpWatchTimer = null; }
+  };
 
   const stopPrepare = () => {
     prepSeq++;
@@ -255,15 +359,118 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     if (prepTimer) { clearTimeout(prepTimer); prepTimer = null; }
   };
 
+  const showOtpBanner = (text, bgColor, showFill) => {
+    if (win.isDestroyed()) return;
+    const js = `(function(){try{
+      var b=document.getElementById('__cgOtpBanner');
+      if(!b){
+        b=document.createElement('div');
+        b.id='__cgOtpBanner';
+        b.style.cssText='position:fixed;top:52px;right:14px;z-index:2147483647;display:flex;gap:8px;align-items:center;padding:8px 12px;border-radius:10px;color:#fff;font-family:system-ui,sans-serif;font-size:12px;font-weight:700;box-shadow:0 6px 20px rgba(15,23,42,.35);max-width:560px;';
+        b.innerHTML='<span id="__cgOtpBannerTxt" style="flex:1"></span>'
+          +'<button id="__cgOtpBannerFill" style="background:#facc15;color:#0f172a;border:none;border-radius:6px;padding:4px 9px;font-weight:800;cursor:pointer;font-size:11.5px;">Fill</button>'
+          +'<button id="__cgOtpBannerCopy" style="background:rgba(255,255,255,.22);color:#fff;border:none;border-radius:6px;padding:4px 9px;font-weight:700;cursor:pointer;font-size:11.5px;">Copy</button>'
+          +'<button id="__cgOtpBannerClose" style="background:transparent;color:#fff;border:none;font-size:15px;font-weight:700;cursor:pointer;padding:0 3px;">×</button>';
+        document.body.appendChild(b);
+        document.getElementById('__cgOtpBannerFill').onclick=function(){window.__cgPortalCmd='OTP_FILL';};
+        document.getElementById('__cgOtpBannerCopy').onclick=function(){window.__cgPortalCmd='OTP_COPY';var btn=this;btn.textContent='Copied ✓';setTimeout(function(){btn.textContent='Copy';},1400);};
+        document.getElementById('__cgOtpBannerClose').onclick=function(){b.style.display='none';};
+      }
+      b.style.background=${JSON.stringify(bgColor || "#1e3a8a")};
+      b.style.display='flex';
+      document.getElementById('__cgOtpBannerTxt').textContent=${JSON.stringify(String(text || ""))};
+      document.getElementById('__cgOtpBannerFill').style.display=${showFill ? "'inline-block'" : "'none'"};
+    }catch(_){}})()`;
+    win.webContents.executeJavaScript(js, true).catch(() => {});
+  };
+
+  const evaluateOtpTargets = async (js) => {
+    const targets = [win.webContents];
+    for (const wc of popupContents) {
+      if (wc && !wc.isDestroyed() && wc.id !== win.webContents.id) targets.push(wc);
+    }
+    for (const wc of targets) {
+      try {
+        const res = await wc.executeJavaScript(js, true);
+        if (res === "filled" || res === "filled_split") return res;
+      } catch (_) {}
+    }
+    return "not_found";
+  };
+
+  const fillOtpInPortal = (entry, isAuto, remainingWatchTicks) => {
+    stopOtpWatch();
+    if (!entry || !entry.otp || win.isDestroyed()) return Promise.resolve("not_found");
+    latestBannerOtp = entry;
+    const js = buildOtpAutoFillJS(entry.otp);
+    return evaluateOtpTargets(js).then((status) => {
+      if (win.isDestroyed()) return status;
+      if (status === "filled" || status === "filled_split") {
+        showOtpBanner(`✅ OTP ${entry.otp} Auto-Filled · ${entry.clientName || "GST Taxpayer"} — Click VALIDATE`, "#065f46", false);
+      } else {
+        const autoCopyOn = otpBridge && otpBridge.getState ? otpBridge.getState().autoCopy : false;
+        showOtpBanner(
+          `🔑 OTP: ${entry.otp} · ${entry.clientName || "GST Taxpayer"}${autoCopyOn ? " (Copied)" : ""} — Open EVC box & click Fill`,
+          "#1e40af",
+          true
+        );
+        if (isAuto && remainingWatchTicks > 0) {
+          otpWatchTimer = setTimeout(() => {
+            if (!win.isDestroyed() && latestBannerOtp === entry) {
+              fillOtpInPortal(entry, true, remainingWatchTicks - 1);
+            }
+          }, 1200);
+        }
+      }
+      return status;
+    });
+  };
+
+  const handleIncomingOtp = (entry) => {
+    if (!entry || !entry.otp || win.isDestroyed()) return;
+    latestBannerOtp = entry;
+    const autoFillOn = otpBridge && otpBridge.getState ? otpBridge.getState().autoFill : false;
+    if (autoFillOn) {
+      fillOtpInPortal(entry, true, 10);
+    } else {
+      showOtpBanner(`🔑 OTP: ${entry.otp} · ${entry.clientName || "GST Taxpayer"} (${entry.formRef || "GST EVC"})`, "#1e3a8a", true);
+    }
+  };
+
+  const updateOtpStatus = (status) => {
+    if (win.isDestroyed()) return;
+    const vis = otpButtonVisual(status);
+    const js = `(function(){var b=document.getElementById('__cgBtnOtp');if(b){b.textContent=${JSON.stringify(vis.label)};b.style.background=${JSON.stringify(vis.bg)};}})()`;
+    win.webContents.executeJavaScript(js, true).catch(() => {});
+  };
+
+  win.__cgHandleIncomingOtp = handleIncomingOtp;
+  win.__cgUpdateOtpStatus = updateOtpStatus;
+  win.__cgFillOtp = (entry) => fillOtpInPortal(entry, false, 0);
+
   const injectTopBar = () => {
     if (win.isDestroyed()) return;
     const prevLbl = prevMonth.shortMonthYear.replace(/'/g, "");
+    const otpVis = otpButtonVisual(otpBridge && otpBridge.getState ? otpBridge.getState().status : "");
     let canBack = false, canFwd = false;
     try { canBack = !!win.webContents.canGoBack(); } catch (_) {}
     try { canFwd = !!win.webContents.canGoForward(); } catch (_) {}
     const navBackStyle = `background:#334155;color:#fff;border:none;border-radius:6px;padding:5px 9px;font-weight:700;cursor:pointer;font-size:13px;opacity:${canBack ? 1 : 0.35};`;
     const navFwdStyle = `background:#334155;color:#fff;border:none;border-radius:6px;padding:5px 9px;font-weight:700;cursor:pointer;font-size:13px;opacity:${canFwd ? 1 : 0.35};`;
     const barJs = `(function(){try{
+      if(!window.__cgOtpClickBound){
+        window.__cgOtpClickBound=true;
+        document.addEventListener('click',function(ev){
+          try{
+            var el=ev.target&&ev.target.closest?ev.target.closest('button,a,input[type=button],input[type=submit]'):null;
+            if(!el)return;
+            var txt=String(el.innerText||el.textContent||el.value||'').toUpperCase();
+            if(/FILE\\s+WITH\\s+EVC|GENERATE\\s+OTP|RESEND\\s+OTP|SEND\\s+OTP|VALIDATE\\s+WITH\\s+EVC/.test(txt)){
+              window.__cgOtpBurst=true;
+            }
+          }catch(_){}
+        },true);
+      }
       if(document.getElementById('__cgPortalTopBar'))return;
       var bar=document.createElement('div');
       bar.id='__cgPortalTopBar';
@@ -271,6 +478,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
       bar.innerHTML='<button id="__cgNavBack" title="Back" style="${navBackStyle}">◀</button>'
         +'<button id="__cgNavFwd" title="Forward" style="${navFwdStyle}">▶</button>'
         +'<span style="opacity:.85;font-weight:600;margin-right:4px;">CloudGST • ${period.displayLabel.replace(/'/g, "")}</span>'
+        +'<button id="__cgBtnOtp" title="GST OTP Auto-Fetch Settings" style="background:${otpVis.bg};color:#fff;border:none;border-radius:6px;padding:5px 9px;font-weight:700;cursor:pointer;">${otpVis.label}</button>'
         +'<button id="__cgBtnG1" style="background:#16a34a;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-1 (${period.monTitle})</button>'
         +'<button id="__cgBtnG3" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-3B (${period.monTitle})</button>'
         +'<div style="position:relative;display:inline-block;">'
@@ -283,6 +491,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
         +'<span id="__cgPrepSt" style="color:#fde047;font-weight:600;margin-left:4px;"></span>';
       document.body.appendChild(bar);
       var menu=document.getElementById('__cgDlMenu');
+      document.getElementById('__cgBtnOtp').onclick=function(){menu.style.display='none';window.__cgPortalCmd='OPEN_OTP';};
       document.getElementById('__cgBtnG1').onclick=function(){menu.style.display='none';window.__cgPortalCmd='GSTR-1';};
       document.getElementById('__cgBtnG3').onclick=function(){menu.style.display='none';window.__cgPortalCmd='GSTR-3B';};
       document.getElementById('__cgBtnDl').onclick=function(ev){ev.stopPropagation();menu.style.display=(menu.style.display==='block')?'none':'block';};
@@ -390,22 +599,50 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
     win.webContents.executeJavaScript(js, true).catch(() => {});
   };
 
-  // Poll floating button commands cleanly without preload IPC
+  // Poll floating button commands + Turbo Burst trigger cleanly without preload IPC
   const cmdPoller = setInterval(() => {
     if (win.isDestroyed()) { clearInterval(cmdPoller); return; }
-    win.webContents.executeJavaScript(`(function(){var c=window.__cgPortalCmd||'';if(c)window.__cgPortalCmd='';return c;})()`, true)
-      .then((cmd) => {
+    win.webContents.executeJavaScript(`(function(){var c=window.__cgPortalCmd||'';if(c)window.__cgPortalCmd='';var b=!!window.__cgOtpBurst;if(b)window.__cgOtpBurst=false;return {c:c,b:b};})()`, true)
+      .then((res) => {
+        if (!res) return;
+        if (res.b && otpBridge && typeof otpBridge.triggerTurboBurst === "function") {
+          otpBridge.triggerTurboBurst();
+        }
+        const cmd = res.c;
         if (cmd === "NAV_BACK") { try { win.webContents.goBack(); } catch (_) {} refreshNavLight(); return; }
         if (cmd === "NAV_FORWARD") { try { win.webContents.goForward(); } catch (_) {} refreshNavLight(); return; }
+        if (cmd === "OPEN_OTP") {
+          if (otpBridge && typeof otpBridge.openSettings === "function") otpBridge.openSettings();
+          return;
+        }
+        if (cmd === "OTP_FILL") {
+          const entry = latestBannerOtp || (otpBridge && otpBridge.getState ? otpBridge.getState().latestFreshOtp : null);
+          if (entry) fillOtpInPortal(entry, false, 0);
+          return;
+        }
+        if (cmd === "OTP_COPY") {
+          const entry = latestBannerOtp || (otpBridge && otpBridge.getState ? otpBridge.getState().latestFreshOtp : null);
+          if (entry && otpBridge && typeof otpBridge.copyOtp === "function") otpBridge.copyOtp(entry.otp);
+          return;
+        }
         if (cmd === "GSTR-1" || cmd === "GSTR-3B" || cmd === "DL_GSTR1" || cmd === "DL_GSTR3B" || cmd === "DL_CERT") {
           startPrepare(cmd);
         }
       }).catch(() => {});
   }, 400);
 
+  win.webContents.on("did-create-window", (childWin) => {
+    if (!childWin || childWin.isDestroyed()) return;
+    const wc = childWin.webContents;
+    popupContents.add(wc);
+    childWin.once("closed", () => popupContents.delete(wc));
+  });
+
   win.on("closed", () => {
     clearInterval(cmdPoller);
     stopPrepare();
+    stopOtpWatch();
+    popupContents.clear();
   });
 
   const tryFill = () => {
@@ -535,4 +772,4 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
   return win;
 }
 
-module.exports = { openPortalWindow };
+module.exports = { openPortalWindow, buildOtpAutoFillJS, otpButtonVisual };

@@ -27,6 +27,14 @@ contextBridge.exposeInMainWorld("CloudGSTNative", {
       fp: String(fp || ""),
       per: String(per || "")
     }),
+  openOtpSettings: () => ipcRenderer.send("cg:openOtpSettings"),
+  otpStatus: () => ipcRenderer.invoke("cg:otpState"),
+  onOtpStatus: (cb) => {
+    if (typeof cb !== "function") return;
+    ipcRenderer.on("cg:otp-status-ui", (_ev, snap) => {
+      try { cb(snap); } catch (_) {}
+    });
+  },
   phoneMaxParallel: () => MAX_SLOTS,
   phoneLoginAvailable: () => true,
   phoneFetchAvailable: () => true,
