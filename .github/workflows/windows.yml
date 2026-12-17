@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.12
+  RELEASE_TAG: windows-v6.6.13
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,14 +105,14 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.12 — Instant Download Preview & WhatsApp Share)
+          ## CloudGST Windows PC App (v6.6.13 — Highlighted Search Boxes Across All Pages)
 
-          Every downloaded file from GST Portal (`GSTR-1`, `GSTR-3B`, `Certificate PDF`, etc.) and Main App (`Fee Bill PDF`, `Etsy PDF`, `CSV`, `JSON`, `ZIP`, etc.) now opens immediately in an **iPad Quick Look–style Preview Window**:
-          - **PDF**: Built-in Chromium PDF viewer (`WebContentsView`) with zoom, search & native **Print**.
-          - **CSV / JSON / TXT**: Clean scrollable viewer (pretty-printed JSON, safe 512 KB cap for huge files) + **Print**.
-          - **Images**: Centered full preview.
-          - **ZIP / Excel / Other**: File card with size, path & **Open Default App**.
-          - **Top action bar**: **`Share on WhatsApp`** (copies the actual file to Windows clipboard as `CF_HDROP` via safe env-var PowerShell call + opens **WhatsApp Desktop** — just press **`Ctrl + V`** to send!), **`Folder`**, **`Open`**, **`Print`**, **`Close` (`Esc`)**.
+          Makes every search bar unmistakable and polished across both Light & Dark modes instead of blending into white glass cards:
+          - Crisp 1.5 px indigo border, soft tinted spotlight surface, subtle elevated shadow & glowing focus ring on `#searchInput`, `#feeSearchInput`, `#jsonClientSearchInput`, `#gpSearchInp`, `#gpB2bSearchInp`, and `#shareInboxSearchInp`.
+          - Matching warm amber spotlight accent on Etsy's `#masterClientSearchInput`.
+          - Sharp inline SVG search icons (removing duplicate emoji icons in JSON Generator & Etsy search inputs).
+
+          Includes all features from v6.6.9–v6.6.12 (built-in GST OTP Auto-Fetch, one-click `Fill ID`, direct WhatsApp Desktop redirect, instant Download Preview Window with `Ctrl+V` WhatsApp file share).
           EOF
           {
             echo '```'
@@ -126,5 +126,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.12 (Instant Preview & WhatsApp Share)" \
+            --title "CloudGST Windows PC v6.6.13 (Highlighted Search Boxes)" \
             --notes-file notes_win.md

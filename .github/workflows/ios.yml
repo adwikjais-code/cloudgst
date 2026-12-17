@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: ios-v6.6.9
+  RELEASE_TAG: ios-v6.6.10
 
 jobs:
   build:
@@ -133,9 +133,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > notes_ios.md <<'EOF'
-          ## CloudGST iPad / iPhone IPA (v6.6.9 — Client Directory responsive fit)
+          ## CloudGST iPad / iPhone IPA (v6.6.10 — Highlighted Search Boxes)
 
-          Keeps the Client Directory table and all Quick Actions (`Files`, `Portal Login`, `WhatsApp`) completely inside the screen frame on iPad landscape/portrait, PC, and phone without horizontal overflow. Includes all v6.6.8 GSTR-2B strict capture fixes.
+          Gives every search box across the app a crisp, unmistakable spotlight look (Light & Dark modes) with subtle indigo tint, 1.5 px border, soft shadow, glowing focus ring, warm amber accent on Etsy search, and clean inline SVG search icons.
           Install over your existing CloudGST installation. Existing registration records are not migrated or erased by this update.
           EOF
           cat verify_ios.md >> notes_ios.md
@@ -144,7 +144,7 @@ jobs:
           set -o pipefail
           gh release create "$RELEASE_TAG" "CloudGST.ipa" "CloudGST-Direct.ipa" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST iPad / iPhone v6.6.9 (Client Directory responsive fit)" \
+            --title "CloudGST iPad / iPhone v6.6.10 (Highlighted Search Boxes)" \
             --notes-file notes_ios.md 2>&1 | tee publish.log || {
             echo "::error title=Release publish::$(tail -1 publish.log | cut -c1-220)"
             exit 1

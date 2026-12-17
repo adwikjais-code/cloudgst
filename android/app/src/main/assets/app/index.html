@@ -211,7 +211,7 @@
       <div class="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
         <div class="flex-1 relative">
           <input id="searchInput" type="text" placeholder="Client Name, Firm, GSTIN, Reference ya Phone search karein..." class="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white text-xs sm:text-sm text-slate-900 placeholder:text-slate-400" />
-          <span class="absolute left-3.5 top-3 text-slate-400 text-xs">🔍</span>
+          <svg class="cg-search-icon absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line></svg>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -458,7 +458,7 @@
       <div class="flex flex-col gap-3">
         <div class="relative">
           <input id="feeSearchInput" type="text" placeholder="Client Name, Firm, GSTIN, Reference, Mobile ya PT Date search karein..." class="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          <span class="absolute left-3 top-3 text-slate-400 text-xs">🔍</span>
+          <svg class="cg-search-icon absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line></svg>
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5">
@@ -668,8 +668,8 @@
           </div>
           <!-- Unified Search & Select Client Input Box (No extra bottom select dropdown!) -->
           <div class="relative">
-            <input id="jsonClientSearchInput" type="text" autocomplete="off" placeholder="🔍 Client Naam, Firm, GSTIN, ID, Reference ya #Sr type karke chunein..." class="w-full pl-8 pr-8 py-2 rounded-xl border-2 border-indigo-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20" />
-            <span class="absolute left-2.5 top-2.5 text-slate-400 text-xs pointer-events-none">🔍</span>
+            <input id="jsonClientSearchInput" type="text" autocomplete="off" placeholder="Client Naam, Firm, GSTIN, ID, Reference ya #Sr type karke chunein..." class="w-full pl-9 pr-8 py-2 rounded-xl border-2 border-indigo-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20" />
+            <svg class="cg-search-icon absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line></svg>
             <button id="jsonClientSearchClearBtn" type="button" title="Search saaf karein / Doosra client chunein" class="absolute right-2 top-2 text-slate-400 hover:text-rose-600 font-bold text-xs px-1">✕</button>
           </div>
           <!-- Instant Autocomplete Dropdown List -->
@@ -1982,8 +1982,8 @@
             <span id="masterClientCountBadge" class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">68 Etsy Clients</span>
           </div>
           <div class="relative">
-            <input id="masterClientSearchInput" type="text" autocomplete="off" placeholder="🔍 Client Naam, Firm, GSTIN ya #Sr type karke chunein..." class="w-full pl-8 pr-8 py-2 rounded-xl border-2 border-amber-300 bg-amber-50/20 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600" />
-            <span class="absolute left-2.5 top-2.5 text-slate-400 text-xs pointer-events-none">🔍</span>
+            <input id="masterClientSearchInput" type="text" autocomplete="off" placeholder="Client Naam, Firm, GSTIN ya #Sr type karke chunein..." class="w-full pl-9 pr-8 py-2 rounded-xl border-2 border-amber-300 bg-amber-50/20 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600" />
+            <svg class="cg-search-icon cg-search-icon-amber absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line></svg>
             <button id="masterClientSearchClearBtn" type="button" title="Search saaf karein" class="absolute right-2 top-2 text-slate-400 hover:text-rose-600 font-bold text-xs px-1">✕</button>
           </div>
           <div id="masterClientSearchDropdown" class="hidden absolute left-0 right-0 z-40 mt-1 bg-white rounded-xl shadow-2xl border-2 border-indigo-600 max-h-64 overflow-y-auto divide-y divide-slate-100">
@@ -2411,8 +2411,8 @@
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <div class="flex flex-1 flex-wrap items-center gap-2">
             <div class="relative flex-1 min-w-[210px] max-w-md">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">🔍</span>
-              <input id="gpSearchInp" type="text" placeholder="Serial No, Client Name, Firm ya GSTIN..." class="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-indigo-400 text-xs sm:text-sm outline-none" />
+              <svg class="cg-search-icon absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line></svg>
+              <input id="gpSearchInp" type="text" placeholder="Serial No, Client Name, Firm ya GSTIN..." class="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-indigo-400 text-xs sm:text-sm outline-none" />
             </div>
 
             <div class="flex items-center bg-slate-100 rounded-xl p-0.5 border border-slate-200/80 text-xs">
@@ -2496,8 +2496,8 @@
         <div class="p-4 sm:p-5 space-y-3.5 max-h-[75vh] overflow-y-auto">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="relative flex-1 min-w-[200px] max-w-sm">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">🔍</span>
-              <input id="gpB2bSearchInp" type="text" placeholder="Seller naam ya GSTIN search karein..." class="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs outline-none" />
+              <svg class="cg-search-icon absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line></svg>
+              <input id="gpB2bSearchInp" type="text" placeholder="Seller naam ya GSTIN search karein..." class="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs outline-none" />
             </div>
             <div id="gpB2bModalTotalsPill" class="text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 px-3 py-1.5 rounded-xl tabular-nums">0 Sellers</div>
           </div>

@@ -287,6 +287,156 @@ input:focus, select:focus, textarea:focus {
   background: var(--lg-glass) !important;
 }
 input::placeholder, textarea::placeholder { color: var(--lg-text-3) !important; opacity: 0.85; }
+
+/* --------------------------------------------------------------------------
+   6b. Spotlight-highlighted Search Boxes (all pages, Light + Dark)
+   -------------------------------------------------------------------------- */
+#searchInput,
+#feeSearchInput,
+#jsonClientSearchInput,
+#gpSearchInp,
+#gpB2bSearchInp,
+#shareInboxSearchInp {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(238, 242, 255, 0.78) 100%) !important;
+  border: 1.5px solid rgba(99, 102, 241, 0.48) !important;
+  box-shadow:
+    0 2px 10px -2px rgba(79, 70, 229, 0.18),
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+  color: #0f172a !important;
+  font-weight: 500;
+}
+#searchInput::placeholder,
+#feeSearchInput::placeholder,
+#jsonClientSearchInput::placeholder,
+#gpSearchInp::placeholder,
+#gpB2bSearchInp::placeholder,
+#shareInboxSearchInp::placeholder {
+  color: rgba(55, 65, 97, 0.76) !important;
+  font-weight: 500;
+}
+#searchInput:hover,
+#feeSearchInput:hover,
+#jsonClientSearchInput:hover,
+#gpSearchInp:hover,
+#gpB2bSearchInp:hover,
+#shareInboxSearchInp:hover {
+  border-color: rgba(79, 70, 229, 0.72) !important;
+  box-shadow:
+    0 4px 14px -3px rgba(79, 70, 229, 0.26),
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98) !important;
+}
+#searchInput:focus,
+#feeSearchInput:focus,
+#jsonClientSearchInput:focus,
+#gpSearchInp:focus,
+#gpB2bSearchInp:focus,
+#shareInboxSearchInp:focus {
+  background: #ffffff !important;
+  border-color: #4f46e5 !important;
+  box-shadow:
+    0 0 0 4px rgba(99, 102, 241, 0.22),
+    0 6px 20px -6px rgba(79, 70, 229, 0.32),
+    inset 0 1px 0 #ffffff !important;
+}
+
+/* Warm amber spotlight for Etsy Master Client search */
+#masterClientSearchInput {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(254, 243, 199, 0.72) 100%) !important;
+  border: 1.5px solid rgba(217, 119, 6, 0.52) !important;
+  box-shadow:
+    0 2px 10px -2px rgba(217, 119, 6, 0.18),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+  color: #0f172a !important;
+  font-weight: 600;
+}
+#masterClientSearchInput::placeholder {
+  color: rgba(120, 53, 15, 0.68) !important;
+  font-weight: 500;
+}
+#masterClientSearchInput:hover {
+  border-color: rgba(217, 119, 6, 0.78) !important;
+  box-shadow:
+    0 4px 14px -3px rgba(217, 119, 6, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98) !important;
+}
+#masterClientSearchInput:focus {
+  background: #ffffff !important;
+  border-color: #d97706 !important;
+  box-shadow:
+    0 0 0 4px rgba(245, 158, 11, 0.24),
+    0 6px 20px -6px rgba(217, 119, 6, 0.30),
+    inset 0 1px 0 #ffffff !important;
+}
+
+.cg-search-icon {
+  color: #4f46e5;
+  pointer-events: none;
+  z-index: 2;
+}
+.cg-search-icon-amber {
+  color: #d97706;
+}
+
+@media (prefers-color-scheme: dark) {
+  #searchInput,
+  #feeSearchInput,
+  #jsonClientSearchInput,
+  #gpSearchInp,
+  #gpB2bSearchInp,
+  #shareInboxSearchInp {
+    background: linear-gradient(180deg, rgba(44, 52, 86, 0.90) 0%, rgba(30, 36, 62, 0.84) 100%) !important;
+    border: 1.5px solid rgba(129, 140, 248, 0.56) !important;
+    box-shadow:
+      0 2px 12px -2px rgba(79, 70, 229, 0.32),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+    color: #eef2ff !important;
+  }
+  #searchInput::placeholder,
+  #feeSearchInput::placeholder,
+  #jsonClientSearchInput::placeholder,
+  #gpSearchInp::placeholder,
+  #gpB2bSearchInp::placeholder,
+  #shareInboxSearchInp::placeholder {
+    color: rgba(199, 210, 254, 0.72) !important;
+  }
+  #searchInput:focus,
+  #feeSearchInput:focus,
+  #jsonClientSearchInput:focus,
+  #gpSearchInp:focus,
+  #gpB2bSearchInp:focus,
+  #shareInboxSearchInp:focus {
+    background: rgba(34, 41, 70, 0.96) !important;
+    border-color: rgba(165, 180, 252, 0.95) !important;
+    box-shadow:
+      0 0 0 4px rgba(99, 102, 241, 0.30),
+      0 6px 22px -6px rgba(99, 102, 241, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+  }
+  #masterClientSearchInput {
+    background: linear-gradient(180deg, rgba(66, 48, 22, 0.82) 0%, rgba(44, 34, 20, 0.80) 100%) !important;
+    border: 1.5px solid rgba(251, 191, 36, 0.52) !important;
+    box-shadow:
+      0 2px 12px -2px rgba(217, 119, 6, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+    color: #fef3c7 !important;
+  }
+  #masterClientSearchInput::placeholder {
+    color: rgba(253, 230, 138, 0.72) !important;
+  }
+  #masterClientSearchInput:focus {
+    background: rgba(58, 42, 18, 0.95) !important;
+    border-color: rgba(251, 191, 36, 0.92) !important;
+    box-shadow:
+      0 0 0 4px rgba(245, 158, 11, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+  }
+  .cg-search-icon { color: #a5b4fc; }
+  .cg-search-icon-amber { color: #fbbf24; }
+}
+
 select option { color: var(--lg-text); background: rgba(255, 255, 255, 0.96); }
 @media (prefers-color-scheme: dark) {
   select option { background: #1c2030; color: var(--lg-text); }
