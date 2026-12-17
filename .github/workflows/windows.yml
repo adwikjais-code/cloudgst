@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.11
+  RELEASE_TAG: windows-v6.6.12
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,12 +105,14 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.11 — Direct WhatsApp Desktop Share)
+          ## CloudGST Windows PC App (v6.6.12 — Instant Download Preview & WhatsApp Share)
 
-          WhatsApp share buttons (`Client Directory`, `Fee Bill`, `Etsy`, `Portal Login`, etc.) now redirect directly to the installed **WhatsApp Desktop app** via `whatsapp://send` instead of opening the web browser:
-          - Converts `https://wa.me/...`, `https://api.whatsapp.com/send?...`, and `https://web.whatsapp.com/send?...` to `whatsapp://send?phone=...&text=...` (with `%20` space encoding for clean Hindi/multiline text).
-          - Automatic **web browser fallback** (`https://wa.me/...`) if WhatsApp Desktop is not installed.
-          - On PDF share (`cg:shareBase64`), saves the PDF to Downloads, opens the folder with the file selected, copies the message to clipboard, and opens WhatsApp Desktop ready for drag-drop.
+          Every downloaded file from GST Portal (`GSTR-1`, `GSTR-3B`, `Certificate PDF`, etc.) and Main App (`Fee Bill PDF`, `Etsy PDF`, `CSV`, `JSON`, `ZIP`, etc.) now opens immediately in an **iPad Quick Look–style Preview Window**:
+          - **PDF**: Built-in Chromium PDF viewer (`WebContentsView`) with zoom, search & native **Print**.
+          - **CSV / JSON / TXT**: Clean scrollable viewer (pretty-printed JSON, safe 512 KB cap for huge files) + **Print**.
+          - **Images**: Centered full preview.
+          - **ZIP / Excel / Other**: File card with size, path & **Open Default App**.
+          - **Top action bar**: **`Share on WhatsApp`** (copies the actual file to Windows clipboard as `CF_HDROP` via safe env-var PowerShell call + opens **WhatsApp Desktop** — just press **`Ctrl + V`** to send!), **`Folder`**, **`Open`**, **`Print`**, **`Close` (`Esc`)**.
           EOF
           {
             echo '```'
@@ -124,5 +126,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.11 (Direct WhatsApp Desktop Share)" \
+            --title "CloudGST Windows PC v6.6.12 (Instant Preview & WhatsApp Share)" \
             --notes-file notes_win.md

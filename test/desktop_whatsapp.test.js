@@ -68,7 +68,8 @@ describe("Desktop WhatsApp link redirect", () => {
     const main = fs.readFileSync(path.join(ROOT, "desktop/main.js"), "utf8");
     assert.ok(main.includes("openExternalSmart"));
     assert.ok(main.includes("toWhatsAppDesktopUrl"));
-    assert.ok(main.includes("buildWhatsAppProtocolUrl"));
     assert.ok(main.includes("whatsapp://"));
+    const previewWin = fs.readFileSync(path.join(ROOT, "desktop/preview-window.js"), "utf8");
+    assert.ok(previewWin.includes("buildWhatsAppProtocolUrl"));
   });
 });
