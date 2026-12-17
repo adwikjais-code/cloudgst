@@ -2385,27 +2385,7 @@
         </div>
       </div>
 
-      <!-- Compact Fetched Progress Strip -->
-      <div class="bg-white rounded-2xl border border-slate-200/90 px-4 py-3 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Fetched Progress</span>
-          <div class="flex items-baseline gap-1">
-            <span id="gpKpiFetchedCount" class="text-lg font-extrabold text-slate-900 tabular-nums">0</span>
-            <span id="gpKpiTotalCount" class="text-xs font-medium text-slate-400">/ 0 clients</span>
-          </div>
-          <span id="gpKpiProgressPct" class="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">0%</span>
-        </div>
-        <div class="flex-1 max-w-md h-2 bg-slate-100 rounded-full overflow-hidden">
-          <div id="gpKpiProgressBar" class="h-full bg-indigo-600 rounded-full transition-all duration-300" style="width: 0%"></div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-600">
-          <span id="gpReadyBadge" class="font-semibold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700">0 Ready</span>
-          <span id="gpActiveFetchBadge" class="hidden font-semibold px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 animate-pulse">⚡ 0 Active...</span>
-          <label class="inline-flex items-center gap-1 cursor-pointer"><input id="gpOpt2b" type="checkbox" class="rounded accent-indigo-600" /><span class="font-semibold">GSTR-2B</span></label>
-          <label class="inline-flex items-center gap-1 cursor-pointer"><input id="gpOptTcs" type="checkbox" class="rounded accent-indigo-600" /><span class="font-semibold text-emerald-700">E-Com</span></label>
-        </div>
-      </div>
-
+      <!-- Fetched Progress + GSTR-2B / E-Com ticks ab filter bar ke end me (niche) — upar se hata diya gaya -->
       <!-- Single-Row Filter & View Control Bar -->
       <div class="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-xs space-y-2.5">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
@@ -2455,15 +2435,20 @@
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs text-slate-600">
-          <div class="flex flex-wrap items-center gap-4">
-            <label class="inline-flex items-center gap-1.5 cursor-pointer">
-              <input id="gpAutoNextChk" type="checkbox" class="rounded accent-indigo-600" />
-              <span class="font-medium">⚡ Auto-Next Serial Captcha</span>
-            </label>
-            <label class="inline-flex items-center gap-1.5 cursor-pointer">
-              <input id="gpAutoDriveChk" type="checkbox" class="rounded accent-indigo-600" />
-              <span class="font-medium">☁️ Drive me bhi save karein <span class="text-[11px] text-slate-400">(Default OFF)</span></span>
-            </label>
+          <div class="flex flex-1 flex-wrap items-center gap-2.5 min-w-0">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Fetched Progress</span>
+            <div class="flex items-baseline gap-1">
+              <span id="gpKpiFetchedCount" class="text-sm font-extrabold text-slate-900 tabular-nums">0</span>
+              <span id="gpKpiTotalCount" class="text-[11px] font-medium text-slate-400">/ 0 clients</span>
+            </div>
+            <span id="gpKpiProgressPct" class="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">0%</span>
+            <div class="flex-1 min-w-[120px] max-w-md h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div id="gpKpiProgressBar" class="h-full bg-indigo-600 rounded-full transition-all duration-300" style="width: 0%"></div>
+            </div>
+            <span id="gpReadyBadge" class="font-semibold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700">0 Ready</span>
+            <span id="gpActiveFetchBadge" class="hidden font-semibold px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 animate-pulse">⚡ 0 Active...</span>
+            <label class="inline-flex items-center gap-1 cursor-pointer"><input id="gpOpt2b" type="checkbox" class="rounded accent-indigo-600" /><span class="font-semibold">GSTR-2B</span></label>
+            <label class="inline-flex items-center gap-1 cursor-pointer"><input id="gpOptTcs" type="checkbox" class="rounded accent-indigo-600" /><span class="font-semibold text-emerald-700">E-Com</span></label>
           </div>
           <span class="text-[11px] text-slate-400">Har client ka data fetch hokar seedha <code>GST Details</code> Sheet me save hota hai</span>
         </div>
