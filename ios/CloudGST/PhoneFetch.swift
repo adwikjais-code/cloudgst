@@ -46,6 +46,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var tickWork: DispatchWorkItem?
     private var timeoutWork: DispatchWorkItem?
     private var fetchStartedAt: Date?
+    private var reloaded2bWait: Bool = false
     private(set) var stage: String = "idle"
 
     var isBusy: Bool {
@@ -155,6 +156,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         clearingDom = false
         retriedDirect = false
         progressRank = 0
+        reloaded2bWait = false
         lastStep = ""
         netRetried = false
         uploadMode = upload
@@ -639,6 +641,10 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         let seq = runSeq
         ticks += 1
+        if fetching2b && lastStep == "json_wait" && ticks == 75 && !reloaded2bWait {
+            reloaded2bWait = true
+            wv.reload()
+        }
         let script = uploadMode ? buildUploadTickScript() : buildTickScript()
         wv.evaluateJavaScript(script) { [weak self] value, _ in
             guard let self = self, !self.finished, self.runSeq == seq else { return }
@@ -971,7 +977,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         if(W.__cG||offline2b){
           var hasGenBtn=!!allBtns.find(e=>usable(e)&&/GENERATE JSON FILE TO DOWNLOAD|^GENERATE JSON(?: FILE)?(?: TO DOWNLOAD)?$/i.test(F(e)||String(e.value||'').trim()));
-          var file=bs.concat(Q('[role=button],input[type=button],span[ng-click],div[ng-click],li[ng-click]')).find(e=>{
+          var file=bs.find(e=>usable(e)&&/^(?:FILE\\s*1|CLICK HERE TO DOWNLOAD(?: JSON(?: FILE)?)?|DOWNLOAD JSON(?: FILE)?)$/i.test(F(e)))||bs.concat(Q('[role=button],input[type=button],span[ng-click],div[ng-click],li[ng-click]')).find(e=>{
             if(!usable(e)||/\\bdisabled\\b/i.test(e.className||''))return false;
             if(/^(?:SPAN|DIV|LI)$/i.test(e.tagName||'')&&F(e).length>=80)return false;
             var label=[F(e),e.value,e.title,e.getAttribute&&e.getAttribute('aria-label'),e.download].filter(Boolean).join(' ');
@@ -1020,7 +1026,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           var direct=/^Error\\s*[!:.-]?\\s*(?:Either there (?:is|are) |There (?:is|are) )?(?:GSTR-2B|no records? (?:for|to generate) GSTR-2B)/i.test(body2b)&&unavailable.test(body2b.slice(0,240));
           W.__cgNo2b=(banner||direct)?(W.__cgNo2b||0)+1:0;
           if(W.__cgNo2b>=3)return O('NOTGEN');
-          var proc=/in progress|under process|being generated|please wait|try after|processing|pending/i.test(body2b);
+          var proc=/in progress|under process|being generated|please wait|try after|processing|pending|will take|may take|has been received|been submitted|in queue/i.test(body2b);
           W.__cgJsonWait=(W.__cG&&proc)?1:0;
           if(W.__cG&&!W.__cgNo2b&&!proc&&(W.__cgRetryJson||0)<3&&Date.now()-W.__cG>=45000&&Date.now()-(W.__cgRetryJsonAt||0)>=60000&&generateButton){
             W.__cgRetryJson=(W.__cgRetryJson||0)+1;W.__cgRetryJsonAt=Date.now();return click2b(generateButton);
