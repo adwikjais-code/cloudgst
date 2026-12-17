@@ -885,9 +885,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.6\.11"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"220"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.6\.11/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.6\.12"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"221"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.6\.12/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -1400,8 +1400,13 @@ test("Client Directory table stays inside PC and iPad viewport without horizonta
     assert.match(tracker, new RegExp(`td class="${cls}\\b`));
   }
   assert.match(css, /#clientDirectoryTable\s*\{\s*table-layout:\s*fixed;/);
-  assert.match(css, /@media\s*\(max-width:\s*1023px\)/, "iPad portrait grid layout required");
-  assert.match(css, /@media\s*\(max-width:\s*639px\)/, "Phone stacked card layout required");
+  assert.match(css, /@media\s*\(min-width:\s*640px\)\s*and\s*\(max-width:\s*1023px\)/, "iPad portrait grid layout required");
+  const phoneIdx = css.search(/@media\s*\(max-width:\s*639px\)/);
+  assert.ok(phoneIdx !== -1, "Phone media query required");
+  const phoneBlock = css.slice(phoneIdx, phoneIdx + 700);
+  assert.match(phoneBlock, /overflow-x:\s*auto/, "Phone client table must scroll sideways (side-scroll restored)");
+  assert.match(phoneBlock, /#clientDirectoryTable\s*\{\s*min-width:\s*\d+px/, "Phone client table needs min-width so columns don't cramp into one frame");
+  assert.doesNotMatch(phoneBlock, /grid-template-areas/, "Phone must not squeeze rows into stacked card frames");
 
   // Desktop column percentages must add up to exactly 100%
   const widths = [...css.matchAll(/#clientDirectoryTable \.col-\w+\s*\{\s*width:\s*([\d.]+)%/g)].map(m => Number(m[1]));
