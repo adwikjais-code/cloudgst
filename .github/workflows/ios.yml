@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-      RELEASE_TAG: ios-v6.6.12
+  RELEASE_TAG: ios-v6.6.12
 
 jobs:
   build:
