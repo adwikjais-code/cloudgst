@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.7
+  RELEASE_TAG: windows-v6.6.8
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,9 +105,9 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.7 — safe window shutdown and relaunch)
+          ## CloudGST Windows PC App (v6.6.8 — Client Directory fits inside screen frame)
 
-          Prevents the Windows main process from calling methods on a destroyed window during close/relaunch; safely recreates the main window on a second-instance event.
+          Fixes horizontal overflow on the Client Directory table so all columns and Quick Actions (`Files`, `Portal Login`, `WhatsApp`) stay cleanly inside the window frame on PC and iPad sizes.
           EOF
           {
             echo '```'
@@ -121,5 +121,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.7 (safe window shutdown and relaunch)" \
+            --title "CloudGST Windows PC v6.6.8 (Client Directory responsive fit)" \
             --notes-file notes_win.md

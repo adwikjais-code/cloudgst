@@ -2124,45 +2124,45 @@
           : `<button type="button" data-sr="${cgEsc(c.sr)}" class="toggle-status-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"><span>⏳ Pending</span></button>`;
 
         return `
-          <tr class="hover:bg-slate-50/80 transition border-b border-slate-100">
-            <td class="py-3.5 px-4 text-xs font-semibold text-slate-500">${tabBadge}</td>
-            <td class="py-3.5 px-4 cursor-pointer master-etsy-btn" data-masteretsy-sr="${cgEsc(c.sr)}" role="button" tabindex="0" aria-label="Master Etsy: ${cgEsc(c.client || '')}">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-semibold text-slate-900 text-xs sm:text-[13px]">${cgEsc(c.client)}</span>
+          <tr class="client-dir-row hover:bg-slate-50/80 transition border-b border-slate-100">
+            <td class="col-sr py-3 px-2 text-xs font-semibold text-slate-500">${tabBadge}</td>
+            <td class="col-client py-3 px-2 cursor-pointer master-etsy-btn" data-masteretsy-sr="${cgEsc(c.sr)}" role="button" tabindex="0" aria-label="Master Etsy: ${cgEsc(c.client || '')}">
+              <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                <span class="font-semibold text-slate-900 text-xs sm:text-[13px] break-words">${cgEsc(c.client)}</span>
                 ${isInactive(c) ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">🚫 Inactive</span>` : ""}
                 ${c.clientType === "Etsy Client"
                   ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200/80">🛍️ Etsy</span>`
                   : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-50 text-sky-800 border border-sky-200/80">🏢 Regular</span>`}
               </div>
-              <div class="text-xs text-indigo-600 font-medium mt-0.5">${cgEsc(c.firm || "-")}</div>
-              <div class="text-[11px] text-slate-400 truncate max-w-xs">${cgEsc(c.address || "-")}</div>
+              <div class="text-xs text-indigo-600 font-medium mt-0.5 truncate">${cgEsc(c.firm || "-")}</div>
+              <div class="client-dir-addr text-[11px] text-slate-400 truncate">${cgEsc(c.address || "-")}</div>
             </td>
-            <td class="py-3.5 px-4">
-              <button type="button" data-edit-sr="${cgEsc(c.sr)}" aria-label="Edit GSTIN" class="edit-client-btn inline-block font-mono text-xs font-semibold text-slate-800 bg-slate-100/80 px-2 py-0.5 rounded-md border border-slate-200/60 cursor-pointer">${cgEsc(c.gstin || "-")}</button>
-              <div class="text-[11px] text-slate-500 mt-1 font-mono">ID: <span class="font-semibold text-slate-700">${cgEsc(c.id || "-")}</span></div>
+            <td class="col-gstin py-3 px-2">
+              <button type="button" data-edit-sr="${cgEsc(c.sr)}" aria-label="Edit GSTIN" class="edit-client-btn inline-block font-mono text-[11px] font-semibold text-slate-800 bg-slate-100/80 px-1.5 py-0.5 rounded-md border border-slate-200/60 cursor-pointer">${cgEsc(c.gstin || "-")}</button>
+              <div class="text-[11px] text-slate-500 mt-1 font-mono truncate">ID: <span class="font-semibold text-slate-700">${cgEsc(c.id || "-")}</span></div>
             </td>
-            <td class="py-3.5 px-4">
-              <div class="text-xs font-medium text-slate-800">${cgEsc(c.reference || "-")}</div>
+            <td class="col-ref py-3 px-2">
+              <div class="text-xs font-medium text-slate-800 leading-snug break-words">${cgEsc(c.reference || "-")}</div>
               <button type="button" data-contact-sr="${cgEsc(c.sr)}" title="Call ya WhatsApp options" class="client-contact-trigger text-[11px] text-slate-500 hover:text-indigo-700 font-mono mt-0.5 bg-transparent border-0 p-0 cursor-pointer">📞 ${cgEsc(c.mobile || "-")}</button>
             </td>
-            <td class="py-3.5 px-4 text-center">
+            <td class="col-due py-3 px-2 text-center">
               ${dueBadge}
               ${noticeBadge}
-              <div class="text-[11px] ${isFreeAcc ? 'text-teal-700 font-medium' : 'text-slate-500'} mt-1 font-mono">${isFreeAcc ? 'PT: <b>FREE</b>' : `PT: <b class="text-slate-700">${cgEsc(c.ptDate || "-")}</b>`}</div>
+              <div class="client-dir-pt text-[10.5px] ${isFreeAcc ? 'text-teal-700 font-medium' : 'text-slate-500'} mt-1 font-mono">${isFreeAcc ? 'PT: <b>FREE</b>' : `PT: <b class="text-slate-700">${cgEsc(c.ptDate || "-")}</b>`}</div>
             </td>
-            <td class="py-3.5 px-4 text-right font-mono text-xs font-semibold ${c.rov > 0 ? 'text-slate-900' : 'text-slate-400'}">
+            <td class="col-rov py-3 px-2 text-right font-mono text-xs font-semibold ${c.rov > 0 ? 'text-slate-900' : 'text-slate-400'}">
               ₹${Number(c.rov || 0).toLocaleString('en-IN')}
             </td>
-            <td class="py-3.5 px-4 text-center">${statusBtn}</td>
-            <td class="py-3.5 px-4 text-right">
-              <div class="flex items-center justify-end gap-1.5 flex-wrap">
-                <button type="button" data-files-sr="${c.sr}" title="Drive, Documents aur Etsy options" class="client-files-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/80 transition">
+            <td class="col-status py-3 px-2 text-center">${statusBtn}</td>
+            <td class="col-actions py-3 px-2 text-right">
+              <div class="client-dir-actions flex items-center justify-end gap-1 flex-wrap">
+                <button type="button" data-files-sr="${c.sr}" title="Drive, Documents aur Etsy options" class="client-files-btn inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/80 transition">
                   <span>📁 Files</span><span class="text-[9px] text-slate-500">▾</span>
                 </button>
-                <button type="button" data-login-sr="${c.sr}" title="App ke andar GST Portal khulega, ID/password auto-fill + GSTR-1 / GSTR-3B buttons" class="gst-login-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-2xs transition">
+                <button type="button" data-login-sr="${c.sr}" title="App ke andar GST Portal khulega, ID/password auto-fill + GSTR-1 / GSTR-3B buttons" class="gst-login-btn inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-2xs transition">
                   <span>🌐 Portal Login</span>
                 </button>
-                <button type="button" data-wa-sr="${c.sr}" title="WhatsApp reminder" class="client-wa-btn inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition">
+                <button type="button" data-wa-sr="${c.sr}" title="WhatsApp reminder" class="client-wa-btn inline-flex items-center gap-0.5 px-1.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition">
                   ${WA_ICON_SVG}<span class="text-[9px]">▾</span>
                 </button>
               </div>
