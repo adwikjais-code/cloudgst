@@ -9,6 +9,7 @@
       let gpActiveWaClient = null;
       let gpActiveWaTpl = "etsy";
       let gpActiveFetches = 0;
+      let gpBotStopped = false;
       let gpActiveB2bKey = null;
       let gpLastFetchKey = null;
       const gpExpanded = new Set();
@@ -658,6 +659,31 @@
         if (ab) {
           ab.textContent = `⚡ ${gpActiveFetches} Active...`;
           ab.classList.toggle("hidden", gpActiveFetches <= 0);
+        }
+        const _stopBtn = document.getElementById("gpStopAllBtn");
+        if (_stopBtn) {
+          const _ph = ["loading_cap", "captcha", "otp", "fetching", "saving"];
+          let _any = gpActiveFetches > 0;
+          if (!_any) gpRowState.forEach(s0 => { if (_ph.includes(s0.phase)) _any = true; });
+          _stopBtn.classList.toggle("hidden", !_any);
+          _stopBtn.onclick = () => {
+            let n = 0;
+            gpRowState.forEach((st, k) => {
+              if (!_ph.includes(st.phase)) return;
+              n++;
+              if (st.sessionId === "PHONE" || gpPhoneModeNow()) {
+                try { if (window.CloudGSTNative && CloudGSTNative.phoneCancelSlot) CloudGSTNative.phoneCancelSlot(st.phoneSlot || 0); } catch (_) {}
+              } else if (st.sessionId) {
+                gpCallBridge("/api/gst/logout", { sessionId: st.sessionId }).catch(() => {});
+              }
+              if (st.abort) { try { st.abort.abort(); } catch (_) {} }
+              gpFreePhoneSlot(k);
+              st.phase = "idle"; st.sessionId = null; st.captchaBase64 = ""; st.note = ""; st._capDraft = ""; st._submittingCap = false;
+            });
+            gpBotStopped = true;
+            gpRenderSerialList();
+            gpToast(n ? `⏹ ${n} bot run rok diya gaya — ab manually karke dobara Fetch karein.` : "⚠️ Rokne ke liye koi active run nahi hai.");
+          };
         }
 
         const fc = document.getElementById("gpKpiFetchedCount");
@@ -1475,6 +1501,7 @@
       }
 
       async function gpLoadCaptchaForClient(clientKey, actionMode) {
+        gpBotStopped = false;
         const c = gpGetAppClients().find(x => x.clientKey === clientKey);
         if (!c) return;
         const mode = actionMode || "FETCH";
@@ -2199,6 +2226,7 @@
       }
 
       function gpAutoOpenNextSerialCaptcha(currentKey, actionMode) {
+        if (gpBotStopped) return;
         if (!document.getElementById("gpAutoNextChk")?.checked) return;
         const visible = gpGetFilteredClients();
         if (visible.length <= 1) return;
@@ -2219,6 +2247,7 @@
           const maxPar = isPhone ? gpPhoneMaxSlots() : 2;
           if ((isPhone || isCloud) && gpActiveFetches >= maxPar) {
             const waitSlot = () => {
+              if (gpBotStopped) return;
               if (gpActiveFetches < maxPar) gpLoadCaptchaForClient(nxt.clientKey, actionMode || "FETCH");
               else setTimeout(waitSlot, 1200);
             };
