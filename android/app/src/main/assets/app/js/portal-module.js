@@ -2927,19 +2927,22 @@
 
       // APK: sirf Phone Mode (Cloud aur PC options hide); Web App: Cloud aur PC options full available
       (function gpInitSrcSwitch() {
-        const lockBtn = document.getElementById("lockAppBtn");
-        if (!lockBtn || document.getElementById("gpSrcSwitch")) return;
+        // Header ka LAST element: ek hi icon chip — 💻 (PC Native) ya 📱 (Phone), bina text.
+        // PIN/Lock ab headerMoreWrap dropdown me hain, isliye row wahi se milti hai.
+        const moreWrap = document.getElementById("headerMoreWrap");
+        const row = moreWrap && moreWrap.parentElement;
+        if (!row || document.getElementById("gpSrcSwitch")) return;
         const wrap = document.createElement("div");
         wrap.id = "gpSrcSwitch";
         wrap.className = "inline-flex items-center rounded-xl overflow-hidden border border-emerald-600/60 bg-emerald-900/60 text-emerald-100 text-[11px] font-bold px-2.5 py-2";
         const isWinApp = !!(window.CloudGSTNative && typeof CloudGSTNative.appVersion === "function" && String(CloudGSTNative.appVersion() || "").indexOf("win-") === 0);
-        wrap.textContent = isWinApp
-          ? (gpPhoneMaxSlots() > 1 ? ("💻 PC Native (" + gpPhoneMaxSlots() + " Tabs)") : "💻 PC Native")
-          : (gpPhoneMaxSlots() > 1 ? ("📱 Phone (" + gpPhoneMaxSlots() + " Tabs)") : "📱 Phone Mode");
-        wrap.title = isWinApp
+        const slots = gpPhoneMaxSlots();
+        wrap.textContent = isWinApp ? "💻" : "📱";
+        wrap.title = (isWinApp
           ? "100% PC Native Mode — Fetch aur GSTR-1 Upload seedha PC app se (no server needed)"
-          : "100% Phone Mode — Fetch aur GSTR-1 Upload seedha phone se";
-        lockBtn.parentNode.insertBefore(wrap, lockBtn);
+          : "100% Phone Mode — Fetch aur GSTR-1 Upload seedha phone se")
+          + (slots > 1 ? " · " + slots + " parallel tabs" : "");
+        row.appendChild(wrap);
         const applyApkOnlyUi = function () {
           const isApk = gpPhoneAvailable();
           wrap.classList.toggle("hidden", !isApk);
