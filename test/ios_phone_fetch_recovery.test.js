@@ -44,7 +44,11 @@ test('iOS phone fetch returns a stage-specific failure before the JS bridge poll
   assert.match(phoneFetch, /hardTimeoutSec: TimeInterval = 165/);
   assert.match(phoneFetch, /twoBTimeoutSec: TimeInterval = 300/);
   assert.match(phoneFetch, /fetching2b \? Self\.twoBTimeoutSec : Self\.hardTimeoutSec/);
-  assert.match(phoneFetch, /if self\.ticks >= \(self\.fetching2b \? 120 : 60\)/);
+  // Wait-step (json/file/download) par slow portal ko600s cap tak chance — uske baad hi fail.
+  assert.match(phoneFetch, /twoBMaxWaitSec: TimeInterval = 600/);
+  assert.match(phoneFetch, /extend2bWaitDeadline/);
+  assert.match(phoneFetch, /tickCap = self\.fetching2b \? \(waitSteps\.contains\(self\.lastStep\) \? 250 : 120\) : 60/);
   assert.match(phoneFetch, /webViewWebContentProcessDidTerminate/);
-  assert.match(portal, /330000, is2b \? progress : null/);
+  // JS poll backstop native ke600s cap se PEECHE (660s) — native hi pehle stage-specific error de.
+  assert.match(portal, /660000, is2b \? progress : null/);
 });

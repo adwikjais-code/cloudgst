@@ -363,6 +363,9 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(webHtml, /id="feeLedgerSection" class="hidden/, "receipts ledger hidden by default (Clients view)");
   assert.match(feeViewJs, /setupFeeViewSwitch/, "fee module must wire the view swipe switch");
 
+  // iOS GSTR-2B: json wait me live "portal processing" step surface ho (stuck na lage)
+  assert.match(portalJs, /json_wait/, "portal module must surface iOS json_wait progress step");
+
   // v6.0.2/v6.0.3: External physical keyboard blocks soft IME natively & Spacebar triggers next Fetch/Re-Fetch on Portal
   const manifest = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
   assert.match(manifest, /android:configChanges="[^"]*\bkeyboard\b[^"]*"/, "AndroidManifest must handle keyboard configChanges without recreating Activity");

@@ -137,7 +137,7 @@ test('iPad 2B-only: no TCS request, per-request progress and named timeout, no p
   payload=JSON.stringify({ok:true,gstr2b:{jsonBase64:'private'}});tick();
   assert.equal((await result).status.tcs.state,'skipped');assert.deepEqual(calls,[[0,'2026-27','November (2026-27)']]);
   assert.match(logs.join(' '),/retry_returns.*json.*JSON received/);assert.doesNotMatch(logs.join(' '),/private|secret|wrong_slot/);
-  payload='';const late=fetch();now=331000;tick();await assert.rejects(late,{code:'bridge_timeout'});
+  payload='';const late=fetch();now=661000;tick();await assert.rejects(late,{code:'bridge_timeout'});
   payload=JSON.stringify({ok:false,code:'timeout_search'});await assert.rejects(fetch(),{code:'timeout_search'});
   assert.equal(calls.length,3);
 });

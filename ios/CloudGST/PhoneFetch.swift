@@ -12,6 +12,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private static let tickDelay: TimeInterval = 2.4
     private static let hardTimeoutSec: TimeInterval = 165
     private static let twoBTimeoutSec: TimeInterval = 300
+    private static let twoBMaxWaitSec: TimeInterval = 600
 
     private let slot: Int
     private let dataStore: WKWebsiteDataStore
@@ -44,6 +45,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var clearingDom: Bool = false
     private var tickWork: DispatchWorkItem?
     private var timeoutWork: DispatchWorkItem?
+    private var fetchStartedAt: Date?
     private(set) var stage: String = "idle"
 
     var isBusy: Bool {
@@ -569,7 +571,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     // Report progress without redirecting an in-flight GST page.
     private func record2bStep(_ step: String) {
-        let steps = ["dashboard", "returns", "period", "search", "card", "offline", "json", "retry_json", "file", "download"]
+        let steps = ["dashboard", "returns", "period", "search", "card", "offline", "json", "json_wait", "retry_json", "file", "download"]
         guard fetching2b, !finished, let id = reqId,
               let index = steps.firstIndex(of: step), index + 1 > progressRank else { return }
         progressRank = index + 1
@@ -583,6 +585,11 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     private func scheduleTimeout() {
+        fetchStartedAt = Date()
+        scheduleTimeoutWork(after: fetching2b ? Self.twoBTimeoutSec : Self.hardTimeoutSec)
+    }
+
+    private func scheduleTimeoutWork(after seconds: TimeInterval) {
         timeoutWork?.cancel()
         let seq = runSeq
         let work = DispatchWorkItem { [weak self] in
@@ -594,7 +601,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                     self.deliver(self.reqId, self.err(code: "timeout", message: "Phone mode: GSTR-1 upload page nahi khula (\(Int(Self.hardTimeoutSec))s)\(self.diagText())."))
                 }
             } else if self.fetching2b {
-                self.fail2bTimeout()
+                if !self.extend2bWaitDeadline() {
+                    self.fail2bTimeout()
+                }
             } else if self.clicked {
                 self.deliver(self.reqId, self.err(code: "download_timeout", message: "Phone mode: download shuru hui par file nahi aayi. Dobara try karein."))
             } else {
@@ -602,8 +611,19 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             }
         }
         timeoutWork = work
-        let timeout = fetching2b ? Self.twoBTimeoutSec : Self.hardTimeoutSec
-        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    /// Portal ki 2B generation slow ho sakti hai — active wait step par 300s par
+    /// fail karne ke bajaye 600s cap tak deadline badhao (extension ek hi baar).
+    private func extend2bWaitDeadline() -> Bool {
+        guard let started = fetchStartedAt else { return false }
+        let waitSteps = ["json", "json_wait", "retry_json", "file", "download"]
+        guard waitSteps.contains(lastStep) else { return false }
+        let capEnd = started.addingTimeInterval(Self.twoBMaxWaitSec)
+        guard Date() < capEnd else { return false }
+        scheduleTimeoutWork(after: max(0.5, capEnd.timeIntervalSinceNow))
+        return true
     }
 
     private func cancelTimers() {
@@ -692,7 +712,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 if self.fetching2b, let id = self.reqId { self.reportStep?(id, "retry_returns") }
                 wv.load(URLRequest(url: Self.authDashboard))
             }
-            if self.ticks >= (self.fetching2b ? 120 : 60) {
+            let waitSteps = ["json", "json_wait", "retry_json", "file", "download"]
+            let tickCap = self.fetching2b ? (waitSteps.contains(self.lastStep) ? 250 : 120) : 60
+            if self.ticks >= tickCap {
                 if self.fetching2b { self.fail2bTimeout(); return }
                 self.deliver(self.reqId, self.err(code: "timeout", message: "Phone mode: portal ne jawab nahi diya (aakhri: \(self.lastToken))\(self.diagText())"))
                 return
@@ -832,7 +854,7 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return """
         (function(){
         var out=function(t){var b='';try{b=String((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').trim().slice(0,120);}catch(x){}
-        var step=W&&W.__cgFile1?'file':W&&W.__cgRetryJson?'retry_json':W&&W.__cG?'json':offline2b?'offline':W&&W.__cgCard?'card':
+        var step=W&&W.__cgFile1?'file':W&&W.__cgJsonWait?'json_wait':W&&W.__cgRetryJson?'retry_json':W&&W.__cG?'json':offline2b?'offline':W&&W.__cgCard?'card':
           t==='SEARCHED'?'search':t==='SETTING'?'period':dashboard?'returns':'dashboard';
         return JSON.stringify({t:t,step:step,u:String(location.href||'').slice(0,120),b:b});};
         var vis=function(e){return !!(e&&e.offsetParent!==null);},
@@ -998,9 +1020,10 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
           var direct=/^Error\\s*[!:.-]?\\s*(?:Either there (?:is|are) |There (?:is|are) )?(?:GSTR-2B|no records? (?:for|to generate) GSTR-2B)/i.test(body2b)&&unavailable.test(body2b.slice(0,240));
           W.__cgNo2b=(banner||direct)?(W.__cgNo2b||0)+1:0;
           if(W.__cgNo2b>=3)return O('NOTGEN');
-          if(W.__cG&&!W.__cgRetryJson&&!W.__cgNo2b&&Date.now()-W.__cG>=45000&&generateButton&&
-             !/in progress|under process|being generated|please wait|try after|processing|pending/i.test(body2b)){
-            W.__cgRetryJson=1;return click2b(generateButton);
+          var proc=/in progress|under process|being generated|please wait|try after|processing|pending/i.test(body2b);
+          W.__cgJsonWait=(W.__cG&&proc)?1:0;
+          if(W.__cG&&!W.__cgNo2b&&!proc&&(W.__cgRetryJson||0)<3&&Date.now()-W.__cG>=45000&&Date.now()-(W.__cgRetryJsonAt||0)>=60000&&generateButton){
+            W.__cgRetryJson=(W.__cgRetryJson||0)+1;W.__cgRetryJsonAt=Date.now();return click2b(generateButton);
           }
           if(gen||W.__cG||W.__cgNo2b||/offline download for GSTR-2B/i.test(body2b))return O('DASH');
         }
