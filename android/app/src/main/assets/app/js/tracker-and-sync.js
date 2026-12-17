@@ -2703,6 +2703,26 @@
       window.addEventListener("resize", () => { if (!menu.classList.contains("hidden")) placeMenu(); });
     })();
 
+    /* ===== 🔐 Header Menu — PIN & Lock ek dropdown me ===== */
+    (function setupHeaderMoreMenu() {
+      const wrap = document.getElementById("headerMoreWrap");
+      const btn = document.getElementById("headerMoreBtn");
+      const menu = document.getElementById("headerMoreMenu");
+      if (!wrap || !btn || !menu) return;
+      const closeMenu = () => { menu.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
+      btn.addEventListener("click", ev => {
+        ev.stopPropagation();
+        if (menu.classList.contains("hidden")) { menu.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true"); }
+        else closeMenu();
+      });
+      document.addEventListener("click", ev => { if (!wrap.contains(ev.target)) closeMenu(); });
+      document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeMenu(); });
+      // PIN / Lock click karne par menu apne aap band ho jaye
+      for (const id of ["openChangePinModalBtn", "lockAppBtn"]) {
+        document.getElementById(id)?.addEventListener("click", () => setTimeout(closeMenu, 60));
+      }
+    })();
+
     /* ===== ☁️ Drive "GST Certificates" folder scan → preview → ek click me add ===== */
     function driveCertNormGstin(v) { return String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
 

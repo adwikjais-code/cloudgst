@@ -575,6 +575,10 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.match(winYml, /runs-on:\s*windows-latest/, "windows workflow must build on windows-latest");
   assert.match(winYml, /CloudGST-Setup\.exe/, "windows workflow must publish CloudGST-Setup.exe");
   assert.match(portalJsV63, /PC Native/, "portal-module must show PC Native badge when running on Windows Desktop App");
+  assert.doesNotMatch(portalJsV63, /PC Native \(/, "PC Native badge must be a single icon (no text / tab count)");
+  const hdrMoreHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  assert.match(hdrMoreHtml, /id="headerMoreMenu"[\s\S]{0,600}id="openChangePinModalBtn"/, "PIN button must live inside the header dropdown");
+  assert.match(hdrMoreHtml, /id="headerMoreMenu"[\s\S]{0,600}id="lockAppBtn"/, "Lock button must live inside the header dropdown");
   assert.match(portalJsV63, /CloudGSTNative\.phoneCancelSlot/, "Portal cancel buttons must cancel active native Phone slots");
   assert.match(portalJsV63, /CloudGSTNative\.clearPhonePayload\(String\(id\)\)/, "gpNativePoll must clear native payload after reading to avoid RAM leaks");
 
