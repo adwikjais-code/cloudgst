@@ -237,4 +237,16 @@ describe("Desktop OTP packaging & IPC wiring", () => {
     assert.ok(portal.includes("buildFillCredentialsJS"));
     assert.ok(settingsHtml.includes("window.CloudGSTOtp"));
   });
+
+  it("EXE portal toolbar exposes Stop (user placement) that halts bot runs", () => {
+    const portal = fs.readFileSync(path.join(ROOT, "desktop/portal-window.js"), "utf8");
+    const main = fs.readFileSync(path.join(ROOT, "desktop/main.js"), "utf8");
+    const preload = fs.readFileSync(path.join(ROOT, "desktop/preload.js"), "utf8");
+    assert.ok(portal.includes("__cgBtnStop"), "toolbar must show Stop where the user pointed (CloudGST label ke baad)");
+    assert.ok(portal.includes("STOP_BOT"), "Stop click must dispatch STOP_BOT command");
+    assert.ok(portal.includes("onStopBot"), "portal window must accept the stop callback");
+    assert.ok(main.includes("onStopBot"), "main must cancel busy DesktopFetches on STOP_BOT");
+    assert.ok(main.includes("cg:bot-stopped"), "main must notify the app renderer to abort JS polls");
+    assert.ok(preload.includes("onBotStopped"), "preload must expose onBotStopped to the renderer");
+  });
 });

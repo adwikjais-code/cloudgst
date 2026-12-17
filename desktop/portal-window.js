@@ -334,7 +334,7 @@ function otpButtonVisual(status) {
   return { label: "🔑 OTP", bg: "#334155" };
 }
 
-function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, iconPath, otpBridge, onFileDownloaded }) {
+function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, iconPath, otpBridge, onFileDownloaded, onStopBot }) {
   const period = resolveTargetPeriod(fp, periodLabel);
   const prevMonth = getPreviousCalendarMonth();
   const titleParts = [gstin, period.displayLabel].filter(Boolean);
@@ -504,6 +504,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
       bar.innerHTML='<button id="__cgNavBack" title="Back" style="${navBackStyle}">◀</button>'
         +'<button id="__cgNavFwd" title="Forward" style="${navFwdStyle}">▶</button>'
         +'<span style="opacity:.85;font-weight:600;margin-right:4px;">CloudGST • ${period.displayLabel.replace(/'/g, "")}</span>'
+        +'<button id="__cgBtnStop" title="Chal rahe bot ko turant rok dein — phir manually karke dobara try karein" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">⏹ Stop</button>'
         +'<button id="__cgBtnOtp" title="GST OTP Auto-Fetch Settings" style="background:${otpVis.bg};color:#fff;border:none;border-radius:6px;padding:5px 9px;font-weight:700;cursor:pointer;">${otpVis.label}</button>'
         +'<button id="__cgBtnG1" style="background:#16a34a;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-1 (${period.monTitle})</button>'
         +'<button id="__cgBtnG3" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-weight:700;cursor:pointer;">📄 GSTR-3B (${period.monTitle})</button>'
@@ -518,6 +519,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
         +'<span id="__cgPrepSt" style="color:#fde047;font-weight:600;margin-left:4px;"></span>';
       document.body.appendChild(bar);
       var menu=document.getElementById('__cgDlMenu');
+      document.getElementById('__cgBtnStop').onclick=function(){menu.style.display='none';window.__cgPortalCmd='STOP_BOT';};
       document.getElementById('__cgBtnOtp').onclick=function(){menu.style.display='none';window.__cgPortalCmd='OPEN_OTP';};
       document.getElementById('__cgBtnG1').onclick=function(){menu.style.display='none';window.__cgPortalCmd='GSTR-1';};
       document.getElementById('__cgBtnG3').onclick=function(){menu.style.display='none';window.__cgPortalCmd='GSTR-3B';};
@@ -673,6 +675,7 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
         const cmd = res.c;
         if (cmd === "NAV_BACK") { try { win.webContents.goBack(); } catch (_) {} refreshNavLight(); return; }
         if (cmd === "NAV_FORWARD") { try { win.webContents.goForward(); } catch (_) {} refreshNavLight(); return; }
+        if (cmd === "STOP_BOT") { stopPrepare(); if (typeof onStopBot === "function") onStopBot(); return; }
         if (cmd === "FILL_ID") { fillCredentialsNow({ manual: true }); return; }
         if (cmd === "OPEN_OTP") {
           if (otpBridge && typeof otpBridge.openSettings === "function") otpBridge.openSettings();

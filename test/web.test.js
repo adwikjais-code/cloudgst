@@ -366,10 +366,11 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   // iOS GSTR-2B: json wait me live "portal processing" step surface ho (stuck na lage)
   assert.match(portalJs, /json_wait/, "portal module must surface iOS json_wait progress step");
 
-  // EXE bot: header me global ⏹ Stop — new-client filing prompt par run rok kar manually retry
-  assert.match(webHtml, /id="gpStopAllBtn"/, "portal toolbar must expose a global Stop button for the bot");
-  assert.match(portalJs, /gpStopAllBtn/, "portal module must wire the global Stop button");
+  // EXE bot: Stop sirf portal-window toolbar par (user ki exact placement) — web portal page par nahi
+  assert.match(portalJs, /__cgStopAllBotRuns/, "portal module must expose stop-all for the EXE toolbar Stop");
+  assert.match(portalJs, /onBotStopped/, "portal module must listen for EXE portal-window Stop");
   assert.match(portalJs, /gpBotStopped/, "stop must also halt the auto-next queue");
+  assert.equal(webHtml.includes('id="gpStopAllBtn"'), false, "Stop must NOT live on the web portal page anymore");
 
   // v6.0.2/v6.0.3: External physical keyboard blocks soft IME natively & Spacebar triggers next Fetch/Re-Fetch on Portal
   const manifest = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
