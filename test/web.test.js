@@ -885,9 +885,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.6\.9"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"218"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.6\.9/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.6\.10"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"219"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.6\.10/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {
@@ -1407,4 +1407,33 @@ test("Client Directory table stays inside PC and iPad viewport without horizonta
   const widths = [...css.matchAll(/#clientDirectoryTable \.col-\w+\s*\{\s*width:\s*([\d.]+)%/g)].map(m => Number(m[1]));
   assert.equal(widths.length, 8);
   assert.equal(Math.round(widths.reduce((a, b) => a + b, 0) * 100) / 100, 100);
+});
+
+test("Search boxes across all pages are clearly highlighted in light & dark modes", () => {
+  const glassCss = fs.readFileSync(path.join(WEB_DIR, "css", "liquid-glass.css"), "utf8");
+  const indexHtml = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const builtGlass = fs.readFileSync(path.join(ASSETS_APP_DIR, "css", "liquid-glass.css"), "utf8");
+
+  assert.equal(glassCss, builtGlass, "liquid-glass.css must stay synced with android assets");
+  for (const id of [
+    "#searchInput",
+    "#feeSearchInput",
+    "#jsonClientSearchInput",
+    "#gpSearchInp",
+    "#gpB2bSearchInp",
+    "#shareInboxSearchInp",
+    "#masterClientSearchInput"
+  ]) {
+    assert.ok(glassCss.includes(id), `missing spotlight rule for ${id}`);
+  }
+  assert.match(glassCss, /\.cg-search-icon\s*\{/);
+  assert.match(glassCss, /\.cg-search-icon-amber\s*\{/);
+  // Balanced braces in liquid-glass.css
+  const opens = (glassCss.match(/\{/g) || []).length;
+  const closes = (glassCss.match(/\}/g) || []).length;
+  assert.equal(opens, closes, "liquid-glass.css braces must be balanced");
+  // No duplicate emoji inside search placeholders that already have inline SVG icons
+  assert.doesNotMatch(indexHtml, /id="jsonClientSearchInput"[^>]*placeholder="🔍/);
+  assert.doesNotMatch(indexHtml, /id="masterClientSearchInput"[^>]*placeholder="🔍/);
+  assert.equal((indexHtml.match(/class="cg-search-icon\b/g) || []).length, 6);
 });
