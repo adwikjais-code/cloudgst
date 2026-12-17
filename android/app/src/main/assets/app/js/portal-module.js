@@ -2876,7 +2876,7 @@
           const steps = {
             dashboard:"Dashboard", returns:"Returns Dashboard", period:"महीना चुन रहे हैं",
             search:"Search", card:"Download खोल रहे हैं", offline:"JSON पेज",
-            json:"JSON का इंतज़ार", retry_json:"JSON दोबारा माँग रहे हैं", file:"फ़ाइल खोल रहे हैं", download:"डाउनलोड जारी है",
+            json:"JSON का इंतज़ार", json_wait:"पोर्टल JSON बना रहा है — इंतज़ार…", retry_json:"JSON दोबारा माँग रहे हैं", file:"फ़ाइल खोल रहे हैं", download:"डाउनलोड जारी है",
             retry_returns:"दोबारा Returns Dashboard खोल रहे हैं"
           };
           // Use only this request's known stage labels, never page text, URLs or another slot's state.
@@ -2890,7 +2890,7 @@
               gpRenderSerialList();
             }
           };
-          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 330000, is2b ? progress : null, signal).then((r) => {
+          gpNativePoll(id, "Phone mode (Tab " + (s + 1) + ")", 660000, is2b ? progress : null, signal).then((r) => {
             const result = !is2b ? 'ok' : r.notGenerated2b ? '2B unavailable' : r.gstr2b?.zipBase64 ? '2B ZIP received' : r.gstr2b?.jsonBase64 ? '2B JSON received' : '2B no file';
             gpPhoneDbg("T" + (s + 1) + " " + result); resolve(r); },
             (e) => { gpPhoneDbg("T" + (s + 1) + " fail code=" + gpPhoneDebugErrorCode(e)); reject(e); });
