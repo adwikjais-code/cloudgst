@@ -1,7 +1,7 @@
 {
   "name": "cloudgst-desktop",
   "productName": "CloudGST",
-  "version": "6.6.10",
+  "version": "6.6.11",
   "description": "CloudGST Windows Desktop App — 5-Tab Parallel GST Portal Fetch, GSTR-1 Upload, Fee Tracker & Etsy Parser",
   "main": "main.js",
   "private": true,
@@ -31,6 +31,7 @@
       "otp-settings-window.js",
       "otp-settings.html",
       "preload-otp.js",
+      "whatsapp-link.js",
       "zip-extract.js",
       "app/**/*",
       "icon.ico",

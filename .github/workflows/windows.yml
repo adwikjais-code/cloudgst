@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.10
+  RELEASE_TAG: windows-v6.6.11
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,11 +105,12 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.10 — One-click `Fill ID` button in GST Portal)
+          ## CloudGST Windows PC App (v6.6.11 — Direct WhatsApp Desktop Share)
 
-          Adds the iPad-style one-click **`Fill ID`** button to the GST Portal top bar so after a wrong captcha or logout, one click immediately re-fills the saved Username & Password and focuses the Captcha box.
-
-          Also includes everything from v6.6.9 (built-in DPAPI-encrypted Gmail/IMAP GST OTP Auto-Fetch, Windows notifications, auto-copy, Portal auto-fill & Turbo Burst).
+          WhatsApp share buttons (`Client Directory`, `Fee Bill`, `Etsy`, `Portal Login`, etc.) now redirect directly to the installed **WhatsApp Desktop app** via `whatsapp://send` instead of opening the web browser:
+          - Converts `https://wa.me/...`, `https://api.whatsapp.com/send?...`, and `https://web.whatsapp.com/send?...` to `whatsapp://send?phone=...&text=...` (with `%20` space encoding for clean Hindi/multiline text).
+          - Automatic **web browser fallback** (`https://wa.me/...`) if WhatsApp Desktop is not installed.
+          - On PDF share (`cg:shareBase64`), saves the PDF to Downloads, opens the folder with the file selected, copies the message to clipboard, and opens WhatsApp Desktop ready for drag-drop.
           EOF
           {
             echo '```'
@@ -123,5 +124,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.10 (One-click Fill ID in GST Portal)" \
+            --title "CloudGST Windows PC v6.6.11 (Direct WhatsApp Desktop Share)" \
             --notes-file notes_win.md
