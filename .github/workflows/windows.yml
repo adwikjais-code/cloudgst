@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-      RELEASE_TAG: windows-v6.6.15
+  RELEASE_TAG: windows-v6.6.15
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
