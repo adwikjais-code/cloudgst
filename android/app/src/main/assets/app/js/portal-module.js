@@ -255,6 +255,7 @@
             rawPassword: String(c.password || "").trim(),
             mobile: String(c.mobile || "").trim(),
             category: c.category || "PAID CLINTS",
+            status: String(c.status || ""),
             portalData: c.portalData || null,
             portalHistory: (c.portalHistory && typeof c.portalHistory === "object") ? c.portalHistory : null,
             _ref: c
@@ -600,10 +601,16 @@
       }
       function gpAdhooraClients() { return gpGetAppClients().filter(gpIsAdhoora); }
 
+      // Clients page jaise: default sirf Active clients dikhte hain; 🚫 Inactive chip par sirf inactive.
+      function gpIsInactiveClient(c) {
+        return String(c.status || "").toLowerCase() === "inactive";
+      }
       function gpGetFilteredClients() {
         const all = gpGetAppClients();
         const q = (document.getElementById("gpSearchInp")?.value || "").trim().toLowerCase();
+        const inactiveView = gpCategoryFilter === "INACTIVE";
         return all.filter(c => {
+          if (inactiveView ? !gpIsInactiveClient(c) : gpIsInactiveClient(c)) return false;
           const pd = gpGetActivePortalData(c);
           const hasEcom = !!(pd && !(pd.missing && pd.missing.tcs) && (Number(pd.ecomGross || 0) > 0 || Number(pd.ecomTcs || 0) > 0));
           if (gpCategoryFilter === "PAID CLINTS" && c.category !== "PAID CLINTS") return false;
@@ -646,6 +653,8 @@
         if (jrEl) jrEl.textContent = `(${gpMatchedJsons.size})`;
         const adEl = document.getElementById("gpAdhooraCount");
         if (adEl) adEl.textContent = `(${gpAdhooraClients().length})`;
+        const inEl = document.getElementById("gpInactiveCount");
+        if (inEl) inEl.textContent = `(${all.filter(gpIsInactiveClient).length})`;
         if (ab) {
           ab.textContent = `⚡ ${gpActiveFetches} Active...`;
           ab.classList.toggle("hidden", gpActiveFetches <= 0);
@@ -935,6 +944,7 @@
                     <div class="flex items-center gap-1.5">
                       <span class="font-bold text-slate-900 text-xs sm:text-[13px]">${gpEsc(c.clientName)}</span>
                       <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${c.category === "Apne" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}">${c.category === "Apne" ? "Apne" : "PAID"}</span>
+                      ${gpIsInactiveClient(c) ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200 text-slate-600 border border-slate-300">🚫 Inactive</span>` : ""}
                     </div>
                     <div class="text-[11px] text-slate-500 mt-0.5">${c.firm ? gpEsc(c.firm) + " • " : ""}<span class="font-mono text-slate-400">${gpEsc(c.gstin || "No GSTIN")}</span></div>
                   </td>
@@ -1018,6 +1028,7 @@
                     <div class="flex items-center gap-1.5">
                       <span class="font-bold text-slate-900 text-xs sm:text-[13px]">${gpEsc(c.clientName)}</span>
                       <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${c.category === "Apne" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}">${c.category === "Apne" ? "Apne" : "PAID"}</span>
+                      ${gpIsInactiveClient(c) ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200 text-slate-600 border border-slate-300">🚫 Inactive</span>` : ""}
                     </div>
                     <div class="text-[11px] text-slate-500 mt-0.5">${c.firm ? gpEsc(c.firm) + " • " : ""}<span class="font-mono text-slate-400">${gpEsc(c.gstin || "No GSTIN")}</span></div>
                     ${mjBadge}

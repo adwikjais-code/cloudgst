@@ -345,6 +345,11 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   assert.doesNotMatch(portalJs, /nextChk\.checked\s*=\s*true/, "Auto-Next must not auto-check itself");
   assert.doesNotMatch(portalJs, /gpExpanded\.add\(c\.clientKey\)/, "Fetched client details must not auto-expand");
 
+  // GST Portal: default sirf Active clients; Inactive ke liye alag option (Clients page jaise)
+  assert.match(portalJs, /gpCategoryFilter === "INACTIVE"/, "portal must support an INACTIVE-only filter view");
+  assert.match(portalJs, /function gpIsInactiveClient/, "portal must detect inactive clients like the Clients page");
+  assert.match(webHtml, /data-gp-cat="INACTIVE"/, "portal must show a separate 🚫 Inactive option");
+
   // v6.0.2/v6.0.3: External physical keyboard blocks soft IME natively & Spacebar triggers next Fetch/Re-Fetch on Portal
   const manifest = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
   assert.match(manifest, /android:configChanges="[^"]*\bkeyboard\b[^"]*"/, "AndroidManifest must handle keyboard configChanges without recreating Activity");
