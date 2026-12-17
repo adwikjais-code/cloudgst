@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+<title>GST OTP Settings</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f4f6fb;color:#0f172a;font-size:13px}
+  .hdr{background:#12265C;color:#fff;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .hdr h1{margin:0;font-size:15px;font-weight:700;white-space:nowrap}
+  .pill{font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:#334155;color:#fff;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pill.live{background:#059669}
+  .pill.warn{background:#b45309}
+  .wrap{padding:14px 18px 20px;display:flex;flex-direction:column;gap:12px}
+  .card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:13px 14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  .row{display:flex;gap:10px}
+  .field{display:flex;flex-direction:column;gap:4px;flex:1;margin-bottom:9px}
+  .field label{font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:.03em}
+  input[type=text],input[type=password],input[type=email]{width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;outline:none}
+  input:focus{border-color:#4f46e5;box-shadow:0 0 0 3px rgba(79,70,229,.12)}
+  .pass-wrap{position:relative}
+  .pass-wrap input{padding-right:54px}
+  .pass-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:#eef2ff;color:#3730a3;font-size:11px;font-weight:700;border-radius:6px;padding:3px 7px;cursor:pointer}
+  .toggles{display:flex;gap:18px;flex-wrap:wrap;margin:2px 0 4px}
+  .toggles label{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:#1e293b;cursor:pointer}
+  .hint{font-size:11px;color:#64748b;line-height:1.4;margin-top:4px}
+  .btns{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+  button.act{border:0;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:700;cursor:pointer;color:#fff;background:#12265C}
+  button.act.primary{background:#059669}
+  button.act.stop{background:#dc2626}
+  button.act.sec{background:#4f46e5}
+  button.act.muted{background:#e2e8f0;color:#1e293b}
+  button.act:disabled{opacity:.5;cursor:not-allowed}
+  .msg{font-size:11.5px;font-weight:600;color:#1e3a8a;min-height:16px;margin-top:6px}
+  .hist-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+  .hist-hdr h2{margin:0;font-size:12.5px;font-weight:700;color:#1e293b}
+  .hist-list{display:flex;flex-direction:column;gap:6px;max-height:210px;overflow-y:auto}
+  .hist-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:9px;background:#f8fafc}
+  .otp-code{font-family:Consolas,monospace;font-size:15px;font-weight:800;color:#12265C;letter-spacing:.06em}
+  .otp-meta{font-size:11px;color:#475569;margin-top:2px}
+  .hist-btns{display:flex;gap:5px;flex-shrink:0}
+  .mini{border:0;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:700;cursor:pointer;background:#e2e8f0;color:#0f172a}
+  .mini.fill{background:#2563eb;color:#fff}
+  .empty{font-size:11.5px;color:#94a3b8;text-align:center;padding:12px 0}
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <h1>🔑 GST OTP Auto-Fetch</h1>
+    <span id="statusPill" class="pill">Stopped</span>
+  </div>
+  <div class="wrap">
+    <div class="card">
+      <div class="field">
+        <label>Gmail ID</label>
+        <input id="email" type="email" placeholder="example@gmail.com" autocomplete="off" />
+      </div>
+      <div class="row">
+        <div class="field" style="flex:1.4">
+          <label>Google App Password (16 chars)</label>
+          <div class="pass-wrap">
+            <input id="pass" type="password" placeholder="16-char Google App Password" autocomplete="off" />
+            <button id="togglePass" type="button" class="pass-toggle">Show</button>
+          </div>
+        </div>
+        <div class="field" style="flex:0.8">
+          <label>Mailbox / Label</label>
+          <input id="mailbox" type="text" placeholder="INBOX" />
+        </div>
+      </div>
+      <div class="toggles">
+        <label><input id="autoFill" type="checkbox" checked /> Auto-fill in GST Portal</label>
+        <label><input id="autoCopy" type="checkbox" checked /> Auto-copy to Clipboard</label>
+      </div>
+      <div class="hint" id="encHint">Password Windows DPAPI (safeStorage) se encrypted save hota hai. Gmail 2-Step Verification ON karke 16-character App Password banayein (myaccount.google.com/apppasswords).</div>
+      <div class="btns">
+        <button id="saveBtn" type="button" class="act primary">Save &amp; Start</button>
+        <button id="stopBtn" type="button" class="act stop">Stop</button>
+        <button id="checkBtn" type="button" class="act sec">Check Now</button>
+        <button id="testBtn" type="button" class="act muted">Test OTP</button>
+      </div>
+      <div id="msg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <div class="hist-hdr">
+        <h2>Recent GST OTPs</h2>
+        <button id="clearBtn" type="button" class="mini">Clear</button>
+      </div>
+      <div id="hist" class="hist-list"><div class="empty">Abhi koi OTP receive nahi hua hai.</div></div>
+    </div>
+  </div>
+<script>
+(function(){
+  const api = window.CloudGSTOtp;
+  const $ = (id) => document.getElementById(id);
+  let savedHasPass = false;
+
+  function setMsg(txt, err){
+    const el = $('msg');
+    el.textContent = txt || '';
+    el.style.color = err ? '#b91c1c' : '#065f46';
+  }
+
+  function esc(s){
+    return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function timeAgo(ts){
+    const sec = Math.max(0, Math.round((Date.now() - Number(ts||0)) / 1000));
+    if (sec < 60) return sec + 's ago';
+    if (sec < 3600) return Math.round(sec/60) + 'm ago';
+    return new Date(Number(ts)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function render(snap, fillInputs){
+    if (!snap) return;
+    savedHasPass = !!snap.hasSavedPassword;
+    const pill = $('statusPill');
+    const st = String(snap.status || 'Stopped');
+    pill.textContent = st;
+    pill.className = 'pill' + (st.startsWith('Listening') ? ' live' : (st.startsWith('Connecting') || st.startsWith('Reconnecting')) ? ' warn' : '');
+
+    if (fillInputs) {
+      $('email').value = snap.email || '';
+      $('mailbox').value = snap.mailbox || 'INBOX';
+      $('autoFill').checked = snap.autoFill !== false;
+      $('autoCopy').checked = snap.autoCopy !== false;
+      $('pass').placeholder = savedHasPass ? 'Saved (blank chhod dein agar badalna nahi)' : '16-char Google App Password';
+    }
+    if (!snap.encryptionAvailable) {
+      $('encHint').textContent = '⚠️ Windows DPAPI encryption unavailable — password sirf is session tak memory me rahega.';
+    }
+
+    const hist = Array.isArray(snap.history) ? snap.history : [];
+    const list = $('hist');
+    if (!hist.length) {
+      list.innerHTML = '<div class="empty">Abhi koi OTP receive nahi hua hai.</div>';
+      return;
+    }
+    list.innerHTML = '';
+    for (const item of hist) {
+      const row = document.createElement('div');
+      row.className = 'hist-item';
+      row.innerHTML = '<div><div class="otp-code">' + esc(item.otp) + '</div><div class="otp-meta">' +
+        esc(item.clientName) + ' · ' + esc(item.formRef) + ' · ' + esc(timeAgo(item.timestampMs)) + '</div></div>' +
+        '<div class="hist-btns"><button type="button" class="mini copy">Copy</button><button type="button" class="mini fill">Fill</button></div>';
+      row.querySelector('.copy').onclick = () => {
+        api.copyOtp(item.otp);
+        setMsg('📋 OTP ' + item.otp + ' copied!');
+      };
+      row.querySelector('.fill').onclick = async () => {
+        const res = await api.fillOtp(item);
+        setMsg(res && res.ok ? ('✅ OTP ' + item.otp + ' portal me fill ho gaya!') : '⚠️ Pehle GST Portal window me EVC OTP box kholein.', !(res && res.ok));
+      };
+      list.appendChild(row);
+    }
+  }
+
+  $('togglePass').onclick = () => {
+    const p = $('pass');
+    const show = p.type === 'password';
+    p.type = show ? 'text' : 'password';
+    $('togglePass').textContent = show ? 'Hide' : 'Show';
+  };
+
+  $('saveBtn').onclick = async () => {
+    const email = $('email').value.trim();
+    const pass = $('pass').value.replace(/\s+/g, '');
+    const mailbox = $('mailbox').value.trim() || 'INBOX';
+    if (!email) return setMsg('⚠️ Gmail ID daalein.', true);
+    if (!pass && !savedHasPass) return setMsg('⚠️ 16-character Google App Password daalein.', true);
+    if (pass && pass.length < 16) return setMsg('⚠️ App Password kam se kam 16 characters ka hota hai.', true);
+    const snap = await api.saveConfig({
+      email,
+      appPassword: pass,
+      mailbox,
+      autoFill: $('autoFill').checked,
+      autoCopy: $('autoCopy').checked,
+      start: true
+    });
+    $('pass').value = '';
+    render(snap, true);
+    setMsg('✅ Saved! Gmail IMAP Turbo listener shuru ho gaya.');
+  };
+
+  $('stopBtn').onclick = async () => {
+    render(await api.stop(), false);
+    setMsg('Stopped.');
+  };
+
+  $('checkBtn').onclick = async () => {
+    setMsg('Checking Gmail...');
+    const res = await api.checkNow();
+    render(res.state, false);
+    setMsg(res.hits > 0 ? ('✅ ' + res.hits + ' naya GST OTP mila!') : 'Koi naya GST OTP (pichhle 10 min) nahi mila.', false);
+  };
+
+  $('testBtn').onclick = async () => {
+    await api.testOtp();
+    setMsg('🔔 Test notification bheji gayi (clipboard/portal untouched).');
+  };
+
+  $('clearBtn').onclick = async () => {
+    render(await api.clearHistory(), false);
+    setMsg('History cleared.');
+  };
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') window.close();
+  });
+
+  api.onState((snap) => render(snap, false));
+  api.getState().then((snap) => render(snap, true));
+})();
+</script>
+</body>
+</html>

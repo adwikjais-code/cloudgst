@@ -3,10 +3,12 @@
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
-const { app, BrowserWindow, ipcMain, shell, clipboard, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, clipboard, dialog, Notification, safeStorage } = require("electron");
 const { DesktopLogin } = require("./phone-login");
 const { DesktopFetch } = require("./phone-fetch");
 const { openPortalWindow } = require("./portal-window");
+const { GstOtpStore, GstOtpImapMonitor } = require("./otp-engine");
+const { openOtpSettingsWindow } = require("./otp-settings-window");
 
 const APP_VERSION = "win-" + (require("./package.json").version || "6.3.4");
 const MAX_SLOTS = 5;
@@ -17,6 +19,11 @@ let mainWin = null;
 let mainWinCreation = null;
 let appIsQuitting = false;
 let regWinRef = null;
+let otpWinRef = null;
+let otpStore = null;
+let otpMonitor = null;
+let lastFocusedPortalWin = null;
+const openPortalWindows = new Set();
 let assetServer = null;
 let serverPort = PREFERRED_PORT;
 
@@ -175,6 +182,90 @@ function notifyUiToast(msg) {
   }
 }
 
+function broadcastOtpState() {
+  if (!otpStore) return;
+  const snap = otpStore.snapshot();
+  if (otpWinRef && !otpWinRef.isDestroyed()) {
+    try { otpWinRef.webContents.send("cg:otp-state-push", snap); } catch (_) {}
+  }
+  if (mainWin && !mainWin.isDestroyed()) {
+    try { mainWin.webContents.send("cg:otp-status-ui", snap); } catch (_) {}
+  }
+  for (const pw of openPortalWindows) {
+    if (pw && !pw.isDestroyed() && typeof pw.__cgUpdateOtpStatus === "function") {
+      try { pw.__cgUpdateOtpStatus(snap.status); } catch (_) {}
+    }
+  }
+}
+
+function dispatchOtpArrival(entry, { autoActions = true } = {}) {
+  if (!entry || !entry.otp) return;
+  const otp = String(entry.otp);
+  const clientName = String(entry.clientName || "GST Taxpayer");
+  const formRef = String(entry.formRef || "GST EVC OTP");
+  const copied = Boolean(autoActions && otpStore && otpStore.isAutoCopyEnabled);
+  if (copied) {
+    try { clipboard.writeText(otp); } catch (_) {}
+  }
+  try {
+    if (Notification && typeof Notification.isSupported === "function" && Notification.isSupported()) {
+      const notif = new Notification({
+        title: `🔑 GST OTP: ${otp}`,
+        body: `${clientName} · ${formRef}${copied ? " (Copied)" : ""}`,
+        icon: resolveIconPath(),
+        silent: false
+      });
+      notif.on("click", () => {
+        try { if (autoActions) clipboard.writeText(otp); } catch (_) {}
+        const target = (lastFocusedPortalWin && !lastFocusedPortalWin.isDestroyed())
+          ? lastFocusedPortalWin
+          : (mainWin && !mainWin.isDestroyed() ? mainWin : null);
+        if (target) {
+          if (target.isMinimized()) target.restore();
+          target.show();
+          target.focus();
+        }
+      });
+      notif.show();
+    }
+  } catch (_) {}
+
+  if (autoActions) {
+    for (const pw of openPortalWindows) {
+      if (pw && !pw.isDestroyed() && typeof pw.__cgHandleIncomingOtp === "function") {
+        try { pw.__cgHandleIncomingOtp(entry); } catch (_) {}
+      }
+    }
+  }
+  notifyUiToast(`🔑 OTP: ${otp} · ${clientName}${copied ? " (Copied)" : ""}`);
+}
+
+function openOtpSettings(parentWin) {
+  if (!otpStore || !otpMonitor) return;
+  const targetParent = (parentWin && !parentWin.isDestroyed())
+    ? parentWin
+    : ((lastFocusedPortalWin && !lastFocusedPortalWin.isDestroyed()) ? lastFocusedPortalWin : mainWin);
+  otpWinRef = openOtpSettingsWindow({
+    parent: targetParent,
+    iconPath: resolveIconPath()
+  });
+  if (otpWinRef) {
+    otpWinRef.once("closed", () => { otpWinRef = null; });
+  }
+}
+
+function initOtpSystem() {
+  if (registrationApp || otpStore) return;
+  otpStore = new GstOtpStore({
+    userDataDir: app.getPath("userData"),
+    safeStorage
+  });
+  otpMonitor = new GstOtpImapMonitor(otpStore);
+  otpStore.on("change", () => broadcastOtpState());
+  otpMonitor.on("otp", (entry) => dispatchOtpArrival(entry, { autoActions: true }));
+  otpMonitor.startIfEnabled();
+}
+
 function registerIpc() {
   ipcMain.on("cg:appVersion", (ev) => {
     ev.returnValue = APP_VERSION;
@@ -280,15 +371,115 @@ function registerIpc() {
   });
 
   ipcMain.on("cg:openPortal", (_ev, arg) => {
-    openPortalWindow({
+    let pw = null;
+    pw = openPortalWindow({
       username: (arg && arg.u) || "",
       password: (arg && arg.p) || "",
       gstin: (arg && arg.g) || "",
       fp: (arg && arg.fp) || "",
       periodLabel: (arg && arg.per) || "",
       parent: mainWin,
-      iconPath: resolveIconPath()
+      iconPath: resolveIconPath(),
+      otpBridge: otpStore && otpMonitor ? {
+        getState: () => otpStore.snapshot(),
+        openSettings: () => openOtpSettings(pw),
+        triggerTurboBurst: () => otpMonitor.triggerTurboBurst(25),
+        copyOtp: (code) => {
+          try { clipboard.writeText(String(code || "")); } catch (_) {}
+          notifyUiToast(`📋 OTP ${String(code || "")} copied!`);
+        }
+      } : null
     });
+    if (pw) {
+      openPortalWindows.add(pw);
+      lastFocusedPortalWin = pw;
+      pw.on("focus", () => { lastFocusedPortalWin = pw; });
+      pw.once("closed", () => {
+        openPortalWindows.delete(pw);
+        if (lastFocusedPortalWin === pw) {
+          lastFocusedPortalWin = openPortalWindows.values().next().value || null;
+        }
+      });
+    }
+  });
+
+  ipcMain.on("cg:openOtpSettings", () => openOtpSettings(mainWin));
+
+  ipcMain.handle("cg:otpState", () => (otpStore ? otpStore.snapshot() : {
+    status: "Unavailable",
+    email: "",
+    hasSavedPassword: false,
+    encryptionAvailable: false,
+    enabled: false,
+    autoFill: true,
+    autoCopy: true,
+    mailbox: "INBOX",
+    history: [],
+    latestFreshOtp: null
+  }));
+
+  ipcMain.handle("cg:otpSave", (_ev, cfg) => {
+    if (!otpStore || !otpMonitor) return null;
+    const c = cfg || {};
+    otpStore.saveCredentials({ email: c.email, appPassword: c.appPassword });
+    if (typeof c.mailbox === "string") otpStore.setMailbox(c.mailbox);
+    if (typeof c.autoFill === "boolean") otpStore.setAutoFillEnabled(c.autoFill);
+    if (typeof c.autoCopy === "boolean") otpStore.setAutoCopyEnabled(c.autoCopy);
+    if (c.start) otpMonitor.start();
+    return otpStore.snapshot();
+  });
+
+  ipcMain.handle("cg:otpStart", () => {
+    if (!otpStore || !otpMonitor) return null;
+    otpMonitor.start();
+    return otpStore.snapshot();
+  });
+
+  ipcMain.handle("cg:otpStop", () => {
+    if (!otpStore || !otpMonitor) return null;
+    otpMonitor.stop(true);
+    return otpStore.snapshot();
+  });
+
+  ipcMain.handle("cg:otpCheckNow", async () => {
+    if (!otpStore || !otpMonitor) return { hits: 0, state: null };
+    const hits = await otpMonitor.checkNow();
+    return { hits, state: otpStore.snapshot() };
+  });
+
+  ipcMain.handle("cg:otpClearHistory", () => {
+    if (!otpStore) return null;
+    otpStore.clearHistory();
+    return otpStore.snapshot();
+  });
+
+  ipcMain.handle("cg:otpTest", () => {
+    dispatchOtpArrival({
+      otp: "847291",
+      clientName: "TEST CLIENT",
+      formRef: "Test Notification",
+      timestampMs: Date.now(),
+      emailUid: 0
+    }, { autoActions: false });
+    return { ok: true };
+  });
+
+  ipcMain.handle("cg:otpFill", async (_ev, entry) => {
+    const target = (lastFocusedPortalWin && !lastFocusedPortalWin.isDestroyed())
+      ? lastFocusedPortalWin
+      : Array.from(openPortalWindows).find((w) => w && !w.isDestroyed());
+    if (!target || typeof target.__cgFillOtp !== "function") {
+      return { ok: false, reason: "no_portal" };
+    }
+    const status = await target.__cgFillOtp(entry);
+    target.show();
+    target.focus();
+    return { ok: status === "filled" || status === "filled_split", status };
+  });
+
+  ipcMain.on("cg:otpCopy", (_ev, code) => {
+    try { clipboard.writeText(String(code || "")); } catch (_) {}
+    if (code) notifyUiToast(`📋 OTP ${String(code)} copied!`);
   });
 
   // 🆕 New GST Registration — in-app browser window, koi login nahi.
@@ -742,25 +933,47 @@ async function createMainWindowInstance() {
   });
 
   win.webContents.on("did-finish-load", () => {
+    const initOtpStatus = otpStore ? String(otpStore.status || "Stopped") : "";
     win.webContents
       .executeJavaScript(
         `(function(){
           document.documentElement.classList.add('native-app');
-          if(window.__cgWinDlShim)return;window.__cgWinDlShim=1;
-          function bridgeA(a){try{
-            var h=(a&&a.getAttribute&&a.getAttribute('href'))||(a&&a.href)||'';
-            if(h.indexOf('blob:')!==0&&h.indexOf('data:')!==0)return false;
-            var nm=(a.getAttribute&&a.getAttribute('download'))||('CloudGST_'+Date.now());
-            fetch(h).then(function(r){return r.blob();}).then(function(b){
-              var fr=new FileReader();fr.onload=function(){
-                var b64=String(fr.result||'').split(',')[1]||'';
-                if(b64&&window.CloudGSTNative&&CloudGSTNative.saveBase64)CloudGSTNative.saveBase64(nm,b64);
-              };fr.readAsDataURL(b);
-            }).catch(function(){});
-            return true;
-          }catch(e){return false;}}
-          var oc=HTMLAnchorElement.prototype.click;
-          HTMLAnchorElement.prototype.click=function(){if(bridgeA(this))return;return oc.apply(this,arguments);};
+          if(!window.__cgWinDlShim){
+            window.__cgWinDlShim=1;
+            function bridgeA(a){try{
+              var h=(a&&a.getAttribute&&a.getAttribute('href'))||(a&&a.href)||'';
+              if(h.indexOf('blob:')!==0&&h.indexOf('data:')!==0)return false;
+              var nm=(a.getAttribute&&a.getAttribute('download'))||('CloudGST_'+Date.now());
+              fetch(h).then(function(r){return r.blob();}).then(function(b){
+                var fr=new FileReader();fr.onload=function(){
+                  var b64=String(fr.result||'').split(',')[1]||'';
+                  if(b64&&window.CloudGSTNative&&CloudGSTNative.saveBase64)CloudGSTNative.saveBase64(nm,b64);
+                };fr.readAsDataURL(b);
+              }).catch(function(){});
+              return true;
+            }catch(e){return false;}}
+            var oc=HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click=function(){if(bridgeA(this))return;return oc.apply(this,arguments);};
+          }
+          if(!${registrationApp ? "true" : "false"} && window.CloudGSTNative && CloudGSTNative.openOtpSettings && !document.getElementById('__cgMainOtpPill')){
+            var pill=document.createElement('button');
+            pill.id='__cgMainOtpPill';
+            pill.type='button';
+            pill.style.cssText='position:fixed;right:16px;bottom:16px;z-index:9990;display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:#12265C;color:#fff;font-family:system-ui,sans-serif;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(18,38,92,.32);opacity:.94;transition:opacity .15s,transform .15s;';
+            pill.innerHTML='<span id="__cgMainOtpDot" style="width:8px;height:8px;border-radius:50%;background:#94a3b8;display:inline-block;"></span><span>🔑 OTP</span>';
+            pill.onmouseenter=function(){pill.style.opacity='1';pill.style.transform='translateY(-1px)';};
+            pill.onmouseleave=function(){pill.style.opacity='.94';pill.style.transform='none';};
+            pill.onclick=function(){CloudGSTNative.openOtpSettings();};
+            document.body.appendChild(pill);
+            var applySt=function(st){
+              var s=String(st||'Stopped');
+              var dot=document.getElementById('__cgMainOtpDot');
+              if(dot)dot.style.background=s.indexOf('Listening')===0?'#22c55e':((s.indexOf('Connecting')===0||s.indexOf('Reconnecting')===0)?'#f59e0b':'#94a3b8');
+              pill.title='GST OTP Auto-Fetch: '+s+' (Click to configure)';
+            };
+            applySt(${JSON.stringify(initOtpStatus)});
+            if(CloudGSTNative.onOtpStatus)CloudGSTNative.onOtpStatus(function(snap){applySt(snap&&snap.status);});
+          }
         })();`,
         true
       )
@@ -823,12 +1036,19 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    if (process.platform === "win32" && !registrationApp && typeof app.setAppUserModelId === "function") {
+      app.setAppUserModelId("com.cloudgst.desktop");
+    }
+    initOtpSystem();
     registerIpc();
     return createMainWindow();
   }).catch(err => console.error("CloudGST startup failed:", err));
 
   app.on("before-quit", () => {
     appIsQuitting = true;
+    try {
+      if (otpMonitor) otpMonitor.stop(false);
+    } catch (_) {}
     for (let i = 0; i < MAX_SLOTS; i++) {
       try {
         if (phoneLogins[i]) phoneLogins[i].destroy();
