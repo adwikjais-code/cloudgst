@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+<title>CloudGST File Preview</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0f172a;color:#f8fafc}
+  .bar{height:52px;background:#12265C;border-bottom:1px solid rgba(255,255,255,.12);padding:0 12px;display:flex;align-items:center;gap:8px}
+  .meta{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+  .fname{font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .badge{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.14);color:#e2e8f0;white-space:nowrap;flex-shrink:0}
+  .status{font-size:11.5px;font-weight:700;color:#fde047;white-space:nowrap;max-width:290px;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
+  .actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+  button{border:0;border-radius:7px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:opacity .12s,transform .12s}
+  button:hover{opacity:.92}
+  button:active{transform:translateY(1px)}
+  .wa{background:#16a34a;color:#fff}
+  .folder{background:#334155;color:#fff}
+  .open{background:#0284c7;color:#fff}
+  .print{background:#4f46e5;color:#fff}
+  .close{background:rgba(255,255,255,.14);color:#fff;padding:6px 9px}
+  .body{height:calc(100vh - 52px);width:100%;overflow:auto;position:relative}
+  .img-wrap{height:100%;width:100%;display:flex;align-items:center;justify-content:center;padding:18px}
+  .img-wrap img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;box-shadow:0 10px 32px rgba(0,0,0,.45);background:#fff}
+  .txt-wrap{padding:16px 18px}
+  .trunc{background:#78350f;color:#fef3c7;padding:7px 12px;border-radius:8px;font-size:12px;font-weight:600;margin-bottom:10px}
+  pre{margin:0;padding:14px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:10px;font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+  .card-wrap{height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+  .card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:30px 36px;max-width:520px;width:100%;text-align:center;box-shadow:0 12px 36px rgba(0,0,0,.35)}
+  .icon{font-size:52px;margin-bottom:12px}
+  .card h2{margin:0 0 6px;font-size:17px;word-break:break-word}
+  .card p{margin:4px 0;font-size:12.5px;color:#94a3b8;word-break:break-all}
+  .card-btns{margin-top:20px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+  .hidden{display:none!important}
+  @media print {
+    .bar{display:none!important}
+    .body{height:auto!important;overflow:visible!important}
+    body{background:#fff!important;color:#000!important}
+    pre{background:#fff!important;color:#000!important;border:0!important}
+  }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="meta">
+      <span id="fname" class="fname">Loading…</span>
+      <span id="fsize" class="badge hidden"></span>
+    </div>
+    <span id="status" class="status"></span>
+    <div class="actions">
+      <button id="waBtn" type="button" class="wa" title="Copy file &amp; open WhatsApp Desktop (Ctrl+V to send)">📲 Share on WhatsApp</button>
+      <button id="folderBtn" type="button" class="folder" title="Show in Downloads folder">📂 Folder</button>
+      <button id="openBtn" type="button" class="open" title="Open in default Windows app">↗ Open</button>
+      <button id="printBtn" type="button" class="print hidden" title="Print">🖨 Print</button>
+      <button id="closeBtn" type="button" class="close" title="Close (Esc)">✕</button>
+    </div>
+  </div>
+  <div id="body" class="body"></div>
+<script>
+(function(){
+  const api = window.CloudGSTPreview;
+  const $ = (id) => document.getElementById(id);
+  let statusTimer = null;
+
+  function setStatus(txt, ok){
+    const el = $('status');
+    el.textContent = txt || '';
+    el.style.color = ok === false ? '#fca5a5' : '#fde047';
+    if (statusTimer) clearTimeout(statusTimer);
+    if (txt) {
+      statusTimer = setTimeout(() => { el.textContent = ''; }, 6000);
+    }
+  }
+
+  function render(info){
+    if (!info) return;
+    document.title = (info.fileName || 'File') + ' — CloudGST Preview';
+    $('fname').textContent = info.fileName || 'File';
+    $('fname').title = info.filePath || '';
+    if (info.sizeLabel) {
+      $('fsize').textContent = info.sizeLabel;
+      $('fsize').classList.remove('hidden');
+    }
+    const body = $('body');
+    if (info.type === 'pdf') {
+      $('printBtn').classList.remove('hidden');
+      body.innerHTML = '';
+      return;
+    }
+    if (info.type === 'image') {
+      const wrap = document.createElement('div');
+      wrap.className = 'img-wrap';
+      const img = document.createElement('img');
+      img.src = info.fileUrl;
+      img.alt = info.fileName || 'Preview';
+      wrap.appendChild(img);
+      body.innerHTML = '';
+      body.appendChild(wrap);
+      return;
+    }
+    if (info.type === 'text') {
+      $('printBtn').classList.remove('hidden');
+      const wrap = document.createElement('div');
+      wrap.className = 'txt-wrap';
+      if (info.truncated) {
+        const note = document.createElement('div');
+        note.className = 'trunc';
+        note.textContent = 'File badi hai — pehle 512 KB preview dikhaya ja raha hai. Poori file dekhne ke liye "↗ Open" dabayein.';
+        wrap.appendChild(note);
+      }
+      const pre = document.createElement('pre');
+      pre.textContent = info.text || '(Empty file)';
+      wrap.appendChild(pre);
+      body.innerHTML = '';
+      body.appendChild(wrap);
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'card-wrap';
+    const card = document.createElement('div');
+    card.className = 'card';
+    const icon = document.createElement('div');
+    icon.className = 'icon';
+    icon.textContent = info.ext === '.zip' ? '🗜️' : (info.ext === '.xlsx' || info.ext === '.xls' ? '📊' : '📄');
+    const h2 = document.createElement('h2');
+    h2.textContent = info.fileName || 'File';
+    const p1 = document.createElement('p');
+    p1.textContent = [info.ext ? info.ext.replace('.','').toUpperCase() : 'FILE', info.sizeLabel].filter(Boolean).join(' · ');
+    const p2 = document.createElement('p');
+    p2.textContent = info.filePath || '';
+    const btns = document.createElement('div');
+    btns.className = 'card-btns';
+    const bWa = document.createElement('button');
+    bWa.className = 'wa'; bWa.textContent = '📲 Share on WhatsApp';
+    bWa.onclick = () => $('waBtn').click();
+    const bOpen = document.createElement('button');
+    bOpen.className = 'open'; bOpen.textContent = '↗ Open Default App';
+    bOpen.onclick = () => $('openBtn').click();
+    btns.appendChild(bWa);
+    btns.appendChild(bOpen);
+    card.appendChild(icon); card.appendChild(h2); card.appendChild(p1); card.appendChild(p2); card.appendChild(btns);
+    wrap.appendChild(card);
+    body.innerHTML = '';
+    body.appendChild(wrap);
+  }
+
+  $('waBtn').onclick = async () => {
+    setStatus('⏳ Copying file…', true);
+    const res = await api.shareWhatsApp();
+    if (res && res.copied) {
+      setStatus(res.openedApp ? '✅ File copied! WhatsApp me Ctrl+V dabayein' : '✅ File copied! Ctrl+V se share karein', true);
+    } else {
+      setStatus('📂 Folder khol diya — drag-drop se share karein', true);
+    }
+  };
+  $('folderBtn').onclick = () => api.showInFolder();
+  $('openBtn').onclick = async () => {
+    const res = await api.openExternal();
+    if (res && res.error) setStatus('⚠️ ' + res.error, false);
+  };
+  $('printBtn').onclick = async () => {
+    const res = await api.print();
+    if (res && res.mode === 'dom') window.print();
+  };
+  $('closeBtn').onclick = () => api.close();
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') api.close();
+  });
+
+  api.getInfo().then(render);
+})();
+</script>
+</body>
+</html>

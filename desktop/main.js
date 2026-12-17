@@ -9,7 +9,8 @@ const { DesktopFetch } = require("./phone-fetch");
 const { openPortalWindow } = require("./portal-window");
 const { GstOtpStore, GstOtpImapMonitor } = require("./otp-engine");
 const { openOtpSettingsWindow } = require("./otp-settings-window");
-const { toWhatsAppDesktopUrl, buildWhatsAppProtocolUrl } = require("./whatsapp-link");
+const { toWhatsAppDesktopUrl } = require("./whatsapp-link");
+const { openPreviewWindow } = require("./preview-window");
 
 const APP_VERSION = "win-" + (require("./package.json").version || "6.3.4");
 const MAX_SLOTS = 5;
@@ -403,6 +404,13 @@ function registerIpc() {
       periodLabel: (arg && arg.per) || "",
       parent: mainWin,
       iconPath: resolveIconPath(),
+      onFileDownloaded: (savedPath, portalWin) => {
+        openPreviewWindow({
+          filePath: savedPath,
+          parent: portalWin || mainWin,
+          iconPath: resolveIconPath()
+        });
+      },
       otpBridge: otpStore && otpMonitor ? {
         getState: () => otpStore.snapshot(),
         openSettings: () => openOtpSettings(pw),
@@ -889,6 +897,7 @@ function registerIpc() {
     try {
       const saved = saveToDownloads(arg && arg.name, arg && arg.b64);
       notifyUiToast(`✅ Downloads me save ho gaya: ${path.basename(saved)}`);
+      openPreviewWindow({ filePath: saved, parent: mainWin, iconPath: resolveIconPath() });
     } catch (e) {
       notifyUiToast(`❌ File save nahi hui: ${e && e.message ? e.message : e}`);
     }
@@ -903,10 +912,13 @@ function registerIpc() {
           clipboard.writeText(msgText);
         } catch (_) {}
       }
-      shell.showItemInFolder(saved);
-      const waUrl = buildWhatsAppProtocolUrl("", msgText);
-      shell.openExternal(waUrl).catch(() => {});
-      notifyUiToast(`✅ PDF Downloads me save hua aur WhatsApp Desktop khol diya — bas file drag-drop karke bhej dein: ${path.basename(saved)}`);
+      openPreviewWindow({
+        filePath: saved,
+        shareText: msgText,
+        parent: mainWin,
+        iconPath: resolveIconPath()
+      });
+      notifyUiToast(`✅ Preview khula — upar "Share on WhatsApp" dabayein: ${path.basename(saved)}`);
     } catch (e) {
       notifyUiToast(`❌ Share/Save fail: ${e && e.message ? e.message : e}`);
     }
@@ -1024,9 +1036,14 @@ async function createMainWindowInstance() {
     try {
       const dlDir = app.getPath("downloads");
       const clean = safeFileName(item.getFilename());
-      item.setSavePath(path.join(dlDir, clean));
+      const savePath = path.join(dlDir, clean);
+      item.setSavePath(savePath);
       item.once("done", (_e, state) => {
-        if (state === "completed") notifyUiToast(`✅ Downloads me save ho gaya: ${clean}`);
+        if (state === "completed") {
+          const finalPath = item.getSavePath() || savePath;
+          notifyUiToast(`✅ Downloads me save ho gaya: ${path.basename(finalPath)}`);
+          openPreviewWindow({ filePath: finalPath, parent: mainWin, iconPath: resolveIconPath() });
+        }
       });
     } catch (_) {}
   });

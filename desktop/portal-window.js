@@ -334,7 +334,7 @@ function otpButtonVisual(status) {
   return { label: "🔑 OTP", bg: "#334155" };
 }
 
-function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, iconPath, otpBridge }) {
+function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, iconPath, otpBridge, onFileDownloaded }) {
   const period = resolveTargetPeriod(fp, periodLabel);
   const prevMonth = getPreviousCalendarMonth();
   const titleParts = [gstin, period.displayLabel].filter(Boolean);
@@ -785,8 +785,18 @@ function openPortalWindow({ username, password, gstin, fp, periodLabel, parent, 
       } else if (mime.includes("json") && !low.endsWith(".json")) {
         clean = clean.replace(/\.(txt|bin)$/i, "") + ".json";
       }
-      item.setSavePath(path.join(dlDir, clean));
-      setBarStatus(`⬇️ Saved: ${clean}`);
+      const savePath = path.join(dlDir, clean);
+      item.setSavePath(savePath);
+      setBarStatus(`⬇️ Downloading: ${clean}`);
+      item.once("done", (_e, state) => {
+        if (state === "completed") {
+          const finalPath = item.getSavePath() || savePath;
+          setBarStatus(`✅ Saved: ${path.basename(finalPath)}`);
+          if (typeof onFileDownloaded === "function") {
+            try { onFileDownloaded(finalPath, win); } catch (_) {}
+          }
+        }
+      });
       // Auto-close blank popup window created purely for a download
       if (webContents && webContents.id !== win.webContents.id) {
         const popWin = BrowserWindow.fromWebContents(webContents);
