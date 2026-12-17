@@ -52,3 +52,18 @@ test('iOS phone fetch returns a stage-specific failure before the JS bridge poll
   // JS poll backstop native ke600s cap se PEECHE (660s) — native hi pehle stage-specific error de.
   assert.match(portal, /660000, is2b \? progress : null/);
 });
+
+test('iOS GSTR-2B v2: honest json_wait label, Android-parity file matcher, one-shot refresh', () => {
+  const driver = phoneFetch.slice(
+    phoneFetch.indexOf('private func buildTickScript() -> String {'),
+    phoneFetch.indexOf('    // MARK: - Helpers'),
+  );
+  // Portal ki asli waiting text par json_wait flip ho (labels parity contract ke saath intact).
+  assert.match(driver, /W\.__cgJsonWait=\(W\.__cG&&proc\)\?1:0/, 'json_wait must flip on while portal reports processing');
+  // Portal ki asli request-received messages proc me honi chahiye (retry gate ke liye).
+  assert.match(driver, /has been received/, 'proc must recognize portal request-received messages');
+  // Device-proven simple file matcher pehle, complex heuristic fallback me.
+  assert.match(driver, /CLICK HERE TO DOWNLOAD/, 'Android-proven simple file matcher must be tried first');
+  // Stuck json wait par ~180s ke baad ek baar page refresh (state fresh, file link mil sake).
+  assert.match(phoneFetch, /reloaded2bWait/, 'one-shot page refresh during stuck json wait');
+});
