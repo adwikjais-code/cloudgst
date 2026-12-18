@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -43,6 +44,7 @@ import android.widget.Toast;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.webkit.Profile;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewCompat;
@@ -99,6 +101,7 @@ public class PortalLoginActivity extends Activity {
     private static final int FILE_CHOOSER_REQ = 4109;
     private String prepTarget = "";
     private int prepRunSeq = 0;
+    private boolean prepRunning = false;
     private int prepTries = 0;
     private int prepNoneTicks = 0;
     private boolean dlOpenedView = false;
@@ -211,6 +214,15 @@ public class PortalLoginActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
         lpo.rightMargin = dp(4);
         bar.addView(otpBarBtn, lpo);
+
+        Button stopBot = makeBarBtn("⏹", "#ffffff", "#dc2626");
+        stopBot.setTextSize(12f);
+        stopBot.setContentDescription("Stop the running GST portal automation");
+        stopBot.setOnClickListener(v -> stopPortalAutomation());
+        LinearLayout.LayoutParams lps = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        lps.rightMargin = dp(4);
+        bar.addView(stopBot, lps);
 
         Button close = makeBarBtn("✕", "#ffffff", "#334155");
         close.setTextSize(13f);
@@ -649,8 +661,41 @@ public class PortalLoginActivity extends Activity {
                 fos.flush();
             }
         }
+        final String shareMime = safeMime;
+        shareDownloadedFile(data, savedName, shareMime);
         runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
                 "✅ Downloads/CloudGST me save hua: " + savedName, Toast.LENGTH_LONG).show());
+    }
+
+    private void shareDownloadedFile(byte[] data, String fileName, String mime) {
+        try {
+            File shareDir = new File(getCacheDir(), "share");
+            if (!shareDir.exists() && !shareDir.mkdirs()) throw new Exception("Share cache folder nahi bana");
+            File shareFile = new File(shareDir, sanitizeDlName(fileName));
+            try (FileOutputStream out = new FileOutputStream(shareFile)) {
+                out.write(data);
+                out.flush();
+            }
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", shareFile);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType((mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime);
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newUri(getContentResolver(), shareFile.getName(), uri));
+            Intent chooser = Intent.createChooser(send, "Downloaded file share karein");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            runOnUiThread(() -> {
+                try {
+                    startActivity(chooser);
+                } catch (Throwable t) {
+                    Toast.makeText(PortalLoginActivity.this,
+                            "File save ho gayi, share menu nahi khul paya", Toast.LENGTH_LONG).show();
+                }
+            });
+        } catch (Throwable t) {
+            runOnUiThread(() -> Toast.makeText(PortalLoginActivity.this,
+                    "File save ho gayi, share menu nahi khul paya", Toast.LENGTH_LONG).show());
+        }
     }
 
     private String portalErrorJsonMessage(byte[] data) {
@@ -839,6 +884,7 @@ public class PortalLoginActivity extends Activity {
         }
         prepRunSeq++;
         final int seq = prepRunSeq;
+        prepRunning = true;
         prepTarget = (type == null || type.isEmpty()) ? "GSTR-1" : type;
         prepTries = 0;
         prepNoneTicks = 0;
@@ -857,6 +903,21 @@ public class PortalLoginActivity extends Activity {
         }
         Toast.makeText(this, startMsg, Toast.LENGTH_SHORT).show();
         handler.postDelayed(() -> stepPrepare(seq), 350);
+    }
+
+    private void stopPortalAutomation() {
+        if (!prepRunning) {
+            Toast.makeText(this, "⚠️ Abhi koi bot run nahi chal raha", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        prepRunning = false;
+        prepRunSeq++;
+        if (web != null && pageLoading) {
+            try { web.stopLoading(); } catch (Throwable ignored) { }
+        }
+        Toast.makeText(this,
+                "⏹ Portal bot rok diya — agar download shuru ho chuka hai to woh complete ho sakta hai",
+                Toast.LENGTH_LONG).show();
     }
 
     private void stepPrepare(final int seq) {
@@ -882,12 +943,14 @@ public class PortalLoginActivity extends Activity {
             String tok = value == null ? "NONE" : value.replace("\"", "").trim();
 
             if ("LOGIN".equals(tok)) {
+                prepRunning = false;
                 prepRunSeq++;
                 Toast.makeText(PortalLoginActivity.this,
                         "Pehle captcha dalein aur Login dabayein", Toast.LENGTH_SHORT).show();
                 return;
             }
             if ("DONE".equals(tok) || "CLICKED_PREPARE".equals(tok)) {
+                prepRunning = false;
                 prepRunSeq++;
                 Toast.makeText(PortalLoginActivity.this,
                         "✅ " + type + " Prepare Online khul raha hai (" + periodLabel + ")",
@@ -895,6 +958,7 @@ public class PortalLoginActivity extends Activity {
                 return;
             }
             if ("ALREADY_FILED".equals(tok)) {
+                prepRunning = false;
                 prepRunSeq++;
                 Toast.makeText(PortalLoginActivity.this,
                         "ℹ️ " + periodLabel + " ka " + type + " pehle se Filed hai",
@@ -902,6 +966,7 @@ public class PortalLoginActivity extends Activity {
                 return;
             }
             if ("CLICKED_DOWNLOAD".equals(tok)) {
+                prepRunning = false;
                 prepRunSeq++;
                 String lbl = "DL_CERT".equals(type) ? "GST Certificate"
                         : ("DL_GSTR3B".equals(type) ? "GSTR-3B PDF (" + prevMonthYear + ")" : "GSTR-1 PDF (" + prevMonthYear + ")");
@@ -910,6 +975,7 @@ public class PortalLoginActivity extends Activity {
                 return;
             }
             if ("NOT_FILED".equals(tok)) {
+                prepRunning = false;
                 prepRunSeq++;
                 String lbl = "DL_GSTR3B".equals(type) ? "GSTR-3B" : "GSTR-1";
                 Toast.makeText(PortalLoginActivity.this,
@@ -917,6 +983,7 @@ public class PortalLoginActivity extends Activity {
                 return;
             }
             if ("NO_CERT".equals(tok)) {
+                prepRunning = false;
                 prepRunSeq++;
                 Toast.makeText(PortalLoginActivity.this,
                         "ℹ️ Portal par abhi koi Certificate record nahi mila", Toast.LENGTH_LONG).show();
@@ -929,6 +996,7 @@ public class PortalLoginActivity extends Activity {
                 dlOpenedSummary = false;
                 accessDeniedCount++;
                 if (accessDeniedCount >= 2) {
+                    prepRunning = false;
                     prepRunSeq++;
                     Toast.makeText(PortalLoginActivity.this,
                             "⚠️ GST Portal ne Access Denied diya — Dashboard par 'Return Dashboard' khud tap karein",
@@ -975,6 +1043,7 @@ public class PortalLoginActivity extends Activity {
             }
 
             if (prepTries >= 26) {
+                prepRunning = false;
                 prepRunSeq++;
                 String tip = "DL_CERT".equals(type)
                         ? "⚠️ Certificate auto-download nahi hua — Services → User Services → View/Download Certificates kholein"
