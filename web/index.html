@@ -722,7 +722,7 @@
             <option value="07">07 - July</option>
             <option value="08">08 - August</option>
             <option value="09">09 - September</option>
-            <option value="10" selected>10 - October</option>
+            <option value="10">10 - October</option>
             <option value="11">11 - November</option>
             <option value="12">12 - December</option>
           </select>
@@ -732,7 +732,7 @@
           <label for="jsonYearSelect" class="block font-bold text-slate-700 mb-1">Return Year *</label>
           <select id="jsonYearSelect" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500">
             <option value="2025">2025</option>
-            <option value="2026" selected>2026</option>
+            <option value="2026">2026</option>
             <option value="2027">2027</option>
           </select>
         </div>
@@ -800,12 +800,12 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
             <span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 font-black text-[11px] border border-amber-300">
-              📊 Etsy Master Sheet Invoice Part: <span id="jsonActiveMasterTabBadge" class="text-indigo-800 font-mono">Sep26</span>
+              📊 Etsy Master Sheet Invoice Part: <span id="jsonActiveMasterTabBadge" class="text-indigo-800 font-mono">Current month</span>
             </span>
             <label for="jsonMasterFySelect" class="text-[11px] font-bold text-slate-600">FY:</label>
             <select id="jsonMasterFySelect" class="rounded-lg border border-indigo-300 bg-indigo-50/60 px-2 py-1 text-xs font-extrabold text-indigo-950">
               <option value="2025-26">FY 2025-26 (Apr25–Mar26)</option>
-              <option value="2026-27" selected>FY 2026-27 (Apr26–Mar27)</option>
+              <option value="2026-27">FY 2026-27 (Apr26–Mar27)</option>
               <option value="2027-28">FY 2027-28 (Apr27–Mar28)</option>
               <option value="2028-29">FY 2028-29 (Apr28–Mar29)</option>
             </select>
@@ -1001,7 +1001,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             <span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] uppercase sref">Sheet Rows 7–38<span class="sref"> (Cols A–L)</span></span>
             <span class="font-extrabold text-white text-xs sm:text-sm">
-              🧾 Top Invoice Working Table → GSTR-1 Table 6A (Exports) (<span id="jsonExpMasterMonthLabel" class="text-amber-300">September 2026</span>)
+              🧾 Top Invoice Working Table → GSTR-1 Table 6A (Exports) (<span id="jsonExpMasterMonthLabel" class="text-amber-300">Current month</span>)
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -1046,7 +1046,7 @@
           <div class="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-11 gap-2 items-end">
             <div>
               <label for="expPayDateInput" class="block font-bold text-slate-600 mb-1">Pay Date<span class="sref"> (A)</span></label>
-              <input id="expPayDateInput" type="text" placeholder="01/09/2026" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono" />
+              <input id="expPayDateInput" type="text" placeholder="DD/MM/YYYY" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono" />
             </div>
             <div>
               <label for="expInumInput" class="block font-bold text-slate-600 mb-1">Invoice No<span class="sref"> (B)</span>*</label>
@@ -1054,7 +1054,7 @@
             </div>
             <div>
               <label for="expIdtInput" class="block font-bold text-slate-600 mb-1">Inv Date<span class="sref"> (C)</span>*</label>
-              <input id="expIdtInput" type="text" value="30-09-2026" placeholder="DD-MM-YYYY" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono font-bold" />
+              <input id="expIdtInput" type="text" placeholder="DD-MM-YYYY" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono font-bold" />
             </div>
             <div class="sm:col-span-2">
               <label for="expTxvalInput" class="block font-bold text-slate-600 mb-1">Taxable Value<span class="sref"> (D)</span> ₹*</label>
@@ -1221,7 +1221,7 @@
           </div>
           <div>
             <label for="b2bIdtInput" class="block font-bold text-slate-600 mb-1">Date (DD-MM-YYYY)</label>
-            <input id="b2bIdtInput" type="text" value="31-10-2026" placeholder="31-10-2026" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
+            <input id="b2bIdtInput" type="text" placeholder="Return period end date" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
           </div>
           <div>
             <label for="b2bRateSelect" class="block font-bold text-slate-600 mb-1">Rate (%)</label>
@@ -1435,7 +1435,7 @@
           </div>
           <div>
             <label for="b2clIdtInput" class="block font-bold text-slate-600 mb-1">Invoice Date (DD-MM-YYYY)</label>
-            <input id="b2clIdtInput" type="text" value="31-10-2026" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
+            <input id="b2clIdtInput" type="text" placeholder="Return period end date" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
           </div>
           <div>
             <label for="b2clRateSelect" class="block font-bold text-slate-600 mb-1">GST Rate (%)</label>
@@ -1554,7 +1554,7 @@
           </div>
           <div>
             <label for="cdnrDtInput" class="block font-bold text-slate-600 mb-1">Note Date (DD-MM-YYYY)</label>
-            <input id="cdnrDtInput" type="text" value="31-10-2026" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
+            <input id="cdnrDtInput" type="text" placeholder="Return period end date" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
           </div>
           <div>
             <label for="cdnrRateSelect" class="block font-bold text-slate-600 mb-1">Rate (%)</label>
@@ -1624,7 +1624,7 @@
           </div>
           <div>
             <label for="cdnurDtInput" class="block font-bold text-slate-600 mb-1">Date (DD-MM-YYYY)</label>
-            <input id="cdnurDtInput" type="text" value="31-10-2026" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
+            <input id="cdnurDtInput" type="text" placeholder="Return period end date" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono" />
           </div>
           <div>
             <label for="cdnurPosInput" class="block font-bold text-slate-600 mb-1">POS (State Code)</label>
@@ -1874,7 +1874,7 @@
           </div>
           <div>
             <label for="amendOrigRefInput" class="block font-bold text-slate-600 mb-1">Orig Inv No / Month (MMYYYY)</label>
-            <input id="amendOrigRefInput" type="text" placeholder="092026 or INV-01" value="092026" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold" />
+            <input id="amendOrigRefInput" type="text" placeholder="MMYYYY or INV-01" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold" />
           </div>
           <div>
             <label for="amendRevRefInput" class="block font-bold text-slate-600 mb-1">Revised Inv No / GSTIN</label>
@@ -2020,7 +2020,7 @@
           <label for="masterFySelect" class="block font-bold text-indigo-900 mb-1">📅 Financial Year (FY)</label>
           <select id="masterFySelect" class="w-full rounded-xl border-2 border-indigo-300 bg-indigo-50/50 px-2.5 py-2 text-xs font-extrabold text-indigo-950 focus:ring-2 focus:ring-indigo-500">
             <option value="2025-26">FY 2025-26 (Apr25–Mar26)</option>
-            <option value="2026-27" selected>FY 2026-27 (Current FY: Apr26–Mar27)</option>
+            <option value="2026-27">FY 2026-27 (Apr26–Mar27)</option>
             <option value="2027-28">FY 2027-28 (Apr27–Mar28)</option>
             <option value="2028-29">FY 2028-29 (Apr28–Mar29)</option>
           </select>
@@ -2109,7 +2109,7 @@
         <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
           <span class="text-[10px] font-bold text-slate-500 uppercase sref">Sheet Cell A1 &amp; A2</span>
           <p id="masterMonthClientTitle" class="text-sm font-black text-slate-900 mt-0.5 truncate">BUSARA BANO</p>
-          <p id="masterMonthNameSubtitle" class="text-xs font-bold text-indigo-700 mt-0.5">September 2026 (Sep26)</p>
+          <p id="masterMonthNameSubtitle" class="text-xs font-bold text-indigo-700 mt-0.5">Current month</p>
         </div>
 
         <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
@@ -2146,7 +2146,7 @@
         <div class="px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-xs sm:text-sm font-bold flex items-center gap-2">
-              <span>🧾 Top Invoice Working Table<span class="sref"> (Sheet Rows 7–38)</span> — Invoices Billed in <span id="masterTopInvMonthLabel" class="text-amber-300">Sep26</span></span>
+              <span>🧾 Top Invoice Working Table<span class="sref"> (Sheet Rows 7–38)</span> — Invoices Billed in <span id="masterTopInvMonthLabel" class="text-amber-300">Current month</span></span>
             </h3>
             
           </div>
@@ -2270,7 +2270,7 @@
               <span class="text-xs sm:text-sm font-bold truncate">3. GST SUMMARY<span class="sref"> (Rows 99–114)</span></span>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <span id="masterGstSummaryMonthBadge" class="px-2.5 py-0.5 rounded-lg bg-emerald-900 text-amber-300 font-mono text-[11px] font-bold">Sep 2026</span>
+              <span id="masterGstSummaryMonthBadge" class="px-2.5 py-0.5 rounded-lg bg-emerald-900 text-amber-300 font-mono text-[11px] font-bold">Current month</span>
               <span id="masterGstSummaryToggleArrow" class="px-2 py-0.5 rounded bg-white/10 text-xs font-extrabold">▾ Kholein</span>
             </div>
           </button>

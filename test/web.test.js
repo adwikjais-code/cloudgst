@@ -24,6 +24,31 @@ test("web/js/*.js: every modular client script has valid JavaScript syntax", () 
   }
 });
 
+test("Master Etsy and JSON defaults follow the current month and Indian FY rollover", () => {
+  const tracker = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+  const master = fs.readFileSync(path.join(WEB_DIR, "js", "master-etsy.js"), "utf8");
+  const json = fs.readFileSync(path.join(WEB_DIR, "js", "json-generator.js"), "utf8");
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const helperMatch = tracker.match(/function getAppCurrentMasterPeriod\(dateObj = new Date\(\)\) \{[\s\S]*?\n    \}/);
+  assert.ok(helperMatch, "shared current-month/FY helper is required");
+  const getPeriod = new Function("MON_SHORT_ARR", `return (${helperMatch[0]});`)(
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  );
+  assert.deepEqual(getPeriod(new Date(2026, 11, 12)), { month: 12, year: 2026, tab: "Dec26", fy: "2026-27" });
+  assert.deepEqual(getPeriod(new Date(2027, 0, 5)), { month: 1, year: 2027, tab: "Jan27", fy: "2026-27" });
+  assert.deepEqual(getPeriod(new Date(2027, 3, 1)), { month: 4, year: 2027, tab: "Apr27", fy: "2027-28" });
+  assert.match(master, /let masterActiveTab = DEFAULT_MASTER_MONTH_META\.tab/);
+  assert.match(master, /masterActiveFy = DEFAULT_MASTER_MONTH_META\.fy/);
+  assert.match(json, /const jsonInitialMasterPeriod = getAppCurrentMasterPeriod\(\)/);
+  assert.match(json, /let targetTab = getDefaultMasterMonthMeta\(\)\.tab/);
+  assert.match(json, /function getJsonReturnPeriodEndDate\(/);
+  assert.doesNotMatch(json, /activeTabName = activeMeta \? activeMeta\.tab : "Sep26"/);
+  assert.doesNotMatch(json, /\|\| "(?:102026|092026|30\/09\/2026|31-10-2026)"/);
+  assert.doesNotMatch(html, /value="(?:30-09-2026|31-10-2026|092026)"/);
+  assert.doesNotMatch(html, /<option value="10" selected>10 - October/);
+  assert.doesNotMatch(html, /<option value="2026" selected>2026/);
+});
+
 test("Windows relaunch safely handles destroyed main windows", () => {
   const main = fs.readFileSync(path.join(ROOT, "desktop", "main.js"), "utf8");
   const secondInstance = main.match(/app\.on\("second-instance", \(\) => \{([\s\S]*?)\n  \}\);/);
@@ -326,7 +351,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.6\.5'/);
+  assert.match(gradle, /versionName\s+'6\.6\.6'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com) & no auto-expand dropdown on fetch completion.
   // Auto-Next Serial Captcha & Drive-save options are REMOVED from the UI; Fetched Progress
@@ -923,9 +948,9 @@ test("v6.3.35 iOS crash guards: camera/photo/local-network usage descriptions + 
   assert.match(plist, /NSLocalNetworkUsageDescription/);
   assert.match(server, /CloudGST\.LocalAssetServer\.Port/);
   assert.match(server, /persistBoundPort/);
-  assert.match(proj, /MARKETING_VERSION:\s*"6\.6\.12"/);
-  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"221"/);
-  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.6\.12/);
+  assert.match(proj, /MARKETING_VERSION:\s*"6\.6\.13"/);
+  assert.match(proj, /CURRENT_PROJECT_VERSION:\s*"222"/);
+  assert.match(wf, /RELEASE_TAG:\s*ios-v6\.6\.13/);
 });
 
 test("v6.3.35 hotfix: gpHistoryKeySort orders chips by calendar year (Indian Apr–Mar FY)", () => {

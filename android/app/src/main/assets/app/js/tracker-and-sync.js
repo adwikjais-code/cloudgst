@@ -354,6 +354,17 @@
     function getCurrentMonYearLabel(dateObj = new Date()) {
       return `${MON_SHORT_ARR[dateObj.getMonth()]} ${dateObj.getFullYear()}`;
     }
+    function getAppCurrentMasterPeriod(dateObj = new Date()) {
+      const month = dateObj.getMonth() + 1;
+      const year = dateObj.getFullYear();
+      const fyStart = month >= 4 ? year : year - 1;
+      return {
+        month,
+        year,
+        tab: `${MON_SHORT_ARR[month - 1]}${String(year).slice(-2)}`,
+        fy: `${fyStart}-${String((fyStart + 1) % 100).padStart(2, "0")}`
+      };
+    }
 
     function cleanClientKeyName(n) {
       return String(n || "").replace(/\*/g, "").trim().toUpperCase();

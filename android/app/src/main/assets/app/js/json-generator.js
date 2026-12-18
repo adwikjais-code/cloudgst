@@ -26,12 +26,13 @@
       { id: "supecoa", code: "14A", title: "Amended E-Commerce Supplies", sub: "Amendments to earlier Table 14 supeco", cat: "AMEND", sec: "amend", icon: "✏️" }
     ];
 
+    const jsonInitialMasterPeriod = getAppCurrentMasterPeriod();
     let jsonState = {
       selectedSr: 1,
       gstin: "",
       firm: "",
-      fpMonth: "10",
-      fpYear: "2026",
+      fpMonth: String(jsonInitialMasterPeriod.month).padStart(2, "0"),
+      fpYear: String(jsonInitialMasterPeriod.year),
       activeSec: "exp",
       activeTableId: "exp",
       gridCategory: "ADD", // ADD | AMEND | ALL
@@ -62,6 +63,16 @@
       rcmIgst: 0,
       isNilReturn: false
     };
+    function getJsonReturnPeriod() {
+      const month = Number(document.getElementById("jsonMonthSelect")?.value || jsonState.fpMonth) || jsonInitialMasterPeriod.month;
+      const year = Number(document.getElementById("jsonYearSelect")?.value || jsonState.fpYear) || jsonInitialMasterPeriod.year;
+      return { month, year };
+    }
+    function getJsonReturnPeriodEndDate(separator = "-") {
+      const { month, year } = getJsonReturnPeriod();
+      const lastDay = new Date(year, month, 0).getDate();
+      return `${String(lastDay).padStart(2, "0")}${separator}${String(month).padStart(2, "0")}${separator}${year}`;
+    }
 
     let jsonClientSearchTerm = "";
 
@@ -264,8 +275,8 @@
     }
 
     function getJsonSelectedMasterTabMeta() {
-      const mNum = parseInt((document.getElementById("jsonMonthSelect") && document.getElementById("jsonMonthSelect").value) || jsonState.fpMonth || "9", 10);
-      const yNum = parseInt((document.getElementById("jsonYearSelect") && document.getElementById("jsonYearSelect").value) || jsonState.fpYear || "2026", 10);
+      const mNum = parseInt((document.getElementById("jsonMonthSelect") && document.getElementById("jsonMonthSelect").value) || jsonState.fpMonth || String(jsonInitialMasterPeriod.month), 10);
+      const yNum = parseInt((document.getElementById("jsonYearSelect") && document.getElementById("jsonYearSelect").value) || jsonState.fpYear || String(jsonInitialMasterPeriod.year), 10);
       if (typeof ALL_MASTER_MONTH_TABS !== "undefined") {
         const found = ALL_MASTER_MONTH_TABS.find(x => x.m === mNum && x.y === yNum);
         if (found) return found;
@@ -1272,8 +1283,8 @@
 
     function buildGstPortalJsonObject() {
       const gstin = (document.getElementById("jsonGstinInput").value || "").trim().toUpperCase();
-      const fpMonth = document.getElementById("jsonMonthSelect").value || "09";
-      const fpYear = document.getElementById("jsonYearSelect").value || "2026";
+      const fpMonth = document.getElementById("jsonMonthSelect").value || String(jsonInitialMasterPeriod.month).padStart(2, "0");
+      const fpYear = document.getElementById("jsonYearSelect").value || String(jsonInitialMasterPeriod.year);
       const fp = `${fpMonth}${fpYear}`;
       const schemaMode = (document.getElementById("jsonHsnSchemaSelect") && document.getElementById("jsonHsnSchemaSelect").value) || "SPLIT_B2B_B2C";
       const lastDay = new Date(parseInt(fpYear, 10), parseInt(fpMonth, 10), 0).getDate();
@@ -1985,10 +1996,10 @@
       if (sel && sel.options.length === 0) populateJsonClientDropdown();
 
       const gstin = (document.getElementById("jsonGstinInput").value || "").trim().toUpperCase();
-      const fpMonth = document.getElementById("jsonMonthSelect").value || "10";
-      const fpYear = document.getElementById("jsonYearSelect").value || "2026";
+      const fpMonth = document.getElementById("jsonMonthSelect").value || String(jsonInitialMasterPeriod.month).padStart(2, "0");
+      const fpYear = document.getElementById("jsonYearSelect").value || String(jsonInitialMasterPeriod.year);
       const fp = `${fpMonth}${fpYear}`;
-      const monName = PT_MON_NAMES[parseInt(fpMonth, 10) - 1] || "Oct";
+      const monName = PT_MON_NAMES[parseInt(fpMonth, 10) - 1] || PT_MON_NAMES[jsonInitialMasterPeriod.month - 1];
 
       document.getElementById("jsonFilenamePreviewBadge").textContent = `GSTR1_${gstin || "GSTIN"}_${fp}.json`;
 
@@ -2071,7 +2082,7 @@
         const wb = (selClient && typeof getClientWorkbook === "function") ? getClientWorkbook(selClient.sr) : null;
         const metrics = (wb && typeof computeFullWorkbookMetrics === "function") ? computeFullWorkbookMetrics(wb) : null;
         const activeMeta = getJsonSelectedMasterTabMeta();
-        const activeTabName = activeMeta ? activeMeta.tab : "Sep26";
+        const activeTabName = activeMeta ? activeMeta.tab : getDefaultMasterMonthMeta().tab;
         const mRow = (metrics && metrics.allSummaryRows)
           ? (metrics.allSummaryRows.find(r => r.tab === activeTabName) || null)
           : null;
@@ -3154,7 +3165,7 @@
     document.getElementById("addB2clRowBtn").addEventListener("click", () => {
       const pos = document.getElementById("b2clPosSelect").value;
       const inum = (document.getElementById("b2clInumInput").value || `B2CL/${jsonState.b2cl.length + 1}`).trim();
-      const idt = (document.getElementById("b2clIdtInput").value || "31-10-2026").trim();
+      const idt = (document.getElementById("b2clIdtInput").value || getJsonReturnPeriodEndDate()).trim();
       const rt = parseFloat(document.getElementById("b2clRateSelect").value || "5");
       const txval = parseFloat(document.getElementById("b2clTxvalInput").value || "0");
       if (txval <= 0) { showToast("⚠️ B2CL Taxable Value dalein!"); return; }
@@ -3171,7 +3182,7 @@
       const ctin = (document.getElementById("cdnrCtinInput").value || "").trim().toUpperCase();
       const ntty = document.getElementById("cdnrNttySelect").value;
       const nt_num = (document.getElementById("cdnrNumInput").value || `CN/${jsonState.cdnr.length + 1}`).trim();
-      const nt_dt = (document.getElementById("cdnrDtInput").value || "31-10-2026").trim();
+      const nt_dt = (document.getElementById("cdnrDtInput").value || getJsonReturnPeriodEndDate()).trim();
       const rt = parseFloat(document.getElementById("cdnrRateSelect").value || "5");
       const txval = parseFloat(document.getElementById("cdnrTxvalInput").value || "0");
       if (ctin.length !== 15) { showToast("⚠️ Receiver ka 15-digit GSTIN dalein!"); return; }
@@ -3191,7 +3202,7 @@
       const typ = document.getElementById("cdnurTypSelect").value;
       const ntty = document.getElementById("cdnurNttySelect").value;
       const nt_num = (document.getElementById("cdnurNumInput").value || `CNU/${jsonState.cdnur.length + 1}`).trim();
-      const nt_dt = (document.getElementById("cdnurDtInput").value || "31-10-2026").trim();
+      const nt_dt = (document.getElementById("cdnurDtInput").value || getJsonReturnPeriodEndDate()).trim();
       const rt = parseFloat(document.getElementById("cdnurRateSelect").value || "0");
       const txval = parseFloat(document.getElementById("cdnurTxvalInput").value || "0");
       if (txval <= 0) { showToast("⚠️ Note Taxable Value dalein!"); return; }
@@ -3271,8 +3282,10 @@
 
     document.getElementById("addAmendRowBtn").addEventListener("click", () => {
       const tableKey = document.getElementById("amendTableKeySelect").value;
-      const origRef = (document.getElementById("amendOrigRefInput").value || "092026").trim();
-      const revRef = (document.getElementById("amendRevRefInput").value || "09").trim();
+      const selectedPeriod = getJsonReturnPeriod();
+      const selectedFp = `${String(selectedPeriod.month).padStart(2, "0")}${selectedPeriod.year}`;
+      const origRef = (document.getElementById("amendOrigRefInput").value || selectedFp).trim();
+      const revRef = (document.getElementById("amendRevRefInput").value || String(selectedPeriod.month).padStart(2, "0")).trim();
       const rt = parseFloat(document.getElementById("amendRateSelect").value || "5");
       const txval = parseFloat(document.getElementById("amendTxvalInput").value || "0");
       if (txval <= 0) { showToast("⚠️ Revised Taxable Value dalein!"); return; }
@@ -3304,8 +3317,8 @@
       const el = document.getElementById(id);
       if (el) {
         el.addEventListener("change", () => {
-          jsonState.fpMonth = document.getElementById("jsonMonthSelect").value || "09";
-          jsonState.fpYear = document.getElementById("jsonYearSelect").value || "2026";
+          jsonState.fpMonth = document.getElementById("jsonMonthSelect").value || String(jsonInitialMasterPeriod.month).padStart(2, "0");
+          jsonState.fpYear = document.getElementById("jsonYearSelect").value || String(jsonInitialMasterPeriod.year);
           syncMasterInvoicePartToJsonPage({ autoPickLatest: false });
           renderJsonPage();
         });
@@ -3585,8 +3598,9 @@
       const rt = parseFloat(document.getElementById("expRateSelect").value || "0");
       const expTyp = rt > 0 ? "WPAY" : (document.getElementById("expTypSelect").value || "WOPAY");
       const rawInum = (document.getElementById("expInumInput").value || "").trim();
-      const rawIdt = (document.getElementById("expIdtInput").value || `30-${jsonState.fpMonth}-${jsonState.fpYear}`).trim();
-      const idt = toGstPortalDateStr(rawIdt, `30-${jsonState.fpMonth}-${jsonState.fpYear}`);
+      const periodEndDate = getJsonReturnPeriodEndDate();
+      const rawIdt = (document.getElementById("expIdtInput").value || periodEndDate).trim();
+      const idt = toGstPortalDateStr(rawIdt, periodEndDate);
       const txval = parseFloat(document.getElementById("expTxvalInput").value || "0");
       const hsn = (document.getElementById("expHsnInput") && document.getElementById("expHsnInput").value || "5703").trim();
       const port = (document.getElementById("expPortInput").value || "").trim().toUpperCase();
@@ -3698,7 +3712,7 @@
       const ctin = (document.getElementById("b2bCtinInput").value || "").trim().toUpperCase();
       const rawB2bInum = (document.getElementById("b2bInumInput").value || "").trim();
       const inum = (rawB2bInum || nextUniqueJsonDocNum(jsonState.b2b, "inum", "GST/")).trim();
-      const idt = (document.getElementById("b2bIdtInput").value || "31-10-2026").trim();
+      const idt = (document.getElementById("b2bIdtInput").value || getJsonReturnPeriodEndDate()).trim();
       const rt = parseFloat(document.getElementById("b2bRateSelect").value || "5");
       const txval = parseFloat(document.getElementById("b2bTxvalInput").value || "0");
       if (ctin.length !== 15) { showToast("⚠️ Receiver ka 15-digit GSTIN dalein!"); return; }
@@ -3797,7 +3811,7 @@
 
         const c = clients.find(x => x.sr === Number(jsonState.selectedSr)) || clients[0];
         const wb = c ? getClientWorkbook(c.sr) : null;
-        let targetTab = "Sep26";
+        let targetTab = getDefaultMasterMonthMeta().tab;
         if (wb) {
           const pref = (wb.prefix || "AD").trim().toUpperCase();
           let seq = parseInt(String(wb.nextSeq || 1), 10);
@@ -3807,7 +3821,7 @@
             const mObj = ALL_MASTER_MONTH_TABS.find(x => x.tab === m.tab);
             if (mObj) masterActiveFy = mObj.fy;
             const lastDay = mObj ? new Date(mObj.y, mObj.m, 0).getDate() : 30;
-            const defaultInvDate = mObj ? `${String(lastDay).padStart(2, "0")}/${String(mObj.m).padStart(2, "0")}/${mObj.y}` : "30/09/2026";
+            const defaultInvDate = mObj ? `${String(lastDay).padStart(2, "0")}/${String(mObj.m).padStart(2, "0")}/${mObj.y}` : getJsonReturnPeriodEndDate("/");
             const existingSet = new Set(wb.tabs[m.tab].orders.map(o => String(o.orderNo)));
             (m.orders || []).forEach(o => {
               if (existingSet.has(String(o.orderNo))) return;
@@ -3893,8 +3907,8 @@
 
         // Parse return period fp (MMYYYY)
         const fpStr = String(data.fp || "").trim();
-        let mNum = parseInt(jsonState.fpMonth || "9", 10);
-        let yNum = parseInt(jsonState.fpYear || "2026", 10);
+        let mNum = parseInt(jsonState.fpMonth || String(jsonInitialMasterPeriod.month), 10);
+        let yNum = parseInt(jsonState.fpYear || String(jsonInitialMasterPeriod.year), 10);
         if (/^\d{6}$/.test(fpStr)) {
           mNum = parseInt(fpStr.slice(0, 2), 10);
           yNum = parseInt(fpStr.slice(2, 6), 10);
@@ -4168,7 +4182,7 @@
         document.getElementById("jsonFirmInput").value = jsonState.firm;
         ensureValidEtsySupecoEtin(jsonState.gstin);
       }
-      let mNum = 10, yNum = 2026;
+      let mNum = Number(jsonState.fpMonth) || jsonInitialMasterPeriod.month, yNum = Number(jsonState.fpYear) || jsonInitialMasterPeriod.year;
       if (lastEtsyParsed && lastEtsyParsed.months && lastEtsyParsed.months.length) {
         const latestM = lastEtsyParsed.months[lastEtsyParsed.months.length - 1];
         const idx = ETSY_MON_SHORT.findIndex(x => latestM.tab.startsWith(x));
@@ -4194,7 +4208,7 @@
         if (!confirmJsonExportDespiteErrors("download karein")) return;
         const jsonObj = buildGstPortalJsonObject();
         const gstin = (jsonObj.gstin || "GSTIN").replace(/[^A-Z0-9]/gi, "");
-        const fp = jsonObj.fp || "102026";
+        const fp = jsonObj.fp || `${String(jsonInitialMasterPeriod.month).padStart(2, "0")}${jsonInitialMasterPeriod.year}`;
         const fileName = `GSTR1_${gstin}_${fp}.json`;
         const jsonText = JSON.stringify(jsonObj, null, 2);
         try {
@@ -4229,7 +4243,7 @@
       const oldHtml = btn ? btn.innerHTML : "";
       const jsonObj = buildGstPortalJsonObject();
       const gstin = (jsonObj.gstin || "GSTIN").replace(/[^A-Z0-9]/gi, "");
-      const fp = jsonObj.fp || "102026";
+      const fp = jsonObj.fp || `${String(jsonInitialMasterPeriod.month).padStart(2, "0")}${jsonInitialMasterPeriod.year}`;
       const fileName = `GSTR1_${gstin}_${fp}.json`;
       if (btn) { btn.disabled = true; btn.innerHTML = "<span>⏳ Drive me save ho raha hai…</span>"; }
       try {

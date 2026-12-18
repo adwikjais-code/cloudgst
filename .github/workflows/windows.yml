@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.15
+  RELEASE_TAG: windows-v6.6.16
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,13 +105,14 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## CloudGST Windows PC App (v6.6.15 — Client Page Side-Scroll Restored on Phone)
+          ## CloudGST Windows PC App (v6.6.16 — Current Month Defaults)
 
           - **Client Directory on phone / APK**: The client page no longer squeezes every row into one fixed stacked frame — the real table is back and scrolls sideways horizontally, exactly like before (client name, GSTIN, due, status and Quick Actions stay readable).
           - **PC & iPad unchanged**: Desktop keeps the fixed column-width table; iPad portrait keeps its compact grid — no horizontal overflow there.
           - Previous fixes retained: independent GSTR-2B / E-Com fetch preservation and English **`Not Generated this month`** status wording.
+          - Master Etsy and GSTR-1 JSON now default to the current month/FY; blank invoice dates follow the selected return period. Historical workbook data is unchanged.
 
-          Includes all features from v6.6.9–v6.6.14 (partial-fetch 2B/E-Com preservation, highlighted search boxes, built-in GST OTP Auto-Fetch, one-click `Fill ID`, direct WhatsApp Desktop redirect, instant Download Preview Window with `Ctrl+V` WhatsApp file share).
+          Includes all features from v6.6.9–v6.6.15 (partial-fetch 2B/E-Com preservation, highlighted search boxes, built-in GST OTP Auto-Fetch, one-click `Fill ID`, direct WhatsApp Desktop redirect, instant Download Preview Window with `Ctrl+V` WhatsApp file share).
           EOF
           {
             echo '```'
@@ -125,5 +126,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Windows PC v6.6.15 (Client Page Side Scroll on Phone)" \
+            --title "CloudGST Windows PC v6.6.16 (Current Month Defaults)" \
             --notes-file notes_win.md

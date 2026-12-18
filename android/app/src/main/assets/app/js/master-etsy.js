@@ -6,7 +6,7 @@
     const MASTER_ETSY_BACKUP_DB = "cloudgst_master_etsy_backup_v1";
     let masterBackupSavedAt = 0;
     let masterStorageWarningShown = false;
-    let masterActiveFy = "2026-27"; // "2026-27" | "2027-28" | "2028-29"
+    let masterActiveFy = "";
 
     const ALL_MASTER_MONTH_TABS = [
       // FY 2025-26
@@ -63,6 +63,31 @@
       { tab: "Mar29", full: "March 2029", m: 3, y: 2029, fy: "2028-29" }
     ];
 
+    function ensureMasterMonthTabsForFy(fyStart) {
+      for (let offset = 0; offset < 12; offset++) {
+        const date = new Date(fyStart, 3 + offset, 1);
+        const month = date.getMonth() + 1;
+        const year = date.getFullYear();
+        if (ALL_MASTER_MONTH_TABS.some(m => m.m === month && m.y === year)) continue;
+        const fy = `${fyStart}-${String((fyStart + 1) % 100).padStart(2, "0")}`;
+        const short = MON_SHORT_ARR[month - 1];
+        const full = date.toLocaleString("en", { month: "long" });
+        ALL_MASTER_MONTH_TABS.push({ tab: `${short}${String(year).slice(-2)}`, full: `${full} ${year}`, m: month, y: year, fy });
+      }
+      ALL_MASTER_MONTH_TABS.sort((a, b) => a.y - b.y || a.m - b.m);
+    }
+    function getDefaultMasterMonthMeta(dateObj = new Date()) {
+      const current = getAppCurrentMasterPeriod(dateObj);
+      const targetFyStart = parseInt(current.fy.slice(0, 4), 10);
+      for (let fyStart = ALL_MASTER_MONTH_TABS[0].y; fyStart <= targetFyStart; fyStart++) {
+        ensureMasterMonthTabsForFy(fyStart);
+      }
+      return ALL_MASTER_MONTH_TABS.find(m => m.m === current.month && m.y === current.year)
+        || ALL_MASTER_MONTH_TABS[0];
+    }
+    const DEFAULT_MASTER_MONTH_META = getDefaultMasterMonthMeta();
+    masterActiveFy = DEFAULT_MASTER_MONTH_META.fy;
+
     // Keep the JSON return-year selector aligned with every month tab supported by the Master Sheet.
     {
       const yearSelect = document.getElementById("jsonYearSelect");
@@ -77,6 +102,26 @@
           }
         });
       }
+      const currentMonthSelect = document.getElementById("jsonMonthSelect");
+      const currentYearSelect = document.getElementById("jsonYearSelect");
+      if (currentMonthSelect) currentMonthSelect.value = String(DEFAULT_MASTER_MONTH_META.m).padStart(2, "0");
+      if (currentYearSelect && Array.from(currentYearSelect.options).some(o => o.value === String(DEFAULT_MASTER_MONTH_META.y))) {
+        currentYearSelect.value = String(DEFAULT_MASTER_MONTH_META.y);
+      }
+      const supportedFys = Array.from(new Set(ALL_MASTER_MONTH_TABS.map(m => m.fy)));
+      ["masterFySelect", "jsonMasterFySelect"].forEach(id => {
+        const select = document.getElementById(id);
+        if (!select) return;
+        supportedFys.forEach(fy => {
+          if (Array.from(select.options).some(o => o.value === fy)) return;
+          const [start, end] = fy.split("-");
+          const option = document.createElement("option");
+          option.value = fy;
+          option.textContent = `FY ${start}-${end} (Apr${start.slice(-2)}–Mar${end})`;
+          select.appendChild(option);
+        });
+        select.value = DEFAULT_MASTER_MONTH_META.fy;
+      });
     }
 
     function getActiveFyMonthTabs() {
@@ -115,7 +160,7 @@
 
     let masterWorkbooks = {}; // { [clientSr]: { prefix: "AD", nextSeq: 7, tabs: { Apr26: { orders:[], fees:{}, invMeta:{} } }, invoiceLog: [] } }
     let masterActiveClientSr = 2; // Default #2 BUSARA BANO (has real Jul26, Aug26, Sep26 data from user's Drive!)
-    let masterActiveTab = "Sep26"; // "Summary" | "Apr26".."Mar27" | "_InvoiceLog"
+    let masterActiveTab = DEFAULT_MASTER_MONTH_META.tab; // current month unless the user selects another tab
     let masterAutoSyncTimer = null;
     const masterAutoSyncTimers = {}; // har client ka apna debounce timer (client badalne par push gadbad na ho)
 
@@ -1524,7 +1569,7 @@
     // Master Etsy Page Action Button Listeners
     document.getElementById("masterAddOrderRowBtn").addEventListener("click", () => {
       const wb = getClientWorkbook(masterActiveClientSr);
-      const tKey = (masterActiveTab !== "Summary" && masterActiveTab !== "_InvoiceLog") ? masterActiveTab : "Sep26";
+      const tKey = (masterActiveTab !== "Summary" && masterActiveTab !== "_InvoiceLog") ? masterActiveTab : getDefaultMasterMonthMeta().tab;
       masterActiveTab = tKey;
       const mMeta = ALL_MASTER_MONTH_TABS.find(x => x.tab === tKey) || getActiveFyMonthTabs()[0];
       wb.tabs[tKey].orders.push({
@@ -1572,7 +1617,7 @@
     if (masterManualGovInpEl) {
       masterManualGovInpEl.addEventListener("change", () => {
         const wb = getClientWorkbook(masterActiveClientSr);
-        const tKey = (masterActiveTab !== "Summary" && masterActiveTab !== "_InvoiceLog") ? masterActiveTab : "Sep26";
+        const tKey = (masterActiveTab !== "Summary" && masterActiveTab !== "_InvoiceLog") ? masterActiveTab : getDefaultMasterMonthMeta().tab;
         if (!wb.tabs[tKey]) return;
         wb.tabs[tKey].manualGov = Math.max(0, parseFloat(masterManualGovInpEl.value || "0") || 0);
         triggerMasterAutoSync(tKey);

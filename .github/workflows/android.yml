@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: android-v6.6.5
+  RELEASE_TAG: android-v6.6.6
 
 jobs:
   build:
@@ -120,19 +120,20 @@ jobs:
           } > verify.md
           cat verify.md
           cat > notes.md <<'EOF'
-          ## CloudGST Android APK v6.6.5
+          ## CloudGST Android APK v6.6.6
 
           - GST Portal downloads now save to Downloads/CloudGST and open Android's share chooser so you can send the file with WhatsApp or another app.
           - Added a red Stop control to cancel the active GST Portal automation sequence. A download that has already started may still finish.
+          - Master Etsy and GSTR-1 JSON now default to the current month/FY; blank invoice dates follow the selected return period. Historical workbook data is unchanged.
           Install over your existing CloudGST installation; do not uninstall. Existing registration records are preserved.
           EOF
-          cp CloudGST.apk CloudGST-v6.6.5.apk
-          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_6_5.zip" app)
-          ls -lh "CloudGST-v6.6.5.apk" "CloudGST_web_v6_6_5.zip"
+          cp CloudGST.apk CloudGST-v6.6.6.apk
+          (cd android/app/src/main/assets && zip -r9 "$GITHUB_WORKSPACE/CloudGST_web_v6_6_6.zip" app)
+          ls -lh "CloudGST-v6.6.6.apk" "CloudGST_web_v6_6_6.zip"
           cat verify.md >> notes.md
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
           git push origin ":refs/tags/$RELEASE_TAG" 2>/dev/null || true
-          gh release create "$RELEASE_TAG" "CloudGST-v6.6.5.apk" "CloudGST.apk" "CloudGST_web_v6_6_5.zip" \
+          gh release create "$RELEASE_TAG" "CloudGST-v6.6.6.apk" "CloudGST.apk" "CloudGST_web_v6_6_6.zip" \
             --target "$GITHUB_SHA" \
-            --title "CloudGST Android v6.6.5 (Share chooser and Stop button)" \
+            --title "CloudGST Android v6.6.6 (Current month defaults)" \
             --notes-file notes.md
