@@ -641,10 +641,9 @@ final class PhoneFetch: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         let seq = runSeq
         ticks += 1
-        if fetching2b && lastStep == "json_wait" && ticks == 75 && !reloaded2bWait {
-            reloaded2bWait = true
-            wv.reload()
-        }
+        // json_wait ke beech page reload NAHI karna (Android jaisa): reload se portal ka
+        // 2B page aur script state mit jata hai aur fetch dobara shuru hokar fail hota hai.
+        // (reloaded2bWait ab use nahi hota.)
         let script = uploadMode ? buildUploadTickScript() : buildTickScript()
         wv.evaluateJavaScript(script) { [weak self] value, _ in
             guard let self = self, !self.finished, self.runSeq == seq else { return }
