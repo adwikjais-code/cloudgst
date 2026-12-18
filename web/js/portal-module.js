@@ -660,13 +660,11 @@
           ab.textContent = `⚡ ${gpActiveFetches} Active...`;
           ab.classList.toggle("hidden", gpActiveFetches <= 0);
         }
-        const _stopBtn = document.getElementById("gpStopAllBtn");
-        if (_stopBtn) {
+        (function bindToolbarStop() {
+          if (window.__cgBotStopBound) return;
+          window.__cgBotStopBound = true;
           const _ph = ["loading_cap", "captcha", "otp", "fetching", "saving"];
-          let _any = gpActiveFetches > 0;
-          if (!_any) gpRowState.forEach(s0 => { if (_ph.includes(s0.phase)) _any = true; });
-          _stopBtn.classList.toggle("hidden", !_any);
-          _stopBtn.onclick = () => {
+          window.__cgStopAllBotRuns = () => {
             let n = 0;
             gpRowState.forEach((st, k) => {
               if (!_ph.includes(st.phase)) return;
@@ -683,8 +681,14 @@
             gpBotStopped = true;
             gpRenderSerialList();
             gpToast(n ? `⏹ ${n} bot run rok diya gaya — ab manually karke dobara Fetch karein.` : "⚠️ Rokne ke liye koi active run nahi hai.");
+            return n;
           };
-        }
+          try {
+            if (window.CloudGSTNative && typeof CloudGSTNative.onBotStopped === "function") {
+              CloudGSTNative.onBotStopped(() => window.__cgStopAllBotRuns());
+            }
+          } catch (_) {}
+        })();
 
         const fc = document.getElementById("gpKpiFetchedCount");
         const tc = document.getElementById("gpKpiTotalCount");

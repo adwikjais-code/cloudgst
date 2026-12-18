@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld("CloudGSTNative", {
   phoneLoginOtpSlot: (slot, otp) => ipcRenderer.send("cg:phoneLoginOtpSlot", { slot: Number(slot) || 0, otp: String(otp || "") }),
   phoneLoginOtp: (otp) => ipcRenderer.send("cg:phoneLoginOtpSlot", { slot: 0, otp: String(otp || "") }),
   phoneCancelSlot: (slot) => ipcRenderer.send("cg:phoneCancelSlot", { slot: Number(slot) || 0 }),
+  onBotStopped: (cb) => ipcRenderer.on("cg:bot-stopped", (_ev, n) => { try { cb(n); } catch (_) {} }),
   phoneFetch2bSlot: (slot, fyLabel, monLabel) =>
     String(ipcRenderer.sendSync("cg:phoneFetch2bSlot", { slot: Number(slot) || 0, fy: String(fyLabel || ""), mon: String(monLabel || "") }) || ""),
   phoneFetch2b: (fyLabel, monLabel) =>

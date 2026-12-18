@@ -404,6 +404,11 @@ function registerIpc() {
       periodLabel: (arg && arg.per) || "",
       parent: mainWin,
       iconPath: resolveIconPath(),
+      onStopBot: () => {
+        let n = 0;
+        for (const f of phoneFetches) { try { if (f && f.isBusy()) { f.cancel(); n++; } } catch (_) {} }
+        if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send("cg:bot-stopped", n);
+      },
       onFileDownloaded: (savedPath, portalWin) => {
         openPreviewWindow({
           filePath: savedPath,
