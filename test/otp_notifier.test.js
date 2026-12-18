@@ -169,9 +169,9 @@ test("CloudGST Android v6.3.32: Battery-Saver Built-in Turbo GST OTP (Open/Minim
   const gradle = fs.readFileSync(path.join(ROOT, "android/app/build.gradle"), "utf8");
   const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/android.yml"), "utf8");
 
-  assert.match(gradle, /versionCode\s+211/);
-  assert.match(gradle, /versionName\s+'6\.6\.4'/);
-  assert.match(wf, /RELEASE_TAG:\s*android-v6\.6\.4/);
+  assert.match(gradle, /versionCode\s+212/);
+  assert.match(gradle, /versionName\s+'6\.6\.5'/);
+  assert.match(wf, /RELEASE_TAG:\s*android-v6\.6\.5/);
 
   // Manifest: Android 13+ notifications + Android 14/15 specialUse FGS + stopWithTask="true" + Copy Receiver
   assert.match(manifest, /POST_NOTIFICATIONS/);

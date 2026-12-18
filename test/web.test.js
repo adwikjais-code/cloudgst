@@ -326,7 +326,7 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   const gradle = fs.readFileSync(path.join(ROOT, "android", "app", "build.gradle"), "utf8");
   const vcMatch = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(vcMatch && Number(vcMatch[1]) >= 120, "versionCode must be >= 120 to upgrade cleanly over v6.3.31 (119)");
-  assert.match(gradle, /versionName\s+'6\.6\.4'/);
+  assert.match(gradle, /versionName\s+'6\.6\.5'/);
 
   // Portal checkboxes default OFF (GSTR-2B, E-Com) & no auto-expand dropdown on fetch completion.
   // Auto-Next Serial Captcha & Drive-save options are REMOVED from the UI; Fetched Progress
