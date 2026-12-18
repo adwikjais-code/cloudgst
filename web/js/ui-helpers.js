@@ -136,3 +136,22 @@
         });
       }, true);
     })();
+
+    // 🔐 Header menu phone/APK par screen ke bahar na jaye — position screen ke andar rakho
+    (function () {
+      var wrap = document.getElementById("headerMoreWrap");
+      var btn = document.getElementById("headerMoreBtn");
+      var menu = document.getElementById("headerMoreMenu");
+      if (!wrap || !btn || !menu) return;
+      function place() {
+        if (menu.classList.contains("hidden")) return;
+        var w = wrap.getBoundingClientRect();
+        var mw = menu.offsetWidth;
+        var vw = document.documentElement.clientWidth;
+        var left = Math.max(8 - w.left, Math.min(w.width - mw, vw - 8 - mw - w.left));
+        menu.style.left = left + "px";
+        menu.style.right = "auto";
+      }
+      btn.addEventListener("click", place);
+      window.addEventListener("resize", place);
+    })();
