@@ -205,6 +205,27 @@ test("built assets/app matches web/ sources, embeds APPS_SCRIPT_AppSync.gs, and 
   assert.ok(trackerJs.includes("vendor/pdf.worker.min.js"), "PDF.js worker must load locally");
 });
 
+test("Client Directory: GSTIN & Portal ID swipe toggle (default hidden, choice saved)", () => {
+  const webIndex = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const trackerJs = fs.readFileSync(path.join(WEB_DIR, "js", "tracker-and-sync.js"), "utf8");
+  const css = fs.readFileSync(path.join(WEB_DIR, "css", "design-system.css"), "utf8");
+
+  // User: "Client Directory" ke bagal swipe button — ON karo to GSTIN & Portal ID column visible
+  assert.ok(webIndex.includes('id="gstinColToggleBtn"'), "Client Directory header must have the swipe toggle next to the title");
+  assert.ok(webIndex.includes('id="gstinColToggleKnob"'), "toggle must have the sliding knob");
+  assert.ok(webIndex.includes('class="col-gstin py-3 px-2">GSTIN &amp; Portal ID'), "GSTIN & Portal ID column header must keep its col-gstin class");
+
+  // Default hidden + localStorage me save
+  assert.match(trackerJs, /cd_gstin_col_v1";\s*\n\s*let vis = false;/, "toggle must default to hidden (vis=false)");
+  assert.match(trackerJs, /gstinColToggleBtn/, "toggle button must be wired in tracker-and-sync.js");
+  assert.ok(trackerJs.includes('classList.toggle("gstin-col-off", !vis)'), "JS must flip the column-off class");
+  assert.match(trackerJs, /localStorage\.setItem\(K, vis \? "1" : "0"\)/, "choice must persist across reloads");
+
+  // CSS dono layouts me hide kare (desktop table + tablet grid) aur grid me hole na chhode
+  assert.match(css, /#clientDirectoryTable\.gstin-col-off \.col-gstin\s*\{\s*display:\s*none/, "CSS must hide .col-gstin (th + td) when toggle is off");
+  assert.match(css, /#clientDirectoryTable\.gstin-col-off tbody tr\.client-dir-row\s*\{[^}]*grid-template-areas/, "tablet grid must reflow without the gstin area (no empty hole)");
+});
+
 test("gstr2b-parser: gpMergePortalSaveData keeps failed/NOT_GENERATED flags accurately across retries", () => {
   const period = "2026-27 / 11";
 

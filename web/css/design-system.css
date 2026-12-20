@@ -249,6 +249,8 @@
       box-sizing: border-box;
       width: 100%;
     }
+    /* Client Directory: GSTIN & Portal ID swipe toggle — default hidden, class se column hide */
+    #clientDirectoryTable.gstin-col-off .col-gstin { display: none; }
     @media (max-width: 1440px) {
       #pageTrackerMain {
         padding-left: 16px;
@@ -423,6 +425,13 @@
       #clientDirectoryTable td.col-sr { grid-area: sr; align-self: start; }
       #clientDirectoryTable td.col-client { grid-area: client; align-self: start; }
       #clientDirectoryTable td.col-gstin { grid-area: gstin; align-self: start; }
+      /* GSTIN column hidden ho to tablet grid me hole na bane — status row1 me span kare */
+      #clientDirectoryTable.gstin-col-off tbody tr.client-dir-row {
+        grid-template-areas:
+          "sr  client  status  status"
+          "sr  client  ref     due"
+          ".   rov     actions actions";
+      }
       #clientDirectoryTable td.col-ref { grid-area: ref; align-self: start; }
       #clientDirectoryTable td.col-status { grid-area: status; text-align: right !important; justify-self: end; align-self: start; }
       #clientDirectoryTable td.col-due { grid-area: due; text-align: right !important; justify-self: end; align-self: start; }
