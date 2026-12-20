@@ -297,6 +297,12 @@
       <div class="px-5 py-3.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex items-center gap-2">
           <span class="font-bold text-slate-800 text-sm">Client Directory</span>
+          <span class="inline-flex items-center gap-1.5 shrink-0" title="GSTIN & Portal ID column show/hide — default hidden, aapki choice save rehti hai">
+            <span class="text-[11px] font-semibold text-slate-600 whitespace-nowrap">GSTIN &amp; Portal ID</span>
+            <button id="gstinColToggleBtn" type="button" role="switch" aria-checked="false" aria-label="GSTIN and Portal ID column toggle" style="position:relative;display:inline-block;width:44px;height:24px;border-radius:9999px;background:#cbd5e1;border:0;padding:0;cursor:pointer;transition:background .2s;vertical-align:middle;">
+              <span id="gstinColToggleKnob" style="position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:9999px;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .2s;"></span>
+            </button>
+          </span>
           <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200"><span id="visibleClientCount">0</span> visible</span>
         </div>
       </div>

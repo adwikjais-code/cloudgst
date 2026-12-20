@@ -19,6 +19,29 @@
     }
     window.cgEsc = cgEsc;
 
+    // ===== Client Directory: GSTIN & Portal ID swipe toggle (default hidden, choice saved) =====
+    (function setupGstinColToggle() {
+      const table = document.getElementById("clientDirectoryTable");
+      const btn = document.getElementById("gstinColToggleBtn");
+      const knob = document.getElementById("gstinColToggleKnob");
+      if (!table || !btn) return;
+      const K = "cd_gstin_col_v1";
+      let vis = false;
+      try { vis = localStorage.getItem(K) === "1"; } catch (_) {}
+      const paint = () => {
+        table.classList.toggle("gstin-col-off", !vis);
+        btn.setAttribute("aria-checked", vis ? "true" : "false");
+        btn.style.background = vis ? "#10b981" : "#cbd5e1";
+        if (knob) knob.style.transform = vis ? "translateX(20px)" : "translateX(0)";
+      };
+      btn.addEventListener("click", () => {
+        vis = !vis;
+        try { localStorage.setItem(K, vis ? "1" : "0"); } catch (_) {}
+        paint();
+      });
+      paint();
+    })();
+
     function getLastSyncAt() { try { return Number(localStorage.getItem(LAST_SYNC_AT_KEY) || 0) || 0; } catch (e) { return 0; } }
     function setLastSyncAt(ts) { try { localStorage.setItem(LAST_SYNC_AT_KEY, String(ts || Date.now())); } catch (e) {} }
     function getLastSyncVer() { try { return String(localStorage.getItem(LAST_SYNC_VER_KEY) || "").trim(); } catch (e) { return ""; } }
