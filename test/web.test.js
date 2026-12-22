@@ -226,6 +226,21 @@ test("Client Directory: GSTIN & Portal ID swipe toggle (default hidden, choice s
   assert.match(css, /#clientDirectoryTable\.gstin-col-off tbody tr\.client-dir-row\s*\{[^}]*grid-template-areas/, "tablet grid must reflow without the gstin area (no empty hole)");
 });
 
+test("APK: portal-page Stop (Android-only) + GSTR-1 download par share option", () => {
+  const webIndex = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const portalJs = fs.readFileSync(path.join(WEB_DIR, "js", "portal-module.js"), "utf8");
+  const jsonGen = fs.readFileSync(path.join(WEB_DIR, "js", "json-generator.js"), "utf8");
+
+  // Stop button wapas web portal page par (APK), lekin visibility sirf Android — iOS/EXE ka UI na badle
+  assert.ok(webIndex.includes('id="gpStopAllBtn"'), "portal page must show the Stop button for the APK");
+  assert.match(portalJs, /getElementById\("gpStopAllBtn"\)/, "portal module must wire the portal-page Stop button");
+  assert.match(portalJs, /\/Android\/i\.test\(navigator\.userAgent/, "Stop visibility must be Android-only (iOS/EXE untouched)");
+
+  // GSTR-1 JSON download ke baad APK me native share sheet (WhatsApp) — sirf Android par
+  assert.match(jsonGen, /shareBase64\(fileName, btoa\(bin\)/, "GSTR-1 download must open the native share sheet on APK");
+  assert.match(jsonGen, /\/Android\/i\.test\(navigator\.userAgent/, "GSTR-1 share must be Android-only so iOS/EXE behavior stays unchanged");
+});
+
 test("gstr2b-parser: gpMergePortalSaveData keeps failed/NOT_GENERATED flags accurately across retries", () => {
   const period = "2026-27 / 11";
 
@@ -387,11 +402,11 @@ test("android & portal-module: 100% hidden phone mode preserves security/stabili
   // iOS GSTR-2B: json wait me live "portal processing" step surface ho (stuck na lage)
   assert.match(portalJs, /json_wait/, "portal module must surface iOS json_wait progress step");
 
-  // EXE bot: Stop sirf portal-window toolbar par (user ki exact placement) — web portal page par nahi
+  // Stop: EXE portal-window toolbar (Windows) + web portal page (APK, Android-only visibility) — dono jagah
   assert.match(portalJs, /__cgStopAllBotRuns/, "portal module must expose stop-all for the EXE toolbar Stop");
   assert.match(portalJs, /onBotStopped/, "portal module must listen for EXE portal-window Stop");
   assert.match(portalJs, /gpBotStopped/, "stop must also halt the auto-next queue");
-  assert.equal(webHtml.includes('id="gpStopAllBtn"'), false, "Stop must NOT live on the web portal page anymore");
+  assert.equal(webHtml.includes('id="gpStopAllBtn"'), true, "Stop must be back on the web portal page for the APK");
 
   // v6.0.2/v6.0.3: External physical keyboard blocks soft IME natively & Spacebar triggers next Fetch/Re-Fetch on Portal
   const manifest = fs.readFileSync(path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
