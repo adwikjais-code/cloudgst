@@ -4204,6 +4204,11 @@
             for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
             window.CloudGSTNative.saveBase64(fileName, btoa(bin));
             showToast(`⬇️ ${fileName} device me save ho raha hai!`);
+            // APK (Android WebView): save hote hi native share sheet — WhatsApp par JSON file attach.
+            // iOS/EXE ke paas shareBase64 hai par unka behavior na badle — sirf Android par chale.
+            if (typeof window.CloudGSTNative.shareBase64 === "function" && /Android/i.test(navigator.userAgent || "")) {
+              try { window.CloudGSTNative.shareBase64(fileName, btoa(bin), ""); } catch (_) {}
+            }
             return;
           }
           const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });

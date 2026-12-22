@@ -689,6 +689,17 @@
             }
           } catch (_) {}
         })();
+        // Portal-page Stop button (APK): active runs ke time visible — sirf Android par
+        // (iOS/EXE par hamesha hidden, unka UI/behavior jaisa tha waisa hi)
+        const _stopBtn = document.getElementById("gpStopAllBtn");
+        if (_stopBtn) {
+          const _ph = ["loading_cap", "captcha", "otp", "fetching", "saving"];
+          let _any = gpActiveFetches > 0;
+          if (!_any) gpRowState.forEach(s0 => { if (_ph.includes(s0.phase)) _any = true; });
+          const _isAndroid = /Android/i.test(navigator.userAgent || "");
+          _stopBtn.classList.toggle("hidden", !_isAndroid || !_any);
+          _stopBtn.onclick = () => { try { window.__cgStopAllBotRuns && window.__cgStopAllBotRuns(); } catch (_) {} };
+        }
 
         const fc = document.getElementById("gpKpiFetchedCount");
         const tc = document.getElementById("gpKpiTotalCount");
