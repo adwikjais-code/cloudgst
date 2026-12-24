@@ -27,18 +27,7 @@ let otpMonitor = null;
 let lastFocusedPortalWin = null;
 const openPortalWindows = new Set();
 let assetServer = null;
-let assetServer6 = null;
 let serverPort = PREFERRED_PORT;
-
-// ===== Windows Hello fingerprint lock (EXE) — flag userData me persist, startup par gate =====
-let bioLockEnabled = false;
-function bioLockFile() {
-  return path.join(app.getPath("userData"), "cg-biolock.json");
-}
-function loadBioLock() {
-  try { bioLockEnabled = !!JSON.parse(fs.readFileSync(bioLockFile(), "utf8")).enabled; }
-  catch (_) { bioLockEnabled = false; }
-}
 
 const phoneLogins = new Array(MAX_SLOTS).fill(null);
 const phoneFetches = new Array(MAX_SLOTS).fill(null);
@@ -125,20 +114,12 @@ function mimeFor(ext) {
 function startAssetServer(rootDir) {
   const absRoot = path.resolve(rootDir);
   return new Promise((resolve, reject) => {
-    const handler = (req, res) => {
+    const srv = http.createServer((req, res) => {
       try {
         let reqPath = String((req.url || "/").split("?")[0]);
         reqPath = decodeURIComponent(reqPath);
         if (!reqPath || reqPath === "/") reqPath = "/index.html";
         reqPath = reqPath.replace(/^\/+/, "");
-        // Windows Hello lock page (WebAuthn ko secure context chahiye — isliye server se hi serve)
-        if (reqPath === "__biolock.html") {
-          const lockHtml = fs.readFileSync(path.join(__dirname, "bio-lock.html"));
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": lockHtml.length, "Cache-Control": "no-cache" });
-          if (req.method === "HEAD") res.end();
-          else res.end(lockHtml);
-          return;
-        }
         const filePath = path.resolve(absRoot, reqPath);
         if (!filePath.startsWith(absRoot) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
           res.writeHead(404, { "Content-Type": "text/plain" });
@@ -157,19 +138,13 @@ function startAssetServer(rootDir) {
         res.writeHead(500, { "Content-Type": "text/plain" });
         res.end("Server Error");
       }
-    };
-    const srv = http.createServer(handler);
-    // IPv6 loopback (::1) bhi SAME port par — Windows "localhost" pehle ::1 maangta hai;
-    // bina iske lock page URL 127.0.0.1 par chala jata hai jahan Windows Hello (IP rpId) fail hota hai
-    const srv6 = http.createServer(handler);
-    srv6.on("error", () => {});
+    });
 
     srv.once("error", () => {
       srv.listen(0, "127.0.0.1", () => {
         const addr = srv.address();
         serverPort = (addr && addr.port) || PREFERRED_PORT;
         assetServer = srv;
-        try { assetServer6 = srv6; srv6.listen(serverPort, "::1"); } catch (_) {}
         resolve(`http://127.0.0.1:${serverPort}/index.html`);
       });
     });
@@ -177,7 +152,6 @@ function startAssetServer(rootDir) {
     srv.listen(PREFERRED_PORT, "127.0.0.1", () => {
       serverPort = PREFERRED_PORT;
       assetServer = srv;
-      try { assetServer6 = srv6; srv6.listen(PREFERRED_PORT, "::1"); } catch (_) {}
       resolve(`http://127.0.0.1:${serverPort}/index.html`);
     });
   });
@@ -319,23 +293,6 @@ function initOtpSystem() {
 function registerIpc() {
   ipcMain.on("cg:appVersion", (ev) => {
     ev.returnValue = APP_VERSION;
-  });
-
-  // Windows Hello fingerprint lock (EXE)
-  ipcMain.on("cg:bioLockEnabled", (ev) => {
-    ev.returnValue = bioLockEnabled;
-  });
-  ipcMain.on("cg:setBioLock", (_ev, enable) => {
-    bioLockEnabled = !!enable;
-    try { fs.writeFileSync(bioLockFile(), JSON.stringify({ enabled: bioLockEnabled })); } catch (_) {}
-  });
-  ipcMain.on("cg:bioUnlocked", () => {
-    try {
-      bioUnlockedFlag = true;
-      if (bioLockWin && !bioLockWin.isDestroyed()) { try { bioLockWin.close(); } catch (_) {} }
-      // App peeche pehle se loaded hai — bas reveal = mobile jaisa instant unlock
-      if (mainWin && !mainWin.isDestroyed()) { mainWin.show(); mainWin.focus(); }
-    } catch (_) {}
   });
 
   ipcMain.on("cg:phoneLoginStartSlot", (ev, arg) => {
@@ -996,56 +953,6 @@ async function createMainWindow() {
   }
 }
 
-let bioLockWin = null;
-let bioUnlockedFlag = false;
-
-/** Mobile-style overlay: main app peeche hidden load hota hai; ye chhoti lock window upar Windows Hello leti hai. */
-function createBioLockWindow() {
-  try {
-    const lockWin = new BrowserWindow({
-      width: 470,
-      height: 620,
-      resizable: false,
-      minimizable: false,
-      maximizable: false,
-      title: "CloudGST Locked",
-      backgroundColor: "#12265C",
-      autoHideMenuBar: true,
-      show: false,
-      webPreferences: {
-        preload: path.join(__dirname, "preload.js"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false
-      }
-    });
-    bioLockWin = lockWin;
-    let fails = 0;
-    lockWin.webContents.on("did-fail-load", (_ev, _code, _desc, failedUrl) => {
-      try {
-        if (String(failedUrl || "").indexOf("__biolock") === -1) return;
-        fails++;
-        if (fails === 1) { lockWin.loadURL(`http://127.0.0.1:${serverPort}/__biolock.html`).catch(() => {}); return; }
-        // Load hi nahi hua — fail-open (never brick): app dikhao
-        bioUnlockedFlag = true;
-        if (mainWin && !mainWin.isDestroyed()) { mainWin.show(); mainWin.focus(); }
-        try { lockWin.close(); } catch (_) {}
-      } catch (_) {}
-    });
-    lockWin.once("ready-to-show", () => { try { lockWin.show(); lockWin.focus(); lockWin.moveTop(); } catch (_) {} });
-    lockWin.loadURL(`http://localhost:${serverPort}/__biolock.html`).catch(() => {});
-    lockWin.on("closed", () => {
-      bioLockWin = null;
-      // Bina unlock lock band = app quit (bypass nahi — Android "App band karein" jaisa)
-      if (!bioUnlockedFlag && !appIsQuitting) { try { app.quit(); } catch (_) {} }
-    });
-  } catch (_) {
-    // Lock window bana hi nahi paya — fail-open, app dikhao (never brick)
-    bioUnlockedFlag = true;
-    try { if (mainWin && !mainWin.isDestroyed()) { mainWin.show(); mainWin.focus(); } } catch (_) {}
-  }
-}
-
 async function createMainWindowInstance() {
   const indexUrl = (assetServer && assetServer.listening)
     ? `http://127.0.0.1:${serverPort}/index.html`
@@ -1060,7 +967,6 @@ async function createMainWindowInstance() {
     icon: resolveIconPath(),
     autoHideMenuBar: true,
     backgroundColor: "#12265C",
-    show: !bioLockEnabled, // locked = app peeche hidden load hota hai (mobile jaisa instant reveal)
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -1070,7 +976,6 @@ async function createMainWindowInstance() {
   });
 
   win.webContents.on("did-finish-load", () => {
-    try { if ((win.webContents.getURL() || "").indexOf("__biolock") !== -1) return; } catch (_) {}
     const initOtpStatus = otpStore ? String(otpStore.status || "Stopped") : "";
     win.webContents
       .executeJavaScript(
@@ -1148,9 +1053,7 @@ async function createMainWindowInstance() {
     } catch (_) {}
   });
 
-  // Mobile jaisa superfast: app PEECHE turant load hota hai; lock alag chhoti window me (upar)
   win.loadURL(indexUrl).catch(() => {});
-  if (bioLockEnabled) createBioLockWindow();
   mainWin = win;
   win.once("closed", () => {
     if (mainWin === win) mainWin = null;
@@ -1165,11 +1068,6 @@ if (!gotLock) {
     if (appIsQuitting) return;
     try {
       if (mainWin && !mainWin.isDestroyed()) {
-        // Lock chal raha hai toh taskbar/second-instance se app mat dikhao (bypass nahi)
-        if (bioLockEnabled && !bioUnlockedFlag) {
-          try { if (bioLockWin && !bioLockWin.isDestroyed()) { bioLockWin.show(); bioLockWin.focus(); } } catch (_) {}
-          return;
-        }
         if (mainWin.isMinimized()) mainWin.restore();
         mainWin.show();
         mainWin.focus();
@@ -1187,7 +1085,6 @@ if (!gotLock) {
     if (process.platform === "win32" && !registrationApp && typeof app.setAppUserModelId === "function") {
       app.setAppUserModelId("com.cloudgst.desktop");
     }
-    loadBioLock();
     initOtpSystem();
     registerIpc();
     return createMainWindow();
@@ -1208,7 +1105,6 @@ if (!gotLock) {
     }
     try {
       if (assetServer) assetServer.close();
-      if (assetServer6) { try { assetServer6.close(); } catch (_) {} }
     } catch (_) {}
   });
 

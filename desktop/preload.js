@@ -4,23 +4,12 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const MAX_SLOTS = 5;
 
-// ===== Windows Hello (WebAuthn) — availability check async hai, preload start par chala kar cache karo =====
-let cgBioAvail = "none";
-try {
-  if (typeof PublicKeyCredential !== "undefined" && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
-    Promise.resolve(PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())
-      .then((ok) => { if (ok) cgBioAvail = "fingerprint"; })
-      .catch(() => {});
-  }
-} catch (_) {}
-
 contextBridge.exposeInMainWorld("CloudGSTNative", {
   appVersion: () => ipcRenderer.sendSync("cg:appVersion"),
-  hasBiometric: () => cgBioAvail === "fingerprint",
-  bioStatus: () => cgBioAvail,
-  isBioLockEnabled: () => { try { return !!ipcRenderer.sendSync("cg:bioLockEnabled"); } catch (_) { return false; } },
-  setBioLock: (enable) => { try { ipcRenderer.send("cg:setBioLock", !!enable); } catch (_) {} },
-  bioUnlockDone: () => { try { ipcRenderer.send("cg:bioUnlocked"); } catch (_) {} },
+  hasBiometric: () => false,
+  bioStatus: () => "none",
+  isBioLockEnabled: () => false,
+  setBioLock: () => {},
   resetRegistration: () => ipcRenderer.invoke("cg:resetRegistration"),
   saveBase64: (name, b64) => ipcRenderer.send("cg:saveBase64", { name: String(name || "file"), b64: String(b64 || "") }),
   shareBase64: (name, b64, text) =>
