@@ -1011,7 +1011,6 @@ function createBioLockWindow() {
       title: "CloudGST Locked",
       backgroundColor: "#12265C",
       autoHideMenuBar: true,
-      alwaysOnTop: true,
       show: false,
       webPreferences: {
         preload: path.join(__dirname, "preload.js"),
@@ -1033,7 +1032,7 @@ function createBioLockWindow() {
         try { lockWin.close(); } catch (_) {}
       } catch (_) {}
     });
-    lockWin.once("ready-to-show", () => { try { lockWin.show(); } catch (_) {} });
+    lockWin.once("ready-to-show", () => { try { lockWin.show(); lockWin.focus(); lockWin.moveTop(); } catch (_) {} });
     lockWin.loadURL(`http://localhost:${serverPort}/__biolock.html`).catch(() => {});
     lockWin.on("closed", () => {
       bioLockWin = null;

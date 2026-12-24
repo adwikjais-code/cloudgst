@@ -284,6 +284,8 @@ describe("Desktop OTP packaging & IPC wiring", () => {
     assert.ok(lockPage.includes('location.hostname !== "localhost"'), "IP-origin (degraded) page must auto-unlock instead of failing on rpId");
     assert.ok(lockPage.includes("autoVerify"), "lock page must auto-trigger the Hello prompt on load (mobile-jaisa zero-click unlock)");
     assert.ok(lockPage.includes('verify(true)'), "auto path must run verify in auto mode (silent fallback to button)");
+    assert.ok(lockPage.includes('addEventListener("focus"'), "auto-verify must re-fire on window focus so the prompt is never left behind");
+    assert.equal(main.includes("alwaysOnTop: true"), false, "lock window must NOT be topmost — Windows Hello prompt ko upar aane dena hai");
 
     // server dono loopback par bind ho — localhost (WebAuthn rpId) hamesha load ho
     assert.ok(main.includes('"::1"'), "asset server must also listen on IPv6 loopback (::1) so localhost loads reliably");

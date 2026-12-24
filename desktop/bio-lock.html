@@ -27,7 +27,7 @@
     <h1>CloudGST Locked</h1>
     <p class="sub">App peeche turant load ho raha hai — <b>Windows Hello prompt</b> ke saath finger lagate hi <b>instant unlock</b>.</p>
     <button id="unlockBtn" type="button" disabled>👆 Fingerprint se Unlock karein</button>
-    <div id="status">Windows Hello turant khul raha hai…</div>
+    <div id="status">👆 Windows Hello prompt khul raha hai — finger lagayein…</div>
     <div class="hint">Prompt na aaye toh neeche button / poora card tap karein. Hello set: Settings → Accounts → Sign-in options.</div>
   </div>
 <script>
@@ -145,6 +145,9 @@
 
   // Auto-verify TURANT (availability result ka wait nahi) — jaise phone/tab par unlock hota hai
   autoVerify();
+
+  // Window dobara focus aaye toh auto-verify re-fire — Hello prompt kabhi peeche na rahe
+  window.addEventListener("focus", function () { if (!busy && !unlocked) autoVerify(); });
 
   btn.addEventListener("click", function (e) { e.stopPropagation(); verify(false); });
   card.addEventListener("click", function () { verify(false); }); // fallback: poora card = bada touch target
