@@ -9,13 +9,14 @@
   .card { text-align: center; padding: 40px 48px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14); border-radius: 20px; box-shadow: 0 18px 50px rgba(0,0,0,.4); max-width: 430px; cursor: pointer; transition: border-color .15s, transform .1s; }
   .card:hover { border-color: rgba(96,165,250,.55); }
   .card:active { transform: scale(.995); }
-  .fp { font-size: 56px; line-height: 1; margin-bottom: 14px; }
+  .fp { font-size: 56px; line-height: 1; margin-bottom: 14px; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.08); opacity: .82; } }
   h1 { font-size: 20px; font-weight: 800; margin-bottom: 6px; color: #fff; }
   p.sub { font-size: 13px; opacity: .8; margin-bottom: 22px; line-height: 1.5; }
-  #unlockBtn { width: 100%; padding: 16px 18px; font-size: 16px; font-weight: 800; color: #fff; background: #2563EB; border: 0; border-radius: 12px; cursor: pointer; transition: background .15s, transform .1s; }
+  #unlockBtn { width: 100%; padding: 16px 18px; font-size: 16px; font-weight: 800; color: #fff; background: #2563EB; border: 0; border-radius: 12px; cursor: pointer; transition: background .15s, transform .1s, opacity .15s; }
   #unlockBtn:hover { background: #1D4ED8; }
   #unlockBtn:active { transform: scale(.98); }
-  #unlockBtn:disabled { opacity: .6; cursor: wait; }
+  #unlockBtn:disabled { opacity: .55; cursor: wait; }
   #status { margin-top: 16px; font-size: 12.5px; min-height: 34px; opacity: .88; line-height: 1.5; }
   .hint { margin-top: 10px; font-size: 11.5px; opacity: .55; line-height: 1.45; }
 </style>
@@ -24,10 +25,10 @@
   <div class="card" id="card">
     <div class="fp">👆</div>
     <h1>CloudGST Locked</h1>
-    <p class="sub">Fingerprint lock ON hai — <b>button / card par touch karein</b>, seedha <b>Windows Hello</b> prompt khulega.</p>
+    <p class="sub">Fingerprint lock ON — <b>Windows Hello ka prompt turant khul raha hai</b>, finger lagate hi app unlock.</p>
     <button id="unlockBtn" type="button" disabled>👆 Fingerprint se Unlock karein</button>
-    <div id="status">Windows Hello check ho raha hai…</div>
-    <div class="hint">Hello set karna hai? Settings → Accounts → Sign-in options → Fingerprint (Windows Hello).</div>
+    <div id="status">Windows Hello turant khul raha hai…</div>
+    <div class="hint">Prompt na aaye toh neeche button / poora card tap karein. Hello set: Settings → Accounts → Sign-in options.</div>
   </div>
 <script>
 (function () {
@@ -36,6 +37,7 @@
   var card = document.getElementById("card");
   var CRED_KEY = "cg_win_hello_cred_v1";
   var busy = false;
+  var unlocked = false;
 
   function status(t) { statusEl.textContent = t; }
   function toB64(buf) { var b = new Uint8Array(buf), s = ""; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
@@ -44,6 +46,8 @@
   function storeCred(id) { try { localStorage.setItem(CRED_KEY, id); } catch (_) {} }
 
   function unlockDone() {
+    if (unlocked) return;
+    unlocked = true;
     try {
       if (window.CloudGSTNative && typeof window.CloudGSTNative.bioUnlockDone === "function") {
         window.CloudGSTNative.bioUnlockDone();
@@ -62,7 +66,7 @@
   }
 
   function helloCreate() {
-    // Pehli baar: naya Windows Hello credential banao — prompt HAMESHA guaranteed
+    // Pehli baar: naya Windows Hello credential — prompt HAMESHA guaranteed
     return navigator.credentials.create({
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -90,24 +94,36 @@
     }).then(function (cred) { return !!cred; });
   }
 
-  function verify() {
-    if (busy) return;
+  function verify(isAuto) {
+    if (busy || unlocked) return;
     busy = true;
     btn.disabled = true;
-    status("👆 Windows Hello prompt khul raha hai — apna fingerprint lagayein…");
+    if (!isAuto) status("👆 Windows Hello prompt khul raha hai — apna fingerprint lagayein…");
     var stored = loadCred();
     var chain = stored
       ? helloGet(stored).catch(function () { return helloCreate(); }) // stored cred delete ho gayi toh dobara enroll
       : helloCreate();
     chain.then(function (ok) {
       if (ok) { status("✅ Verified — app khul raha hai…"); unlockDone(); return; }
-      status("❌ Verify nahi hua — dobara button dabayein.");
-      busy = false; btn.disabled = false;
+      busy = false;
+      if (isAuto) { status("👆 Fingerprint ke liye button / card par touch karein."); btn.disabled = false; return; }
+      status("❌ Verify nahi hua — dobara try karein.");
+      btn.disabled = false;
     }).catch(function (err) {
+      busy = false;
+      if (isAuto) {
+        // Browser ne auto-prompt ke liye user-gesture maanga — fallback button enable (silent, koi ugly error nahi)
+        status("👆 Fingerprint ke liye button / card par touch karein.");
+        btn.disabled = false;
+        return;
+      }
       status("❌ " + ((err && (err.name + (err.message ? ": " + err.message : ""))) || "Fingerprint chala nahi") + " — dobara try karein.");
-      busy = false; btn.disabled = false;
+      btn.disabled = false;
     });
   }
+
+  // ===== MOBILE JAISA SUPERFAST: page load par hi turant Hello prompt (zero-click) =====
+  function autoVerify() { verify(true); }
 
   function onAvail(ok) {
     if (!ok) {
@@ -116,7 +132,8 @@
       setTimeout(unlockDone, 2600);
       return;
     }
-    status("Taiyar hai — button ya poora card par touch karein.");
+    if (busy || unlocked) return; // auto-verify chal rahi hai / ho chuka — UI mat chedo
+    status("👆 Fingerprint ke liye button / card par touch karein.");
     btn.disabled = false;
     try { btn.focus(); } catch (_) {}
   }
@@ -126,9 +143,12 @@
     else { PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(onAvail).catch(function () { onAvail(false); }); }
   } catch (_) { onAvail(false); }
 
-  btn.addEventListener("click", function (e) { e.stopPropagation(); verify(); });
-  card.addEventListener("click", verify); // poora card = bada touch target (busy guard double-run rokta hai)
-  document.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); verify(); } });
+  // Auto-verify TURANT (availability result ka wait nahi) — jaise phone/tab par unlock hota hai
+  autoVerify();
+
+  btn.addEventListener("click", function (e) { e.stopPropagation(); verify(false); });
+  card.addEventListener("click", function () { verify(false); }); // fallback: poora card = bada touch target
+  document.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); verify(false); } });
 })();
 </script>
 </body>
