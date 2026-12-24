@@ -27,6 +27,7 @@ let otpMonitor = null;
 let lastFocusedPortalWin = null;
 const openPortalWindows = new Set();
 let assetServer = null;
+let assetServer6 = null;
 let serverPort = PREFERRED_PORT;
 
 // ===== Windows Hello fingerprint lock (EXE) — flag userData me persist, startup par gate =====
@@ -124,7 +125,7 @@ function mimeFor(ext) {
 function startAssetServer(rootDir) {
   const absRoot = path.resolve(rootDir);
   return new Promise((resolve, reject) => {
-    const srv = http.createServer((req, res) => {
+    const handler = (req, res) => {
       try {
         let reqPath = String((req.url || "/").split("?")[0]);
         reqPath = decodeURIComponent(reqPath);
@@ -156,13 +157,19 @@ function startAssetServer(rootDir) {
         res.writeHead(500, { "Content-Type": "text/plain" });
         res.end("Server Error");
       }
-    });
+    };
+    const srv = http.createServer(handler);
+    // IPv6 loopback (::1) bhi SAME port par — Windows "localhost" pehle ::1 maangta hai;
+    // bina iske lock page URL 127.0.0.1 par chala jata hai jahan Windows Hello (IP rpId) fail hota hai
+    const srv6 = http.createServer(handler);
+    srv6.on("error", () => {});
 
     srv.once("error", () => {
       srv.listen(0, "127.0.0.1", () => {
         const addr = srv.address();
         serverPort = (addr && addr.port) || PREFERRED_PORT;
         assetServer = srv;
+        try { assetServer6 = srv6; srv6.listen(serverPort, "::1"); } catch (_) {}
         resolve(`http://127.0.0.1:${serverPort}/index.html`);
       });
     });
@@ -170,6 +177,7 @@ function startAssetServer(rootDir) {
     srv.listen(PREFERRED_PORT, "127.0.0.1", () => {
       serverPort = PREFERRED_PORT;
       assetServer = srv;
+      try { assetServer6 = srv6; srv6.listen(PREFERRED_PORT, "::1"); } catch (_) {}
       resolve(`http://127.0.0.1:${serverPort}/index.html`);
     });
   });
@@ -1152,6 +1160,7 @@ if (!gotLock) {
     }
     try {
       if (assetServer) assetServer.close();
+      if (assetServer6) { try { assetServer6.close(); } catch (_) {} }
     } catch (_) {}
   });
 

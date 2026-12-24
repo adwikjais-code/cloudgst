@@ -271,11 +271,17 @@ describe("Desktop OTP packaging & IPC wiring", () => {
     assert.ok(main.includes('reqPath === "__biolock.html"'), "asset server must serve the lock page");
     assert.ok(main.includes("bioLockEnabled ? `http://localhost:"), "startup load must be gated by the bioLock flag");
 
-    // lock page: WebAuthn get + required user verification + never-brick fallback
-    assert.ok(lockPage.includes("credentials.get"), "lock page must trigger Windows Hello via WebAuthn get()");
+    // lock page: WebAuthn create (pehli baar — guaranteed prompt) + get (stored cred) + never-brick
+    assert.ok(lockPage.includes("credentials.create"), "lock page must enroll via create() on first use so the Hello prompt is guaranteed");
+    assert.ok(lockPage.includes("credentials.get"), "lock page must unlock via WebAuthn get() with the stored Hello credential");
+    assert.ok(lockPage.includes("allowCredentials"), "subsequent unlocks must present the stored credential id");
     assert.ok(lockPage.includes('userVerification: "required"'), "lock page must require user verification (fingerprint/Hello)");
     assert.ok(lockPage.includes("bioUnlockDone"), "lock page must call the unlock bridge on success");
     assert.ok(lockPage.includes("isUserVerifyingPlatformAuthenticatorAvailable"), "lock page must auto-open when Hello is unavailable (never brick)");
+    assert.ok(lockPage.includes('location.hostname !== "localhost"'), "IP-origin (degraded) page must auto-unlock instead of failing on rpId");
+
+    // server dono loopback par bind ho — localhost (WebAuthn rpId) hamesha load ho
+    assert.ok(main.includes('"::1"'), "asset server must also listen on IPv6 loopback (::1) so localhost loads reliably");
 
     // electron-builder package kare lock page ko (config "build.files" me hoti hai)
     assert.ok(((pkg.build && pkg.build.files) || []).includes("bio-lock.html"), "electron-builder build.files must include bio-lock.html");
