@@ -331,9 +331,10 @@ function registerIpc() {
   });
   ipcMain.on("cg:bioUnlocked", () => {
     try {
-      if (mainWin && !mainWin.isDestroyed()) {
-        mainWin.loadURL(`http://127.0.0.1:${serverPort}/index.html`).catch(() => {});
-      }
+      bioUnlockedFlag = true;
+      if (bioLockWin && !bioLockWin.isDestroyed()) { try { bioLockWin.close(); } catch (_) {} }
+      // App peeche pehle se loaded hai — bas reveal = mobile jaisa instant unlock
+      if (mainWin && !mainWin.isDestroyed()) { mainWin.show(); mainWin.focus(); }
     } catch (_) {}
   });
 
@@ -995,6 +996,57 @@ async function createMainWindow() {
   }
 }
 
+let bioLockWin = null;
+let bioUnlockedFlag = false;
+
+/** Mobile-style overlay: main app peeche hidden load hota hai; ye chhoti lock window upar Windows Hello leti hai. */
+function createBioLockWindow() {
+  try {
+    const lockWin = new BrowserWindow({
+      width: 470,
+      height: 620,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      title: "CloudGST Locked",
+      backgroundColor: "#12265C",
+      autoHideMenuBar: true,
+      alwaysOnTop: true,
+      show: false,
+      webPreferences: {
+        preload: path.join(__dirname, "preload.js"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false
+      }
+    });
+    bioLockWin = lockWin;
+    let fails = 0;
+    lockWin.webContents.on("did-fail-load", (_ev, _code, _desc, failedUrl) => {
+      try {
+        if (String(failedUrl || "").indexOf("__biolock") === -1) return;
+        fails++;
+        if (fails === 1) { lockWin.loadURL(`http://127.0.0.1:${serverPort}/__biolock.html`).catch(() => {}); return; }
+        // Load hi nahi hua — fail-open (never brick): app dikhao
+        bioUnlockedFlag = true;
+        if (mainWin && !mainWin.isDestroyed()) { mainWin.show(); mainWin.focus(); }
+        try { lockWin.close(); } catch (_) {}
+      } catch (_) {}
+    });
+    lockWin.once("ready-to-show", () => { try { lockWin.show(); } catch (_) {} });
+    lockWin.loadURL(`http://localhost:${serverPort}/__biolock.html`).catch(() => {});
+    lockWin.on("closed", () => {
+      bioLockWin = null;
+      // Bina unlock lock band = app quit (bypass nahi — Android "App band karein" jaisa)
+      if (!bioUnlockedFlag && !appIsQuitting) { try { app.quit(); } catch (_) {} }
+    });
+  } catch (_) {
+    // Lock window bana hi nahi paya — fail-open, app dikhao (never brick)
+    bioUnlockedFlag = true;
+    try { if (mainWin && !mainWin.isDestroyed()) { mainWin.show(); mainWin.focus(); } } catch (_) {}
+  }
+}
+
 async function createMainWindowInstance() {
   const indexUrl = (assetServer && assetServer.listening)
     ? `http://127.0.0.1:${serverPort}/index.html`
@@ -1009,6 +1061,7 @@ async function createMainWindowInstance() {
     icon: resolveIconPath(),
     autoHideMenuBar: true,
     backgroundColor: "#12265C",
+    show: !bioLockEnabled, // locked = app peeche hidden load hota hai (mobile jaisa instant reveal)
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -1071,16 +1124,6 @@ async function createMainWindowInstance() {
     return { action: "deny" };
   });
 
-  // Lock page localhost par load na ho (IPv6 fallback issue) toh 127.0.0.1 par retry
-  let bioLockRetried = false;
-  win.webContents.on("did-fail-load", (_ev, _code, _desc, failedUrl) => {
-    try {
-      if (!bioLockEnabled || bioLockRetried || String(failedUrl || "").indexOf("__biolock") === -1) return;
-      bioLockRetried = true;
-      win.loadURL(`http://127.0.0.1:${serverPort}/__biolock.html`).catch(() => {});
-    } catch (_) {}
-  });
-
   win.webContents.on("will-navigate", (ev, url) => {
     if (!url.startsWith(`http://127.0.0.1:${serverPort}/`)) {
       ev.preventDefault();
@@ -1106,8 +1149,9 @@ async function createMainWindowInstance() {
     } catch (_) {}
   });
 
-  const startUrl = bioLockEnabled ? `http://localhost:${serverPort}/__biolock.html` : indexUrl;
-  win.loadURL(startUrl).catch(() => {});
+  // Mobile jaisa superfast: app PEECHE turant load hota hai; lock alag chhoti window me (upar)
+  win.loadURL(indexUrl).catch(() => {});
+  if (bioLockEnabled) createBioLockWindow();
   mainWin = win;
   win.once("closed", () => {
     if (mainWin === win) mainWin = null;
@@ -1122,6 +1166,11 @@ if (!gotLock) {
     if (appIsQuitting) return;
     try {
       if (mainWin && !mainWin.isDestroyed()) {
+        // Lock chal raha hai toh taskbar/second-instance se app mat dikhao (bypass nahi)
+        if (bioLockEnabled && !bioUnlockedFlag) {
+          try { if (bioLockWin && !bioLockWin.isDestroyed()) { bioLockWin.show(); bioLockWin.focus(); } } catch (_) {}
+          return;
+        }
         if (mainWin.isMinimized()) mainWin.restore();
         mainWin.show();
         mainWin.focus();
