@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: windows-v6.6.17
+  RELEASE_TAG: windows-v6.6.18
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -105,7 +105,7 @@ jobs:
           test -f desktop/dist/CloudGST-Setup.exe
           test -f desktop/dist/CloudGST-Portable.exe
           cat > notes_win.md <<'EOF'
-          ## v6.6.17: fingerprint ke baad app password auto-fill
+          ## v6.6.18: faster fingerprint popup
 
           - **Fingerprint lock**: App kholte hi Windows Hello fingerprint prompt — ungli lagate hi app turant unlock (native UserConsentVerifier).
           - **Auto re-lock**: 10 minute idle = app dobara lock; PC lock-screen par bhi app lock; dobara EXE click par hi prompt.
@@ -126,5 +126,5 @@ jobs:
             "desktop/dist/CloudGST-Setup.exe" \
             "desktop/dist/CloudGST-Portable.exe" \
             --target "$GITHUB_SHA" \
-            --title "v6.6.17: fingerprint ke baad app password auto-fill" \
+            --title "v6.6.18: faster fingerprint popup" \
             --notes-file notes_win.md
