@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { app, BrowserWindow, dialog, powerMonitor, safeStorage } = require("electron");
-const { execFile } = require("child_process");
+const { spawn } = require("child_process");
 
 const IDLE_LOCK_SECONDS = 600; // 10 minute tak PC par koi kaam nahi = lock
 
@@ -23,9 +23,9 @@ try {
   $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
   function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $null = $t.Wait(-1); $t.Result }
-  $av = Await ([Windows.Security.Credentials.UI.UserConsentVerifier]::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])
-  if ("$av" -ne 'Available') { Write-Output "NA:$av"; exit }
-  Add-Type -TypeDefinition @'
+  $dll = Join-Path $env:LOCALAPPDATA 'cloudgst-hello-v1.dll'
+  if (-not (Test-Path $dll)) {
+  Add-Type -OutputAssembly $dll -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -40,22 +40,39 @@ public static class Hello {
   }
 }
 '@
+  }
+  Add-Type -Path $dll
   $resType = [Windows.Security.Credentials.UI.UserConsentVerificationResult]
   $iid = ([Windows.Foundation.IAsyncOperation\`1[Windows.Security.Credentials.UI.UserConsentVerificationResult]]).GUID
-  $op = [Hello]::Ask([Windows.Security.Credentials.UI.UserConsentVerifier], [IntPtr]__HWND__, 'CloudGST kholne ke liye ungli lagayein', $iid)
+  $hwnd = [long][Console]::In.ReadLine() # window tayyar hone tak yahin ruko
+  $op = [Hello]::Ask([Windows.Security.Credentials.UI.UserConsentVerifier], [IntPtr]$hwnd, 'CloudGST kholne ke liye ungli lagayein', $iid)
   Write-Output (Await $op $resType)
 } catch { Write-Output "ERR:$($_.Exception.Message)" }
 `;
 
+let warm = null;
+
+function startHello() {
+  const encoded = Buffer.from(PS, "utf16le").toString("base64");
+  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+    { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stdin.on("error", () => {});
+  child.done = new Promise((resolve) => {
+    child.on("error", (e) => resolve("ERR:" + e.message));
+    child.on("close", () => resolve(out.trim() || "ERR:PowerShell se jawab nahi mila"));
+  });
+  return child;
+}
+
 function askHello(win) {
   const buf = win.getNativeWindowHandle();
   const hwnd = buf.length >= 8 ? buf.readBigUInt64LE(0).toString() : String(buf.readUInt32LE(0));
-  const encoded = Buffer.from(PS.replace("__HWND__", hwnd), "utf16le").toString("base64");
-  return new Promise((resolve) => {
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-      { windowsHide: true },
-      (err, stdout) => resolve(err ? "ERR:" + err.message : String(stdout).trim()));
-  });
+  const child = warm && warm.exitCode === null ? warm : startHello();
+  warm = null;
+  child.stdin.end(hwnd + "\n");
+  return child.done;
 }
 
 const PAGE = "data:text/html;charset=utf-8," + encodeURIComponent(
@@ -71,7 +88,7 @@ async function verify() {
   const result = await askHello(lockWin);
   busy = false;
   if (result === "Verified") return unlock();
-  if (/^NA:(NotConfiguredForUser|DeviceNotPresent|DisabledByPolicy)$/.test(result)) {
+  if (/^(NotConfiguredForUser|DeviceNotPresent|DisabledByPolicy)$/.test(result)) {
     dialog.showMessageBoxSync({ type: "warning", title: "CloudGST",
       message: "Windows Hello set nahi hai, isliye lock band hai.",
       detail: "Settings > Accounts > Sign-in options me fingerprint aur PIN set karein. (" + result + ")" });
@@ -171,7 +188,7 @@ async function autoPassword(wc) {
   } catch (_) {}
 }
 
-app.on("before-quit", () => { quitting = true; });
+app.on("before-quit", () => { quitting = true; if (warm) warm.kill(); });
 app.on("browser-window-created", (_ev, w) => {
   if (creatingLock) return;
   w.webContents.on("did-finish-load", () => autoPassword(w.webContents));
@@ -184,6 +201,7 @@ if (process.platform !== "win32") {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  warm = startHello(); // app load hone ke saath-saath tayyari
   app.on("second-instance", () => { if (locked && lockWin) verify(); });
   app.whenReady().then(() => {
     showLock();
