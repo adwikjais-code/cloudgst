@@ -1,6 +1,8 @@
 "use strict";
 // CloudGST fingerprint lock (Windows Hello). package.json "main" isi file par point karta hai.
-const { app, BrowserWindow, dialog, powerMonitor } = require("electron");
+const fs = require("fs");
+const path = require("path");
+const { app, BrowserWindow, dialog, powerMonitor, safeStorage } = require("electron");
 const { execFile } = require("child_process");
 
 const IDLE_LOCK_SECONDS = 600; // 10 minute tak PC par koi kaam nahi = lock
@@ -122,9 +124,57 @@ function relock() {
   showLock();
 }
 
+// ---- App password: ek baar type karein, phir fingerprint ke baad apne aap bhar jayega ----
+const PW_FILE = () => path.join(app.getPath("userData"), "cg-hello-pw.bin");
+
+function pageScript(saved) {
+  return new Promise((done) => {
+    const $ = (id) => document.getElementById(id);
+    const ov = $("pinLockOverlay"), form = $("pinUnlockForm"), input = $("pinInput");
+    if (!ov || !form || !input) return done(null);
+    const watch = (pw, onFail) => {
+      let n = 0;
+      const t = setInterval(() => {
+        const setup = $("changePinModalOverlay");
+        if (ov.classList.contains("hidden") && (!setup || setup.classList.contains("hidden"))) { clearInterval(t); done(pw); }
+        else if (++n > 50) { clearInterval(t); if (onFail) onFail(); }
+      }, 200);
+    };
+    let auto = false;
+    form.addEventListener("submit", () => { if (!auto) watch(input.value); }, true);
+    if (!saved) return;
+    let tries = 0;
+    const w = setInterval(() => {
+      if (!ov.classList.contains("hidden")) {
+        clearInterval(w);
+        input.value = saved;
+        auto = true;
+        form.requestSubmit();
+        auto = false;
+        watch(saved, () => done(false));
+      } else if (++tries > 100) clearInterval(w);
+    }, 100);
+  });
+}
+
+async function autoPassword(wc) {
+  if (locked || !wc.getURL().startsWith("http://127.0.0.1:") || !safeStorage.isEncryptionAvailable()) return;
+  let saved = "";
+  try { saved = safeStorage.decryptString(fs.readFileSync(PW_FILE())); } catch (_) {}
+  try {
+    const result = await wc.executeJavaScript(`(${pageScript})(${JSON.stringify(saved)})`, true);
+    if (result === false) { // purana password ab galat hai
+      fs.rmSync(PW_FILE(), { force: true });
+      return autoPassword(wc);
+    }
+    if (result) fs.writeFileSync(PW_FILE(), safeStorage.encryptString(result));
+  } catch (_) {}
+}
+
 app.on("before-quit", () => { quitting = true; });
 app.on("browser-window-created", (_ev, w) => {
   if (creatingLock) return;
+  w.webContents.on("did-finish-load", () => autoPassword(w.webContents));
   w.on("show", () => { if (locked && started) hideWindow(w); });
   if (locked && started) setImmediate(() => { if (!w.isDestroyed()) hideWindow(w); });
 });
