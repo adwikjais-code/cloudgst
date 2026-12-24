@@ -37,6 +37,7 @@
       "preload-preview.js",
       "whatsapp-link.js",
       "zip-extract.js",
+      "bio-lock.html",
       "app/**/*",
       "icon.ico",
       "icon.png"

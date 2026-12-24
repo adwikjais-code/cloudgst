@@ -29,6 +29,16 @@ const openPortalWindows = new Set();
 let assetServer = null;
 let serverPort = PREFERRED_PORT;
 
+// ===== Windows Hello fingerprint lock (EXE) — flag userData me persist, startup par gate =====
+let bioLockEnabled = false;
+function bioLockFile() {
+  return path.join(app.getPath("userData"), "cg-biolock.json");
+}
+function loadBioLock() {
+  try { bioLockEnabled = !!JSON.parse(fs.readFileSync(bioLockFile(), "utf8")).enabled; }
+  catch (_) { bioLockEnabled = false; }
+}
+
 const phoneLogins = new Array(MAX_SLOTS).fill(null);
 const phoneFetches = new Array(MAX_SLOTS).fill(null);
 const uploadBuffers = new Array(MAX_SLOTS).fill("");
@@ -120,6 +130,14 @@ function startAssetServer(rootDir) {
         reqPath = decodeURIComponent(reqPath);
         if (!reqPath || reqPath === "/") reqPath = "/index.html";
         reqPath = reqPath.replace(/^\/+/, "");
+        // Windows Hello lock page (WebAuthn ko secure context chahiye — isliye server se hi serve)
+        if (reqPath === "__biolock.html") {
+          const lockHtml = fs.readFileSync(path.join(__dirname, "bio-lock.html"));
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": lockHtml.length, "Cache-Control": "no-cache" });
+          if (req.method === "HEAD") res.end();
+          else res.end(lockHtml);
+          return;
+        }
         const filePath = path.resolve(absRoot, reqPath);
         if (!filePath.startsWith(absRoot) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
           res.writeHead(404, { "Content-Type": "text/plain" });
@@ -293,6 +311,22 @@ function initOtpSystem() {
 function registerIpc() {
   ipcMain.on("cg:appVersion", (ev) => {
     ev.returnValue = APP_VERSION;
+  });
+
+  // Windows Hello fingerprint lock (EXE)
+  ipcMain.on("cg:bioLockEnabled", (ev) => {
+    ev.returnValue = bioLockEnabled;
+  });
+  ipcMain.on("cg:setBioLock", (_ev, enable) => {
+    bioLockEnabled = !!enable;
+    try { fs.writeFileSync(bioLockFile(), JSON.stringify({ enabled: bioLockEnabled })); } catch (_) {}
+  });
+  ipcMain.on("cg:bioUnlocked", () => {
+    try {
+      if (mainWin && !mainWin.isDestroyed()) {
+        mainWin.loadURL(`http://127.0.0.1:${serverPort}/index.html`).catch(() => {});
+      }
+    } catch (_) {}
   });
 
   ipcMain.on("cg:phoneLoginStartSlot", (ev, arg) => {
@@ -976,6 +1010,7 @@ async function createMainWindowInstance() {
   });
 
   win.webContents.on("did-finish-load", () => {
+    try { if ((win.webContents.getURL() || "").indexOf("__biolock") !== -1) return; } catch (_) {}
     const initOtpStatus = otpStore ? String(otpStore.status || "Stopped") : "";
     win.webContents
       .executeJavaScript(
@@ -1028,6 +1063,16 @@ async function createMainWindowInstance() {
     return { action: "deny" };
   });
 
+  // Lock page localhost par load na ho (IPv6 fallback issue) toh 127.0.0.1 par retry
+  let bioLockRetried = false;
+  win.webContents.on("did-fail-load", (_ev, _code, _desc, failedUrl) => {
+    try {
+      if (!bioLockEnabled || bioLockRetried || String(failedUrl || "").indexOf("__biolock") === -1) return;
+      bioLockRetried = true;
+      win.loadURL(`http://127.0.0.1:${serverPort}/__biolock.html`).catch(() => {});
+    } catch (_) {}
+  });
+
   win.webContents.on("will-navigate", (ev, url) => {
     if (!url.startsWith(`http://127.0.0.1:${serverPort}/`)) {
       ev.preventDefault();
@@ -1053,7 +1098,8 @@ async function createMainWindowInstance() {
     } catch (_) {}
   });
 
-  win.loadURL(indexUrl).catch(() => {});
+  const startUrl = bioLockEnabled ? `http://localhost:${serverPort}/__biolock.html` : indexUrl;
+  win.loadURL(startUrl).catch(() => {});
   mainWin = win;
   win.once("closed", () => {
     if (mainWin === win) mainWin = null;
@@ -1085,6 +1131,7 @@ if (!gotLock) {
     if (process.platform === "win32" && !registrationApp && typeof app.setAppUserModelId === "function") {
       app.setAppUserModelId("com.cloudgst.desktop");
     }
+    loadBioLock();
     initOtpSystem();
     registerIpc();
     return createMainWindow();

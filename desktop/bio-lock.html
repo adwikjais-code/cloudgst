@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CloudGST Locked</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(160deg, #12265C 0%, #0B1736 100%); color: #E2E8F0; }
+  .card { text-align: center; padding: 40px 48px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14); border-radius: 20px; box-shadow: 0 18px 50px rgba(0,0,0,.4); max-width: 430px; }
+  .fp { font-size: 56px; line-height: 1; margin-bottom: 14px; }
+  h1 { font-size: 20px; font-weight: 800; margin-bottom: 6px; color: #fff; }
+  p.sub { font-size: 13px; opacity: .8; margin-bottom: 22px; line-height: 1.5; }
+  #unlockBtn { width: 100%; padding: 14px 18px; font-size: 15px; font-weight: 800; color: #fff; background: #2563EB; border: 0; border-radius: 12px; cursor: pointer; transition: background .15s, transform .1s; }
+  #unlockBtn:hover { background: #1D4ED8; }
+  #unlockBtn:active { transform: scale(.98); }
+  #unlockBtn:disabled { opacity: .6; cursor: wait; }
+  #status { margin-top: 16px; font-size: 12.5px; min-height: 34px; opacity: .88; line-height: 1.5; }
+  .hint { margin-top: 10px; font-size: 11.5px; opacity: .55; line-height: 1.45; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="fp">🔒</div>
+    <h1>CloudGST Locked</h1>
+    <p class="sub">Fingerprint lock ON hai — app khulne ke liye Windows Hello se verify karein.</p>
+    <button id="unlockBtn" type="button" disabled>👆 Windows Hello se Unlock karein</button>
+    <div id="status">Windows Hello check ho raha hai…</div>
+    <div class="hint">Hello set karna hai? Settings → Accounts → Sign-in options → Fingerprint (Windows Hello).</div>
+  </div>
+<script>
+(function () {
+  var statusEl = document.getElementById("status");
+  var btn = document.getElementById("unlockBtn");
+  function unlockDone() {
+    try {
+      if (window.CloudGSTNative && typeof window.CloudGSTNative.bioUnlockDone === "function") {
+        window.CloudGSTNative.bioUnlockDone();
+        statusEl.textContent = "Unlock ho gaya — app khul raha hai…";
+        return;
+      }
+    } catch (_) {}
+    statusEl.textContent = "Unlock bridge nahi mila — app band karke dobara kholein.";
+  }
+  function checkAvailable() {
+    try {
+      if (typeof PublicKeyCredential === "undefined" || !PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) { onAvail(false); return; }
+      PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(onAvail).catch(function () { onAvail(false); });
+    } catch (_) { onAvail(false); }
+  }
+  function onAvail(ok) {
+    if (!ok) {
+      // Never brick: Hello unavailable (set nahi ya hata diya) toh app khul jaye
+      statusEl.textContent = "⚠️ Windows Hello is device par available nahi hai — app khul raha hai. Baad me Settings → Sign-in options me fingerprint/PIN set karein.";
+      setTimeout(unlockDone, 2600);
+      return;
+    }
+    statusEl.textContent = "Windows Hello taiyar hai — button dabayein.";
+    btn.disabled = false;
+  }
+  checkAvailable();
+  btn.addEventListener("click", function () {
+    btn.disabled = true;
+    statusEl.textContent = "👆 Windows Hello prompt khul raha hai…";
+    try {
+      navigator.credentials.get({
+        publicKey: {
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          timeout: 60000,
+          userVerification: "required",
+          allowCredentials: []
+        }
+      }).then(function (cred) {
+        if (cred) unlockDone();
+        else { statusEl.textContent = "Verify nahi hua — dobara button dabayein."; btn.disabled = false; }
+      }).catch(function (err) {
+        statusEl.textContent = (err && err.name === "NotAllowedError")
+          ? "❌ Verify cancel/fail hua — dobara button dabayein."
+          : "❌ " + ((err && err.message) || "Fingerprint chala nahi") + " — dobara try karein.";
+        btn.disabled = false;
+      });
+    } catch (e) {
+      statusEl.textContent = "❌ WebAuthn error: " + (e && e.message);
+      btn.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>
