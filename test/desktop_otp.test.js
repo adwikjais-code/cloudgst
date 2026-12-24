@@ -249,4 +249,35 @@ describe("Desktop OTP packaging & IPC wiring", () => {
     assert.ok(main.includes("cg:bot-stopped"), "main must notify the app renderer to abort JS polls");
     assert.ok(preload.includes("onBotStopped"), "preload must expose onBotStopped to the renderer");
   });
+
+  it("Windows Hello fingerprint unlock gate (EXE)", () => {
+    const preload = fs.readFileSync(path.join(ROOT, "desktop/preload.js"), "utf8");
+    const main = fs.readFileSync(path.join(ROOT, "desktop/main.js"), "utf8");
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "desktop/package.json"), "utf8"));
+    const lockPage = fs.readFileSync(path.join(ROOT, "desktop/bio-lock.html"), "utf8");
+
+    // preload: stubs hata kar asli bio API — WebAuthn availability + IPC flag
+    assert.ok(preload.includes("isUserVerifyingPlatformAuthenticatorAvailable"), "preload must probe Windows Hello availability via WebAuthn");
+    assert.ok(preload.includes('sendSync("cg:bioLockEnabled")'), "isBioLockEnabled must read the main-process flag");
+    assert.ok(preload.includes('send("cg:setBioLock"'), "setBioLock must persist the flag via IPC");
+    assert.ok(preload.includes('send("cg:bioUnlocked"'), "lock page must be able to signal unlock to main");
+    assert.equal(/bioStatus:\s*\(\)\s*=>\s*"none"/.test(preload), false, "bioStatus stub must be replaced with the real availability cache");
+
+    // main: flag persist + IPC + startup gate + lock route
+    assert.ok(main.includes("cg:bioLockEnabled"), "main must answer the bioLockEnabled sendSync");
+    assert.ok(main.includes("cg:setBioLock"), "main must persist setBioLock to userData");
+    assert.ok(main.includes("cg:bioUnlocked"), "main must load the app after a successful unlock");
+    assert.ok(main.includes("__biolock.html"), "main window must start on the lock page when bio lock is ON");
+    assert.ok(main.includes('reqPath === "__biolock.html"'), "asset server must serve the lock page");
+    assert.ok(main.includes("bioLockEnabled ? `http://localhost:"), "startup load must be gated by the bioLock flag");
+
+    // lock page: WebAuthn get + required user verification + never-brick fallback
+    assert.ok(lockPage.includes("credentials.get"), "lock page must trigger Windows Hello via WebAuthn get()");
+    assert.ok(lockPage.includes('userVerification: "required"'), "lock page must require user verification (fingerprint/Hello)");
+    assert.ok(lockPage.includes("bioUnlockDone"), "lock page must call the unlock bridge on success");
+    assert.ok(lockPage.includes("isUserVerifyingPlatformAuthenticatorAvailable"), "lock page must auto-open when Hello is unavailable (never brick)");
+
+    // electron-builder package kare lock page ko (config "build.files" me hoti hai)
+    assert.ok(((pkg.build && pkg.build.files) || []).includes("bio-lock.html"), "electron-builder build.files must include bio-lock.html");
+  });
 });
