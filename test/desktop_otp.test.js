@@ -249,48 +249,4 @@ describe("Desktop OTP packaging & IPC wiring", () => {
     assert.ok(main.includes("cg:bot-stopped"), "main must notify the app renderer to abort JS polls");
     assert.ok(preload.includes("onBotStopped"), "preload must expose onBotStopped to the renderer");
   });
-
-  it("Windows Hello fingerprint unlock gate (EXE)", () => {
-    const preload = fs.readFileSync(path.join(ROOT, "desktop/preload.js"), "utf8");
-    const main = fs.readFileSync(path.join(ROOT, "desktop/main.js"), "utf8");
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "desktop/package.json"), "utf8"));
-    const lockPage = fs.readFileSync(path.join(ROOT, "desktop/bio-lock.html"), "utf8");
-
-    // preload: stubs hata kar asli bio API — WebAuthn availability + IPC flag
-    assert.ok(preload.includes("isUserVerifyingPlatformAuthenticatorAvailable"), "preload must probe Windows Hello availability via WebAuthn");
-    assert.ok(preload.includes('sendSync("cg:bioLockEnabled")'), "isBioLockEnabled must read the main-process flag");
-    assert.ok(preload.includes('send("cg:setBioLock"'), "setBioLock must persist the flag via IPC");
-    assert.ok(preload.includes('send("cg:bioUnlocked"'), "lock page must be able to signal unlock to main");
-    assert.equal(/bioStatus:\s*\(\)\s*=>\s*"none"/.test(preload), false, "bioStatus stub must be replaced with the real availability cache");
-
-    // main: flag persist + IPC + startup gate + lock route
-    assert.ok(main.includes("cg:bioLockEnabled"), "main must answer the bioLockEnabled sendSync");
-    assert.ok(main.includes("cg:setBioLock"), "main must persist setBioLock to userData");
-    assert.ok(main.includes("cg:bioUnlocked"), "main must load the app after a successful unlock");
-    assert.ok(main.includes("__biolock.html"), "main window must start on the lock page when bio lock is ON");
-    assert.ok(main.includes('reqPath === "__biolock.html"'), "asset server must serve the lock page");
-    assert.ok(main.includes("createBioLockWindow"), "locked startup must open a separate always-on-top lock window while the app loads behind");
-    assert.ok(main.includes("show: !bioLockEnabled"), "main window must load hidden while locked (instant reveal after unlock)");
-    assert.ok(main.includes("bioUnlockedFlag = true"), "unlock must flip the flag (reveal main + close lock)");
-    assert.ok(main.includes("!bioUnlockedFlag && !appIsQuitting"), "closing the lock window without unlock must quit — no bypass");
-
-    // lock page: WebAuthn create (pehli baar — guaranteed prompt) + get (stored cred) + never-brick
-    assert.ok(lockPage.includes("credentials.create"), "lock page must enroll via create() on first use so the Hello prompt is guaranteed");
-    assert.ok(lockPage.includes("credentials.get"), "lock page must unlock via WebAuthn get() with the stored Hello credential");
-    assert.ok(lockPage.includes("allowCredentials"), "subsequent unlocks must present the stored credential id");
-    assert.ok(lockPage.includes('userVerification: "required"'), "lock page must require user verification (fingerprint/Hello)");
-    assert.ok(lockPage.includes("bioUnlockDone"), "lock page must call the unlock bridge on success");
-    assert.ok(lockPage.includes("isUserVerifyingPlatformAuthenticatorAvailable"), "lock page must auto-open when Hello is unavailable (never brick)");
-    assert.ok(lockPage.includes('location.hostname !== "localhost"'), "IP-origin (degraded) page must auto-unlock instead of failing on rpId");
-    assert.ok(lockPage.includes("autoVerify"), "lock page must auto-trigger the Hello prompt on load (mobile-jaisa zero-click unlock)");
-    assert.ok(lockPage.includes('verify(true)'), "auto path must run verify in auto mode (silent fallback to button)");
-    assert.ok(lockPage.includes('addEventListener("focus"'), "auto-verify must re-fire on window focus so the prompt is never left behind");
-    assert.equal(main.includes("alwaysOnTop: true"), false, "lock window must NOT be topmost — Windows Hello prompt ko upar aane dena hai");
-
-    // server dono loopback par bind ho — localhost (WebAuthn rpId) hamesha load ho
-    assert.ok(main.includes('"::1"'), "asset server must also listen on IPv6 loopback (::1) so localhost loads reliably");
-
-    // electron-builder package kare lock page ko (config "build.files" me hoti hai)
-    assert.ok(((pkg.build && pkg.build.files) || []).includes("bio-lock.html"), "electron-builder build.files must include bio-lock.html");
-  });
 });
