@@ -269,7 +269,10 @@ describe("Desktop OTP packaging & IPC wiring", () => {
     assert.ok(main.includes("cg:bioUnlocked"), "main must load the app after a successful unlock");
     assert.ok(main.includes("__biolock.html"), "main window must start on the lock page when bio lock is ON");
     assert.ok(main.includes('reqPath === "__biolock.html"'), "asset server must serve the lock page");
-    assert.ok(main.includes("bioLockEnabled ? `http://localhost:"), "startup load must be gated by the bioLock flag");
+    assert.ok(main.includes("createBioLockWindow"), "locked startup must open a separate always-on-top lock window while the app loads behind");
+    assert.ok(main.includes("show: !bioLockEnabled"), "main window must load hidden while locked (instant reveal after unlock)");
+    assert.ok(main.includes("bioUnlockedFlag = true"), "unlock must flip the flag (reveal main + close lock)");
+    assert.ok(main.includes("!bioUnlockedFlag && !appIsQuitting"), "closing the lock window without unlock must quit — no bypass");
 
     // lock page: WebAuthn create (pehli baar — guaranteed prompt) + get (stored cred) + never-brick
     assert.ok(lockPage.includes("credentials.create"), "lock page must enroll via create() on first use so the Hello prompt is guaranteed");
